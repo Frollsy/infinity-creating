@@ -76,6 +76,7 @@ namespace InfinityCreating
 
         App.AudioClock audioClock;
         Audio.TrackPlayer track;
+        Play.NoteMotionSnapshot noteMotion;
 
         // ------------------------------------------------------------------ setup
         void Awake()
@@ -316,6 +317,8 @@ namespace InfinityCreating
             }
 
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
+            noteMotion = Play.NoteMotionSampler.Sample(
+                app.Vsm, app.VisualTimeMs, settings.NoteSpeed);
 
             if (app.JudgedThisFrame) EmitHitParticles();
 
@@ -331,7 +334,7 @@ namespace InfinityCreating
                 view.HitFx?.Update(app.VisualTimeMs);
                 view.HitBoxes?.Update(app.VisualTimeMs);
                 backgroundParticles.Render(app.VisualTimeMs, app.ChartStartMs);
-                view.Render(app.VisualTimeMs);
+                view.Render(app.VisualTimeMs, noteMotion);
                 view.EndFrame();
             }
         }
@@ -361,7 +364,7 @@ namespace InfinityCreating
             int judge = (int)hit.Judge;
             bool wide = lane >= 4;
             float x = view.LaneX(lane);
-            float y = 144f;                    // judgement line (driven mod not implemented yet)
+            float y = (float)(noteMotion != null ? noteMotion.JudgementLineY : 144.0);
 
             // The GML passes three independent flags: indicator, square sparks and diamond dust.
             // Passive misses therefore get only the red box; a hold tick hit gets only dust.

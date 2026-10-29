@@ -491,6 +491,29 @@ namespace InfinityCreating.Play
             return false;
         }
 
+        /// <summary>
+        /// Original note renderer starts at <c>lane.nextNote</c>. Rendering must use this judgement
+        /// cursor instead of inferring destruction from Y, because yoffset and negative velocity can
+        /// place an unjudged note on either side of the judgement line.
+        /// </summary>
+        public int NextNoteIndex(int lane)
+            => lane >= 0 && lane < Lanes.Length ? next[lane] : 0;
+
+        public bool IsNotePending(int lane, int index)
+        {
+            if (lane < 0 || lane >= Lanes.Length || index < 0) return false;
+            return index >= next[lane];
+        }
+
+        /// <summary>Active holds have already advanced nextNote but are still drawn by the hold runtime.</summary>
+        public bool IsHoldTracked(LaneNote note)
+        {
+            if (note == null) return false;
+            for (int i = 0; i < holds.Count; i++)
+                if (ReferenceEquals(holds[i].Note, note)) return true;
+            return false;
+        }
+
         // ------------------------------------------------------------------ judge
         void JudgeNow(Judge j, bool early, int lane, HitKind kind,
             bool indicator = true, bool particles = true, bool dust = true)

@@ -31,7 +31,7 @@ namespace InfinityCreating
     /// </summary>
     public sealed class VsmTimeline
     {
-        const double OriginalFrom = 573613.0;
+        public const double OriginalFrom = 573613.0;
 
         sealed class BpmPoint
         {
@@ -46,6 +46,11 @@ namespace InfinityCreating
 
         public readonly List<VsmEvent> Events = new List<VsmEvent>();
         public readonly List<string> Warnings = new List<string>();
+        /// <summary>
+        /// Valid syntax that this renderer intentionally does not apply yet. Kept separate from
+        /// parse warnings so callers can report missing effects without treating the file as broken.
+        /// </summary>
+        public readonly List<string> CompatibilityWarnings = new List<string>();
         public string ObjectName { get; private set; } = string.Empty;
         public int ProxyCount { get; private set; }
         public string Path { get; private set; }
@@ -62,6 +67,12 @@ namespace InfinityCreating
             if (!File.Exists(path)) return Empty(chart, initialBpm);
             var timeline = Parse(File.ReadAllText(path), chart, initialBpm);
             timeline.Path = path;
+            string vsvPath = System.IO.Path.ChangeExtension(path, ".vsv");
+            if (File.Exists(vsvPath))
+            {
+                timeline.CompatibilityWarnings.Add(
+                    "VSV is present but not implemented in this milestone; using the original game's identity mapping when no speed list is loaded.");
+            }
             return timeline;
         }
 
@@ -200,6 +211,24 @@ namespace InfinityCreating
             return point.TimeMs + (beat - point.Beat) * 60000.0 / point.Bpm;
         }
 
+        /// <summary>Exact inverse of <see cref="TimeAtBeat"/> within the current BPM segments.</summary>
+        public double BeatAtTime(double timeMs)
+        {
+            if (bpm.Count == 0) return timeMs / 500.0;
+            int low = 0, high = bpm.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (bpm[mid].TimeMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            var point = bpm[Math.Max(0, low - 1)];
+            return point.Beat + (timeMs - point.TimeMs) * point.Bpm / 60000.0;
+        }
+
+        /// <summary>BPM at a chart-time position; callers must not derive this from the editor BPM label.</summary>
+        public double BpmAtTime(double timeMs) => BpmAtBeat(BeatAtTime(timeMs));
+
         void Build(VscChart chart, double initialBpm)
         {
             BuildBpm(chart, initialBpm);
@@ -241,6 +270,8 @@ namespace InfinityCreating
                     e.ResolvedTo = e.To == OriginalFrom ? e.ResolvedFrom : e.To;
                 }
             }
+
+            AddDeferredModWarnings();
         }
 
         void BuildBpm(VscChart chart, double initialBpm)
@@ -270,7 +301,7 @@ namespace InfinityCreating
             }
         }
 
-        double BpmAtBeat(double beat)
+        public double BpmAtBeat(double beat)
         {
             if (bpm.Count == 0) return 120.0;
             int low = 0, high = bpm.Count;
@@ -305,6 +336,35 @@ namespace InfinityCreating
                 name.Equals("particleypower", StringComparison.OrdinalIgnoreCase)) return 0.5;
             if (name.Equals("plaudite_jacket", StringComparison.OrdinalIgnoreCase)) return 11.0;
             return 0.0;
+        }
+
+        void AddDeferredModWarnings()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in Events)
+            {
+                if (e.Proxy != -1 || !seen.Add(e.Name)) continue;
+                if (IsDeferredNoteMod(e.Name))
+                {
+                    CompatibilityWarnings.Add(
+                        e.Name + " is parsed but note-motion rendering is intentionally deferred in this milestone.");
+                }
+            }
+        }
+
+        public static bool IsDeferredNoteMod(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (name.Equals("beat", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("xoffset", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("noterot", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("freeze", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("drawuntil", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("reset_scrollspeed", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return name.StartsWith("xoffsetind", StringComparison.OrdinalIgnoreCase)
+                   || name.StartsWith("notealpind", StringComparison.OrdinalIgnoreCase);
         }
 
         static bool TryNumber(string text, out double value)

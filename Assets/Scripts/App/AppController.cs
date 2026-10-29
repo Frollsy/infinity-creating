@@ -213,6 +213,8 @@ namespace InfinityCreating.App
                 State = AppState.Play;
 
                 Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} jacketMode={JacketCatalog.Mode}");
+                foreach (string warning in Vsm.CompatibilityWarnings)
+                    Log?.Invoke("[Infinity/Creating] VSM compatibility: " + warning);
                 ChartStarted?.Invoke(song, diff);
                 return true;
             }

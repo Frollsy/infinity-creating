@@ -65,6 +65,7 @@ namespace InfinityCreating.View
         readonly Sprite[][] bumperSets = { new Sprite[3], new Sprite[3], new Sprite[3] };
         Sprite laneOverlaySprite;   // sp_noteLaneOverlay   (16x20)
         Sprite holdOverlaySprite;   // sp_holdnote_overlay  (93x36)
+        SpriteRenderer drivenLine;
         readonly List<SpriteRenderer> pool = new List<SpriteRenderer>();
         int used;
 
@@ -74,6 +75,7 @@ namespace InfinityCreating.View
             public double End;
             public int Lane;
             public Play.NoteKind Kind;
+            public int IndexInLane;
             public Play.LaneNote Source;
         }
 
@@ -193,6 +195,18 @@ namespace InfinityCreating.View
                 jl.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
                 jl.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2), 1f, 1f);
             }
+
+            // obj_laneoverlay_Draw_0: when driven is nonzero the original draws an additional
+            // 93px white line at TARGET_Y_POS on top of the baked lane overlay.
+            var driven = new GameObject("driven-line");
+            driven.transform.SetParent(root, false);
+            drivenLine = driven.AddComponent<SpriteRenderer>();
+            drivenLine.sprite = whiteSprite;
+            drivenLine.color = Color.white;
+            drivenLine.sortingOrder = 9;
+            drivenLine.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
+            drivenLine.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2 - 11), 1f, 1f);
+            driven.gameObject.SetActive(false);
         }
 
         static Sprite MakeWhiteSprite()
@@ -211,8 +225,21 @@ namespace InfinityCreating.View
             notes.Clear();
             firstVisibleNote = 0;
             for (int lane = 0; lane < 7; lane++)
+            {
+                int index = 0;
                 foreach (var n in session.LaneNotes(lane))
-                    notes.Add(new RenderNote { Ms = n.Ms, End = n.End, Lane = lane, Kind = n.Kind, Source = n });
+                {
+                    notes.Add(new RenderNote
+                    {
+                        Ms = n.Ms,
+                        End = n.End,
+                        Lane = lane,
+                        Kind = n.Kind,
+                        IndexInLane = index++,
+                        Source = n,
+                    });
+                }
+            }
             notes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
         }
 
@@ -230,28 +257,49 @@ namespace InfinityCreating.View
         /// Original Y mapping (gmlNoteModsY): y = 144 - distance*0.1*scroll, in the game's
         /// downward Y. Unity is upward, so the result is mirrored: unityY = 180 - y.
         /// </summary>
-        float YOf(double distance)
+        float YOf(double distance, int lane, Play.NoteMotionSnapshot snapshot)
         {
-            double scroll = Play.NoteMotion.SpeedToScroll(NoteSpeed);
-            double yGm = Play.NoteMotion.YFromScroll(distance, YOffset, Driven, BeatsPerSecond, scroll, Wave);
+            double yGm = snapshot.Y(distance, lane);
             return (float)(180.0 - yGm);
         }
 
         // ---------------------------------------------------------------- render
+        /// <summary>
+        /// Compatibility overload for callers that do not have a VSM timeline. Gameplay uses the
+        /// snapshot overload below so every note and hit effect shares the same per-frame values.
+        /// </summary>
         public void Render(double nowMs)
         {
+            Render(nowMs, Play.NoteMotionSampler.Legacy(
+                nowMs, NoteSpeed, YOffset, Driven, BeatsPerSecond, Wave));
+        }
+
+        public void Render(double nowMs, Play.NoteMotionSnapshot motion)
+        {
+            if (motion == null) motion = Play.NoteMotionSampler.Legacy(
+                nowMs, NoteSpeed, YOffset, Driven, BeatsPerSecond, Wave);
             if (root == null) return;
             used = 0;
-            AdvanceVisibleWindow(nowMs);
+            AdvanceVisibleWindow();
+            UpdateDrivenLine(motion);
+
+            double futureDistance = 0.0;
+            for (int lane = 0; lane < Play.NoteMotion.LaneCount; lane++)
+                futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane));
 
             for (int i = firstVisibleNote; i < notes.Count; i++)
             {
                 var n = notes[i];
+                if (!IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) continue;
 
-                // Notes are sorted by time and Y is monotonic in distance, so once a note is far
-                // above the field every following one is as well.
-                float y = YOf(n.Ms - nowMs);
-                if (y > TopY + 60) break;
+                double distance = n.Ms - nowMs;
+                if (distance > futureDistance) break;
+                float y = YOf(distance, n.Lane, motion);
+                // Position is not a lifetime signal. Negative velocity can legitimately park a
+                // future note below the field before it rises toward the judgement line.
+                // The original pressed-hold drawer has no viewport rejection, so active holds
+                // must not be discarded merely because a mod moved the sampled body off screen.
+                if (n.Kind != Play.NoteKind.Hold && y < -50f) continue;
 
                 float x = (float)XOf(n.Lane);
                 // The original picks frame 0/1 with `subimg = i >= 2`: blue on lanes 0-1,
@@ -266,20 +314,20 @@ namespace InfinityCreating.View
                     // Re-pressing does not restore held, so the hold never becomes bright again.
                     float alpha = session != null && session.IsHoldDimmed(n.Source) ? 0.5f : 1f;
                     Color holdTint = new Color(1f, 1f, 1f, alpha);
-                    // Original (obj_note_rendering_Draw_0, case 3), in GameMaker's downward Y:
-                    //   head is the LOWER end, the tail sprite sits 6px below its time, and the body
-                    //   runs from the tail cap down to the head cap (the caps overlap the body).
-                    // Once the head reaches the judge line the head cap is no longer drawn at all
-                    // (original pressed state: both anchors clamp to 140, body runs to 144).
-                    float tailY = YOf(n.End - nowMs) - 6f;
-                    bool headPassed = y < (float)JudgeY;
+                    bool headConsumed = session != null &&
+                                        !session.IsNotePending(n.Lane, n.IndexInLane);
+                    bool activeHold = session != null && session.IsHoldTracked(n.Source);
 
-                    float bodyLower = headPassed ? (float)JudgeY : y + 1f;
-                    float bodyUpper = Mathf.Min(tailY - 1f, (float)TopY);
-                    if (bodyUpper > bodyLower)
+                    float headGm = (float)motion.Y(distance, n.Lane);
+                    float tailGm = 6f + (float)motion.Y(n.End - nowMs, n.Lane);
+                    float tailAnchorY = 180f - tailGm;
+                    bool hasBody = TryGetHoldBodyBounds(
+                        headGm, tailGm, activeHold || headConsumed,
+                        out float bodyTop, out float bodyBottom);
+                    if (hasBody)
                     {
-                        float h = bodyUpper - bodyLower;
-                        float mid = (bodyUpper + bodyLower) * 0.5f;
+                        float h = bodyTop - bodyBottom;
+                        float mid = (bodyTop + bodyBottom) * 0.5f;
                         if (holdArt != null)
                             DrawArt(holdArt, x, mid, 1f, h, 5, holdTint);
                         else
@@ -287,15 +335,11 @@ namespace InfinityCreating.View
                                 new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), 5);
                     }
 
-                    if (!headPassed)
-                        DrawHeadTail(x, y, 12, side, alpha);
-                    if (tailY > (float)JudgeY - 1f)
-                        DrawHeadTail(x, tailY, 12, side, alpha);
+                    if (!activeHold && !headConsumed)
+                        DrawHeadTail(x, 180f - headGm, 12, side, alpha);
+                    DrawHeadTail(x, tailAnchorY, 12, side, alpha);
                     continue;
                 }
-
-                // one-shot notes vanish at the judge line (holds keep going above it)
-                if (y < (float)JudgeY - 0.5f) continue;
 
                 switch (n.Kind)
                 {
@@ -320,17 +364,65 @@ namespace InfinityCreating.View
             }
         }
 
-        void AdvanceVisibleWindow(double nowMs)
+        void AdvanceVisibleWindow()
         {
             while (firstVisibleNote < notes.Count)
             {
                 var n = notes[firstVisibleNote];
-                double visibleEndMs = n.Kind == Play.NoteKind.Hold && n.End > n.Ms ? n.End : n.Ms;
-                float y = YOf(visibleEndMs - nowMs);
-                if (n.Kind == Play.NoteKind.Hold) y -= 6f;
-                if (y >= (float)JudgeY - 0.5f) break;
+                if (IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) break;
                 firstVisibleNote++;
             }
+        }
+
+        /// <summary>
+        /// A note remains renderable until the judgement lane has consumed it. Holds get an
+        /// additional lifetime after their head advances nextNote. This mirrors the original
+        /// renderer starting at lane.nextNote plus the separate obj_pressed_holds instance.
+        /// </summary>
+        public static bool IsRenderable(Play.PlaySession session, int lane, int indexInLane,
+            Play.NoteKind kind, Play.LaneNote source)
+        {
+            if (session == null) return false;
+            if (kind == Play.NoteKind.Hold && session.IsHoldTracked(source)) return true;
+            return session.IsNotePending(lane, indexInLane);
+        }
+
+        /// <summary>
+        /// Calculates the visible body interval in Unity space. For an active hold, only the head
+        /// anchor is clamped to the original y=140 point; the tail keeps its projected endpoint.
+        /// Collapsing both anchors to 140 makes the body vanish when a velocity/yoffset event throws
+        /// the future tail below the line, which is the failure this compatibility guard prevents.
+        /// </summary>
+        public static bool TryGetHoldBodyBounds(float headGm, float tailGm, bool active,
+            out float bodyTop, out float bodyBottom)
+        {
+            if (active)
+            {
+                headGm = Mathf.Min(headGm, 140f);
+            }
+            else if (tailGm > headGm)
+            {
+                float tmp = headGm;
+                headGm = tailGm;
+                tailGm = tmp;
+            }
+
+            float upperGm = Mathf.Min(headGm, tailGm);
+            float lowerGm = Mathf.Max(headGm, tailGm);
+            bodyTop = 180f - (upperGm + 4f);
+            bodyBottom = 180f - lowerGm;
+            return bodyTop > bodyBottom;
+        }
+
+        void UpdateDrivenLine(Play.NoteMotionSnapshot motion)
+        {
+            if (drivenLine == null) return;
+            bool active = Math.Abs(motion.Driven) > 1e-9;
+            if (drivenLine.gameObject.activeSelf != active)
+                drivenLine.gameObject.SetActive(active);
+            if (active)
+                drivenLine.transform.position = new Vector3(
+                    160.5f, (float)(180.0 - motion.JudgementLineY), 0f);
         }
 
         /// <summary>

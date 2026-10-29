@@ -39,6 +39,7 @@ sysinfo.txt
 /Release/
 /TestReport.txt
 /combo-capture/
+/TestArtifacts/
 
 # Root-level debug screenshots
 /*.png

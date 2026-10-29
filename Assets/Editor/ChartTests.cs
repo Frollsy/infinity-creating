@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -120,8 +121,10 @@ namespace InfinityCreating.EditorTools
             CheckExternalStorageSchema(sb);
             CheckResourceCachingAndAutoMode(sb);
             CheckBackgroundParticles(sb);
+            CheckNoteMotionMods(sb);
             CheckVsmJacketCompatibility(sb);
             CheckVsmCorpus(sb);
+            CheckNoteMotionCorpus(sb);
             CheckChartReloadAndLibrary(sb);
             CheckAppFlow(sb);
 
@@ -844,6 +847,160 @@ namespace InfinityCreating.EditorTools
             sb.AppendLine("background particle checks failed=" + fail);
         }
 
+        static void CheckNoteMotionMods(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            chart.Events.Add(new VscEvent { Ms = 1000, Type = 3, Bpm = 240 });
+            var vsm = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "!proxies:0\n" +
+                "0,4,linear,1,2,velocity,-1\n" +
+                "0,4,linear,0,20,yoffset,-1\n" +
+                "0,4,linear,0,50,wave,-1\n" +
+                "0,4,linear,0,1,driven,-1\n" +
+                "0,4,linear,0,10,boost_distance,-1\n" +
+                "0,0,linear,0,0,scrollind0,-1\n" +
+                "1,2,linear,1,0.5,scrollind1,-1\n" +
+                "0,0,linear,0,-1,scrollind3,-1\n" +
+                "0,0,linear,0,0,scrollind4,-1\n",
+                chart, 120);
+
+            var s = Play.NoteMotionSampler.Sample(vsm, 1000, 1);
+            bool timelineOk = Math.Abs(vsm.BeatAtTime(1000) - 2) < 1e-9
+                              && Math.Abs(vsm.BpmAtTime(1000) - 240) < 1e-9
+                              && Math.Abs(vsm.TimeAtBeat(4) - 1500) < 1e-9;
+            bool globalOk = Math.Abs(s.ScrollSpeed - 1.2) < 1e-9
+                            && Math.Abs(s.Velocity - 1.5) < 1e-9
+                            && Math.Abs(s.YOffset - 10) < 1e-9
+                            && Math.Abs(s.Wave - 25) < 1e-9
+                            && Math.Abs(s.Driven - 0.5) < 1e-9
+                            && Math.Abs(s.BoostDistance - 5) < 1e-9;
+            bool lanesOk = s.LaneScroll(0) == 0
+                           && Math.Abs(s.LaneScroll(1) - 0.75) < 1e-9
+                           && s.LaneScroll(3) == -1
+                           && Math.Abs(s.LaneYOffset(2) - 10) < 1e-9;
+            bool judgeOk = Math.Abs(s.JudgementLineY -
+                (144 - 0.5 * 4 * 1.2 * 1.5 * 22)) < 1e-9;
+            bool zeroScrollOk = double.IsPositiveInfinity(s.FutureDistance(4));
+            bool negativeScrollOk = s.FutureDistance(3) > 0 && double.IsFinite(s.FutureDistance(3));
+
+            double expectedY = Play.NoteMotion.ApplyBoost(
+                Play.NoteMotion.YFromScroll(500, s.LaneYOffset(1), s.Driven,
+                    s.BeatsPerSecond, s.ScrollForLane(1), s.Wave),
+                500, s.LaneBoostTime(1), s.LaneBoostDistance(1), true);
+            bool yOk = Math.Abs(s.Y(500, 1) - expectedY) < 1e-9;
+            var repeat = Play.NoteMotionSampler.Sample(vsm, 1000, 1);
+            bool deterministicOk = s.Y(500, 1) == repeat.Y(500, 1)
+                                   && s.FutureDistance(1) == repeat.FutureDistance(1);
+
+            var ordered = VsmTimeline.Parse(
+                "0,0,linear,1,2,scrollspeed,-1\n" +
+                "0,0,linear,2,3,scrollspeed,-1\n" +
+                "0,0,linear,4,4,yoffset,-1\n" +
+                "2,2,linear,_,8,yoffset,-1\n",
+                chart, 120);
+            var orderedAtOne = Play.NoteMotionSampler.Sample(ordered, 1000, 1);
+            bool lastWriteOk = Math.Abs(orderedAtOne.ScrollSpeed - 3) < 1e-9;
+            var orderedAtTwo = Play.NoteMotionSampler.Sample(ordered, 1250, 1);
+            bool sentinelOk = Math.Abs(orderedAtTwo.YOffset - 6) < 1e-9;
+
+            bool baseZeroTimeOk = Math.Abs(Play.NoteMotion.ApplyBoost(
+                144, 500, 0, 10, false) - 134) < 1e-9;
+            bool customGateOk = Math.Abs(Play.NoteMotion.ApplyBoost(
+                144, 500, 0, 0, true) - 144) < 1e-9;
+
+            var offsetChart = new VscChart();
+            offsetChart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+            var offsetVsm = VsmTimeline.Parse("0,0,linear,2000,2000,yoffset,-1\n", offsetChart, 240);
+            var offsetSession = new Play.PlaySession();
+            offsetSession.Build(offsetChart, 240);
+            var offsetNote = offsetSession.Lanes[0][0];
+            var offsetMotion = Play.NoteMotionSampler.Sample(offsetVsm, 0, 1);
+            bool offsetLifetimeOk = offsetMotion.Y(1000, 0) > 180
+                                    && View.PlayfieldView.IsRenderable(offsetSession, 0, 0,
+                                        Play.NoteKind.Chip, offsetNote);
+            var noKeys = new bool[4];
+            offsetSession.Update(1301, noKeys, noKeys);
+            offsetLifetimeOk &= !View.PlayfieldView.IsRenderable(offsetSession, 0, 0,
+                Play.NoteKind.Chip, offsetNote);
+
+            var negativeChart = new VscChart();
+            negativeChart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+            var negativeVsm = VsmTimeline.Parse("0,0,linear,-1,-1,scrollind0,-1\n", negativeChart, 240);
+            var negativeSession = new Play.PlaySession();
+            negativeSession.Build(negativeChart, 240);
+            var negativeNote = negativeSession.Lanes[0][0];
+            var negativeMotion = Play.NoteMotionSampler.Sample(negativeVsm, 0, 1);
+            bool negativeLifetimeOk = negativeMotion.Y(1000, 0) > 180
+                                      && View.PlayfieldView.IsRenderable(negativeSession, 0, 0,
+                                          Play.NoteKind.Chip, negativeNote);
+
+            var holdChart = new VscChart();
+            holdChart.Events.Add(new VscEvent { Ms = 1000, Type = 2, Lane = 0, End = 2000 });
+            var holdSession = new Play.PlaySession { Autoplay = true };
+            holdSession.Build(holdChart, 240);
+            var holdNote = holdSession.Lanes[0][0];
+            holdSession.Update(1001, noKeys, noKeys);
+            var activeHoldMotion = Play.NoteMotionSampler.Sample(
+                VsmTimeline.Parse("1,0,linear,0,-1,scrollind0,-1\n", holdChart, 240),
+                1000, 1);
+            bool activeHoldOk = !holdSession.IsNotePending(0, 0)
+                                && holdSession.IsHoldTracked(holdNote)
+                                && View.PlayfieldView.IsRenderable(holdSession, 0, 0,
+                                    Play.NoteKind.Hold, holdNote)
+                                && double.IsFinite(activeHoldMotion.Y(0, 0))
+                                && double.IsFinite(activeHoldMotion.Y(1000, 0));
+            bool activeHoldBodyOk = View.PlayfieldView.TryGetHoldBodyBounds(
+                144, 174, true, out float activeBodyTop, out float activeBodyBottom)
+                                  && activeBodyTop > activeBodyBottom;
+            bool pendingHoldSwapOk = View.PlayfieldView.TryGetHoldBodyBounds(
+                100, 150, false, out float pendingBodyTop, out float pendingBodyBottom)
+                                     && pendingBodyTop > pendingBodyBottom;
+
+            var deferred = VsmTimeline.Parse("0,0,linear,0,0,xoffset,-1\n", chart, 120);
+            bool deferredWarningOk = deferred.CompatibilityWarnings.Any(w => w.Contains("xoffset"));
+
+            string warningRoot = Path.Combine(Path.GetTempPath(), "IcVsvWarning_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(warningRoot);
+            bool vsvWarningOk;
+            try
+            {
+                string vsmPath = Path.Combine(warningRoot, "ENCORE.vsm");
+                File.WriteAllText(vsmPath, "!obj:obj_custom_gimmick\n");
+                File.WriteAllText(Path.ChangeExtension(vsmPath, ".vsv"), "");
+                var withVsv = VsmTimeline.Load(vsmPath, chart, 120);
+                vsvWarningOk = withVsv.CompatibilityWarnings.Any(w => w.Contains("VSV"));
+            }
+            finally
+            {
+                if (Directory.Exists(warningRoot)) Directory.Delete(warningRoot, true);
+            }
+
+            if (!timelineOk) fail++;
+            if (!globalOk) fail++;
+            if (!lanesOk) fail++;
+            if (!judgeOk) fail++;
+            if (!zeroScrollOk || !negativeScrollOk) fail++;
+            if (!yOk || !deterministicOk) fail++;
+            if (!lastWriteOk || !sentinelOk) fail++;
+            if (!baseZeroTimeOk || !customGateOk) fail++;
+            if (!offsetLifetimeOk || !negativeLifetimeOk || !activeHoldOk ||
+                !activeHoldBodyOk || !pendingHoldSwapOk) fail++;
+            if (!deferredWarningOk || !vsvWarningOk) fail++;
+
+            sb.AppendLine($"NOTE MOTION timeline={timelineOk} global={globalOk} lanes={lanesOk} "
+                          + $"judge={judgeOk} y={yOk} deterministic={deterministicOk} "
+                          + $"last-write={lastWriteOk} sentinel={sentinelOk} "
+                          + $"negative={negativeScrollOk} zero={zeroScrollOk} "
+                          + $"boost={baseZeroTimeOk && customGateOk} "
+                          + $"lifetime={offsetLifetimeOk && negativeLifetimeOk && activeHoldOk} "
+                          + $"hold-body={activeHoldBodyOk && pendingHoldSwapOk} "
+                          + $"diagnostics={deferredWarningOk && vsvWarningOk}");
+            sb.AppendLine("note motion mod checks failed=" + fail);
+        }
+
         static void CheckVsmJacketCompatibility(StringBuilder sb)
         {
             int fail = 0;
@@ -952,6 +1109,91 @@ namespace InfinityCreating.EditorTools
             }
             sb.AppendLine($"VSM CORPUS files={files} events={events} failures={failures}");
             sb.AppendLine("vsm corpus checks failed=" + failures);
+        }
+
+        static bool IsTargetNoteMotionMod(string name)
+        {
+            if (name == "scrollspeed" || name == "velocity" || name == "yoffset" ||
+                name == "wave" || name == "driven" || name == "boost_time" ||
+                name == "boost_distance")
+                return true;
+            for (int lane = 0; lane < 7; lane++)
+            {
+                if (name == "scrollind" + lane || name == "yoffsetind" + lane ||
+                    name == "boost_timeind" + lane || name == "boost_distanceind" + lane)
+                    return true;
+            }
+            return false;
+        }
+
+        static void CheckNoteMotionCorpus(StringBuilder sb)
+        {
+            int files = 0, rows = 0, samples = 0, failures = 0;
+            foreach (var song in ChartLibrary.Scan(ChartLibrary.DefaultRoot))
+            {
+                double initialBpm = ParseBpm(song.BpmDisplay) * 2.0;
+                foreach (string difficulty in song.Difficulties)
+                {
+                    string vscPath = ChartLibrary.DifficultyPath(song, difficulty);
+                    string vsmPath = System.IO.Path.ChangeExtension(vscPath, ".vsm");
+                    if (!File.Exists(vsmPath)) continue;
+
+                    var chart = VscParser.ParseFile(vscPath);
+                    var vsm = VsmTimeline.Load(vsmPath, chart, initialBpm > 1 ? initialBpm : 240);
+                    var targetEvents = vsm.Events.FindAll(e => e.Proxy == -1 && IsTargetNoteMotionMod(e.Name));
+                    if (targetEvents.Count == 0) continue;
+                    files++;
+                    rows += targetEvents.Count;
+
+                    var times = new List<double>();
+                    foreach (var e in chart.Events)
+                    {
+                        if (e.Type == 3) times.Add(e.Ms);
+                    }
+                    foreach (var e in targetEvents)
+                    {
+                        times.Add(e.StartMs);
+                        if (e.DurationMs > 0)
+                        {
+                            times.Add(e.StartMs + e.DurationMs * 0.5);
+                            times.Add(e.StartMs + e.DurationMs);
+                        }
+                    }
+                    double first = chart.Events.Count == 0 ? 0 : chart.Events.Min(e => e.Ms);
+                    double last = chart.Events.Count == 0 ? 0 : chart.Events.Max(e =>
+                        e.Type == 2 ? Math.Max(e.Ms, e.End) : e.Ms);
+                    for (double t = first; t <= last; t += 100.0) times.Add(t);
+
+                    foreach (double time in times)
+                    {
+                        var snap = Play.NoteMotionSampler.Sample(vsm, time, 1);
+                        bool ok = double.IsFinite(snap.Beat)
+                                  && double.IsFinite(snap.Bpm)
+                                  && double.IsFinite(snap.ScrollSpeed)
+                                  && double.IsFinite(snap.Velocity)
+                                  && double.IsFinite(snap.Driven)
+                                  && double.IsFinite(snap.Wave)
+                                  && double.IsFinite(snap.JudgementLineY);
+                        for (int lane = 0; lane < 7; lane++)
+                        {
+                            ok &= double.IsFinite(snap.LaneScroll(lane))
+                                  && double.IsFinite(snap.LaneYOffset(lane))
+                                  && double.IsFinite(snap.Y(500, lane));
+                            double cutoff = snap.FutureDistance(lane);
+                            ok &= !double.IsNaN(cutoff) && cutoff >= 0;
+                        }
+                        if (!ok)
+                        {
+                            failures++;
+                            if (failures <= 8)
+                                sb.AppendLine($"NOTE MOTION ERROR {song.FolderRel}/{difficulty} at {time:F3}ms");
+                        }
+                        samples++;
+                    }
+                }
+            }
+            sb.AppendLine($"NOTE MOTION CORPUS files={files} source-events={rows} samples={samples} failures={failures}");
+            sb.AppendLine("note motion corpus checks failed=" + failures);
         }
 
         static void CheckChartReloadAndLibrary(StringBuilder sb)

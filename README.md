@@ -40,8 +40,6 @@
 | `↑` `↓` | 切难度 |
 | `Q` | 退出对局回到选曲页 |
 | `Enter` | 选曲页开始游戏 |
-| `[` `]` | note speed 1..20（原版 `op_note_speed`） |
-| `,` `.` | 输入 offset ±5 ms（写入 PlayerPrefs，下次启动保留） |
 | `End` | 开发用：直接跳到结算页 |
 
 ## 现状
@@ -59,8 +57,9 @@
 | 滚动曲线 | ✅ 移植 `NoteMotion`（`scroll = op_note_speed/5+1`，默认 1.2 → 0.12 px/ms） |
 | HUD 四角 | ✅ 2024 版式：整屏框、右上分数窗、左下曲名/作曲（**原版位图字体** nt_credits / nt_monacovs）、右下难度条+Level+数字、自动播放徽章 |
 | **音频** | ✅ 已接（M1）：`music.ogg` → `AudioSource`，`AudioClock` 用 `AudioSettings.dspTime` 当唯一时基；起始位置照原版 `cc_Create:109`（`min(firstNote-1.5s, 0) - 1.5s` 前奏），音频用 `PlayScheduled` 对齐 0 点；实测 1/2/3s 音画偏差 0.0ms |
-| 选曲 UI | 占位（M2）：黑底 + 当前曲目/难度 + 按键提示；真正的列表/封面在 M3 |
-| mods（CGM / SV） | ⬜ 未解析 `.vsm`（gimmick 在 `.vsm`，不在 `.vsc`）；`wave/driven/boost` 恒为 0 |
+| 选曲 UI | ✅ 列表式选曲、搜索、难度过滤、曲名/BPM 排序、曲绘缓存和键盘/鼠标导航 |
+| note motion mods | ✅ `scrollspeed / velocity / scrollind / yoffset(+ind) / wave / driven / boost_time(+ind) / boost_distance(+ind)` 已接 |
+| 其它 VSM 演出 | 🟡 `.vsm` 已解析；`xoffset / beat / noterot / notealp / freeze / drawuntil`、proxy、动态粒子仍待接 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
 | 暂停 / 结算 | ✅ M2：PAUSE 面板（隐藏 HUD）、结算页（分数/acc/判定分布/FC·AC 徽章，自动进入，音频停止） |
 
@@ -75,9 +74,10 @@
 Assets/
   Scripts/
     Chart/VscChart.cs       .vsc 解析（返回事件流 + 警告）
+    Chart/VsmTimeline.cs    .vsm 解析、BPM 正反查和确定性 mod 轨道
     Chart/ChartLibrary.cs   扫描 Custom Songs、读 info.json 元数据
     Play/PlaySession.cs     判定 + 计分（纯 C#，无 Unity 依赖，可单测/headless）
-    Play/NoteMotion.cs      gmlNoteModsY 滚动公式（WTFPL，移植自 KuroakiGimmick）
+    Play/NoteMotion.cs      逐帧 NoteMotion 快照和 7 轨滚动公式
     App/AppController.cs    状态机（Boot/SongSelect/Play/Results）+ 歌单/谱面/时钟
     App/AudioClock.cs       音频时基（dspTime），可退回手动累加
     App/AppSettings.cs      输入 offset / note speed（纯数据）
@@ -86,18 +86,18 @@ Assets/
     View/PauseView.cs       暂停面板
     View/ResultsView.cs     结算页
     Audio/TrackPlayer.cs    music.ogg 加载 / 暂停 / 重同步
-    Game.cs                 装配：相机/视图/输入 → AppController（约 390 行）
+    Game.cs                 装配：相机/视图/输入/音频/快照 → AppController
   Editor/
     SetupScene.cs           生成 Assets/Scenes/Main.unity
-    ArtImportSettings.cs    Resources/Play 下贴图强制 PPU=1 / Point / 不压缩
     ChartTests.cs           批量对拍 + 自动播放断言 → TestReport.txt
+    NoteMotionOracle.cs     导出 GML 数值对拍样本
     BuildScript.cs          构建 Build/InfinityCreating.exe
-  Resources/Play/           原版 note / overlay / 判定字贴图（从 data.win 导出）
   StreamingAssets/oracle.tsv Python 参考实现导出的期望值（137 行）
 tools/
   export_note_sprites.csx   UMT CLI：按 sprite 名从 data.win 导出
   export_object_sprites.csx UMT CLI：按对象名查 sprite 再导出
   compare_shots.py          原版/我们 的截图数值对比
+  vsm_note_motion_oracle.py 独立 GML NoteMotion 数值对拍
 ```
 
 ## 验证
@@ -115,6 +115,16 @@ tools/
 当前基线：`parsed=137 parseErrors=0 compared=137 mismatches=0`，
 4 张抽样谱自动播放 `perfect=True score=1010000.0`。
 
+基础 note motion 另做 45 张谱、100ms 网格和事件边界采样；独立 Python Oracle：
+
+```powershell
+& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+    -executeMethod InfinityCreating.EditorTools.NoteMotionOracle.Export `
+    -noteMotionOracleOutput 'E:\infinity-creating\TestArtifacts\note_motion_samples.tsv' `
+    -logFile 'E:\vs-note-motion-oracle.log'
+python tools\vsm_note_motion_oracle.py
+```
+
 ## 下一步
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md)：M1 音频与时基 → M2 可玩性 → M3 选曲 → M4 保真度 → M5 打磨。
+基础滚动已经完成。下一步是先接 `xoffset / beat / noterot / notealp / freeze`，随后做动态粒子与 `.vsp`/proxy，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
