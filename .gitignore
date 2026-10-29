@@ -1,0 +1,49 @@
+# Unity generated folders
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# IDE and generated project files
+/.vs/
+/.idea/
+/.vscode/
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Unity packaging and crash data
+*.apk
+*.aab
+*.unitypackage
+*.app
+*.ipa
+crashlytics-build.properties
+sysinfo.txt
+
+# Local build and release output
+/Release/
+/TestReport.txt
+/combo-capture/
+
+# Root-level debug screenshots
+/*.png
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini

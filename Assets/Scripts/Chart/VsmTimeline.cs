@@ -1,0 +1,442 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+
+namespace InfinityCreating
+{
+    /// <summary>One parsed .vsm mod row. Beat and duration remain in beats until the BPM map is built.</summary>
+    public sealed class VsmEvent
+    {
+        public double Beat;
+        public double DurationBeats;
+        public string Ease;
+        public double From;
+        public double To;
+        public string Name;
+        public int Proxy;
+        public int Order;
+        public int SourceLine;
+
+        public double StartMs;
+        public double DurationMs;
+        internal double ResolvedFrom;
+        internal double ResolvedTo;
+    }
+
+    /// <summary>
+    /// Minimal, deterministic reader for Custom Gimmicks .vsm files. It expands beat ranges and
+    /// converts beat time through the chart's BPM list, which is required for jacket/particle
+    /// controls to remain compatible across BPM changes.
+    /// </summary>
+    public sealed class VsmTimeline
+    {
+        const double OriginalFrom = 573613.0;
+
+        sealed class BpmPoint
+        {
+            public double TimeMs;
+            public double Beat;
+            public double Bpm;
+        }
+
+        readonly List<BpmPoint> bpm = new List<BpmPoint>();
+        readonly Dictionary<string, List<VsmEvent>> tracks =
+            new Dictionary<string, List<VsmEvent>>(StringComparer.OrdinalIgnoreCase);
+
+        public readonly List<VsmEvent> Events = new List<VsmEvent>();
+        public readonly List<string> Warnings = new List<string>();
+        public string ObjectName { get; private set; } = string.Empty;
+        public int ProxyCount { get; private set; }
+        public string Path { get; private set; }
+
+        public static VsmTimeline Empty(VscChart chart, double initialBpm)
+        {
+            var timeline = new VsmTimeline();
+            timeline.Build(chart, initialBpm);
+            return timeline;
+        }
+
+        public static VsmTimeline Load(string path, VscChart chart, double initialBpm)
+        {
+            if (!File.Exists(path)) return Empty(chart, initialBpm);
+            var timeline = Parse(File.ReadAllText(path), chart, initialBpm);
+            timeline.Path = path;
+            return timeline;
+        }
+
+        public static VsmTimeline Parse(string text, VscChart chart, double initialBpm)
+        {
+            var timeline = new VsmTimeline();
+            bool inPerFrame = false;
+            int order = 0;
+            string[] lines = (text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0 || line.StartsWith("//", StringComparison.Ordinal) ||
+                    line.StartsWith("#", StringComparison.Ordinal) ||
+                    line.StartsWith(";", StringComparison.Ordinal))
+                    continue;
+
+                int comment = line.IndexOf("//", StringComparison.Ordinal);
+                if (comment >= 0) line = line.Substring(0, comment).Trim();
+                if (line.Length == 0) continue;
+
+                if (line.Equals("mpf", StringComparison.OrdinalIgnoreCase))
+                {
+                    inPerFrame = true;
+                    continue;
+                }
+                if (line.Equals("mods", StringComparison.OrdinalIgnoreCase))
+                {
+                    inPerFrame = false;
+                    continue;
+                }
+                if (line[0] == '!')
+                {
+                    int colon = line.IndexOf(':');
+                    if (colon < 0) continue;
+                    string key = line.Substring(1, colon - 1).Trim();
+                    string value = line.Substring(colon + 1).Trim();
+                    if (key.Equals("obj", StringComparison.OrdinalIgnoreCase))
+                        timeline.ObjectName = value;
+                    else if (key.Equals("proxies", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int proxies))
+                            timeline.ProxyCount = proxies;
+                    }
+                    continue;
+                }
+                if (inPerFrame) continue;
+
+                string[] parts = line.Split(',');
+                if (parts.Length < 7)
+                {
+                    timeline.Warnings.Add("VSM line " + (i + 1) + ": expected 7 fields");
+                    continue;
+                }
+
+                if (!TryNumber(parts[1], out double duration) ||
+                    !TryEndpoint(parts[3], out double from) ||
+                    !TryEndpoint(parts[4], out double to) ||
+                    !TryInt(parts[6], out int proxy))
+                {
+                    timeline.Warnings.Add("VSM line " + (i + 1) + ": non-numeric field");
+                    continue;
+                }
+
+                string mod = parts[5].Trim();
+                if (mod.Length == 0)
+                {
+                    timeline.Warnings.Add("VSM line " + (i + 1) + ": empty mod name");
+                    continue;
+                }
+
+                if (!TryBeatRange(parts[0], out double start, out double end, out double step, out int count))
+                {
+                    timeline.Warnings.Add("VSM line " + (i + 1) + ": invalid beat range");
+                    continue;
+                }
+
+                string normalizedEase = ModEasing.Normalize(parts[2]);
+                if (normalizedEase == null)
+                {
+                    timeline.Warnings.Add("VSM line " + (i + 1) + ": unknown easing '" + parts[2].Trim()
+                        + "', using linear");
+                    normalizedEase = "linear";
+                }
+
+                for (int n = 0; n < count; n++)
+                {
+                    timeline.Events.Add(new VsmEvent
+                    {
+                        Beat = start + n * step,
+                        DurationBeats = duration,
+                        Ease = normalizedEase,
+                        From = from,
+                        To = to,
+                        Name = mod,
+                        Proxy = proxy,
+                        Order = order++,
+                        SourceLine = i + 1,
+                    });
+                }
+            }
+
+            timeline.Build(chart, initialBpm);
+            return timeline;
+        }
+
+        /// <summary>
+        /// Samples a global mod at render time. The latest started write wins, matching the single
+        /// GameMaker instance variable. Returns <paramref name="fallback"/> when no write exists.
+        /// </summary>
+        public double ValueAt(string name, double timeMs, double fallback)
+        {
+            if (string.IsNullOrEmpty(name) || !tracks.TryGetValue(name, out var list) || list.Count == 0)
+                return fallback;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (list[mid].StartMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            return low == 0 ? fallback : Evaluate(list[low - 1], timeMs);
+        }
+
+        public double TimeAtBeat(double beat)
+        {
+            if (bpm.Count == 0) return beat * 500.0;
+            int low = 0, high = bpm.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (bpm[mid].Beat <= beat) low = mid + 1;
+                else high = mid;
+            }
+            var point = bpm[Math.Max(0, low - 1)];
+            return point.TimeMs + (beat - point.Beat) * 60000.0 / point.Bpm;
+        }
+
+        void Build(VscChart chart, double initialBpm)
+        {
+            BuildBpm(chart, initialBpm);
+            Events.Sort((a, b) =>
+            {
+                double ta = TimeAtBeat(a.Beat), tb = TimeAtBeat(b.Beat);
+                int byTime = ta.CompareTo(tb);
+                return byTime != 0 ? byTime : a.Order.CompareTo(b.Order);
+            });
+
+            for (int i = 0; i < Events.Count; i++)
+            {
+                var e = Events[i];
+                e.StartMs = TimeAtBeat(e.Beat);
+                double bpmAtStart = BpmAtBeat(e.Beat);
+                e.DurationMs = e.DurationBeats * 60000.0 / bpmAtStart;
+                if (e.Proxy != -1) continue;
+                if (!tracks.TryGetValue(e.Name, out var list))
+                {
+                    list = new List<VsmEvent>();
+                    tracks.Add(e.Name, list);
+                }
+                list.Add(e);
+            }
+
+            foreach (var pair in tracks)
+            {
+                var list = pair.Value;
+                list.Sort((a, b) =>
+                {
+                    int byTime = a.StartMs.CompareTo(b.StartMs);
+                    return byTime != 0 ? byTime : a.Order.CompareTo(b.Order);
+                });
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var e = list[i];
+                    double current = EvaluateList(list, i, e.StartMs, DefaultValue(e.Name));
+                    e.ResolvedFrom = e.From == OriginalFrom ? current : e.From;
+                    e.ResolvedTo = e.To == OriginalFrom ? e.ResolvedFrom : e.To;
+                }
+            }
+        }
+
+        void BuildBpm(VscChart chart, double initialBpm)
+        {
+            double initial = initialBpm > 1 ? initialBpm : 240.0;
+            bpm.Add(new BpmPoint { TimeMs = 0, Beat = 0, Bpm = initial });
+            var changes = new List<VscEvent>();
+            foreach (var e in chart.Events)
+                if (e.Type == 3 && e.Bpm > 1) changes.Add(e);
+            changes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
+
+            foreach (var change in changes)
+            {
+                if (change.Ms <= 0)
+                {
+                    bpm[0].Bpm = change.Bpm;
+                    continue;
+                }
+                var previous = bpm[bpm.Count - 1];
+                if (change.Ms == previous.TimeMs)
+                {
+                    previous.Bpm = change.Bpm;
+                    continue;
+                }
+                double beat = previous.Beat + (change.Ms - previous.TimeMs) * previous.Bpm / 60000.0;
+                bpm.Add(new BpmPoint { TimeMs = change.Ms, Beat = beat, Bpm = change.Bpm });
+            }
+        }
+
+        double BpmAtBeat(double beat)
+        {
+            if (bpm.Count == 0) return 120.0;
+            int low = 0, high = bpm.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (bpm[mid].Beat <= beat) low = mid + 1;
+                else high = mid;
+            }
+            return bpm[Math.Max(0, low - 1)].Bpm;
+        }
+
+        static double EvaluateList(List<VsmEvent> list, int exclusiveEnd, double timeMs, double fallback)
+        {
+            for (int i = exclusiveEnd - 1; i >= 0; i--)
+                if (timeMs >= list[i].StartMs)
+                    return Evaluate(list[i], timeMs);
+            return fallback;
+        }
+
+        static double Evaluate(VsmEvent e, double timeMs)
+        {
+            if (e.DurationMs <= 0) return e.ResolvedTo;
+            double progress = Math.Clamp((timeMs - e.StartMs) / e.DurationMs, 0, 1);
+            return e.ResolvedFrom + (e.ResolvedTo - e.ResolvedFrom) * ModEasing.Eval(e.Ease, progress);
+        }
+
+        static double DefaultValue(string name)
+        {
+            if (name.Equals("particle_alpha", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("particlexpower", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("particleypower", StringComparison.OrdinalIgnoreCase)) return 0.5;
+            if (name.Equals("plaudite_jacket", StringComparison.OrdinalIgnoreCase)) return 11.0;
+            return 0.0;
+        }
+
+        static bool TryNumber(string text, out double value)
+        {
+            string token = (text ?? string.Empty).Trim();
+            if (token.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
+                ulong.TryParse(token.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture,
+                    out ulong hex))
+            {
+                value = hex;
+                return true;
+            }
+            return double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                   && double.IsFinite(value);
+        }
+
+        static bool TryInt(string text, out int value)
+        {
+            value = 0;
+            if (!TryNumber(text, out double number)) return false;
+            value = (int)Math.Round(number);
+            return true;
+        }
+
+        static bool TryEndpoint(string text, out double value)
+        {
+            if ((text ?? string.Empty).Trim() == "_")
+            {
+                value = OriginalFrom;
+                return true;
+            }
+            return TryNumber(text, out value);
+        }
+
+        static bool TryBeatRange(string text, out double start, out double end, out double step, out int count)
+        {
+            start = end = step = 0;
+            count = 0;
+            string range = (text ?? string.Empty).Trim().Replace("(", string.Empty).Replace(")", string.Empty);
+            string[] p = range.Split(':');
+            if (p.Length > 3 || !TryNumber(p[0], out start)) return false;
+            end = start;
+            step = 1;
+            if (p.Length > 1 && p[1].Trim().Length > 0 && !TryNumber(p[1], out end)) return false;
+            if (p.Length > 2 && p[2].Trim().Length > 0 && !TryNumber(p[2], out step)) return false;
+            if (step <= 0 || end + 0.0000001 < start) return false;
+            double rawCount = Math.Floor((end - start) / step + 0.0000001) + 1;
+            if (rawCount <= 0 || rawCount > 100000) return false;
+            count = (int)rawCount;
+            return true;
+        }
+    }
+
+    /// <summary>The easing names/numerics used by Custom Gimmicks 1.14.2.</summary>
+    static class ModEasing
+    {
+        static readonly string[] KnownNames =
+            "linear inSine outSine inOutSine inQuad outQuad inOutQuad inCubic outCubic inOutCubic inQuart outQuart inOutQuart inQuint outQuint inOutQuint inExpo outExpo inOutExpo inCirc outCirc inOutCirc inBack outBack inOutBack inElastic outElastic inOutElastic inBounce outBounce inOutBounce"
+                .Split(' ');
+
+        public static string Normalize(string name)
+        {
+            string normalized = (name ?? string.Empty).Trim();
+            if (normalized.StartsWith("Ease", StringComparison.OrdinalIgnoreCase))
+                normalized = normalized.Substring(4);
+            foreach (string known in KnownNames)
+                if (known.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                    return known;
+            return null;
+        }
+
+        public static double Eval(string ease, double t)
+        {
+            t = Math.Clamp(t, 0, 1);
+            if (t <= 0 || t >= 1) return t;
+            const double back = 1.70158;
+            switch (ease)
+            {
+                case "inSine": return 1 - Math.Cos(t * Math.PI / 2);
+                case "outSine": return Math.Sin(t * Math.PI / 2);
+                case "inOutSine": return (1 - Math.Cos(Math.PI * t)) / 2;
+                case "inQuad": return t * t;
+                case "outQuad": return 1 - Math.Pow(1 - t, 2);
+                case "inOutQuad": return InOut(t, 2);
+                case "inCubic": return t * t * t;
+                case "outCubic": return 1 - Math.Pow(1 - t, 3);
+                case "inOutCubic": return InOut(t, 3);
+                case "inQuart": return Math.Pow(t, 4);
+                case "outQuart": return 1 - Math.Pow(1 - t, 4);
+                case "inOutQuart": return InOut(t, 4);
+                case "inQuint": return Math.Pow(t, 5);
+                case "outQuint": return 1 - Math.Pow(1 - t, 5);
+                case "inOutQuint": return InOut(t, 5);
+                case "inExpo": return Math.Pow(2, 10 * (t - 1));
+                case "outExpo": return 1 - Math.Pow(2, -10 * t);
+                case "inOutExpo": return t < .5 ? Math.Pow(2, 20 * t - 10) / 2 : (2 - Math.Pow(2, -20 * t + 10)) / 2;
+                case "inCirc": return 1 - Math.Sqrt(1 - t * t);
+                case "outCirc": return Math.Sqrt(1 - Math.Pow(t - 1, 2));
+                case "inOutCirc": return t < .5 ? (1 - Math.Sqrt(1 - 4 * t * t)) / 2 : (Math.Sqrt(1 - Math.Pow(-2 * t + 2, 2)) + 1) / 2;
+                case "inBack": return (back + 1) * t * t * t - back * t * t;
+                case "outBack": return 1 + (back + 1) * Math.Pow(t - 1, 3) + back * Math.Pow(t - 1, 2);
+                case "inOutBack": return t < .5 ? Math.Pow(2 * t, 2) * ((back * 1.525 + 1) * 2 * t - back * 1.525) / 2 : (Math.Pow(2 * t - 2, 2) * ((back * 1.525 + 1) * (t * 2 - 2) + back * 1.525) + 2) / 2;
+                case "inElastic": return -Math.Pow(2, 10 * t - 10) * Math.Sin((t * 10 - 10.75) * 2 * Math.PI / 3);
+                case "outElastic": return Math.Pow(2, -10 * t) * Math.Sin((t * 10 - .75) * 2 * Math.PI / 3) + 1;
+                case "inOutElastic": return t < .5 ? -(Math.Pow(2, 20 * t - 10) * Math.Sin((20 * t - 11.125) * 2 * Math.PI / 4.5)) / 2 : Math.Pow(2, -20 * t + 10) * Math.Sin((20 * t - 11.125) * 2 * Math.PI / 4.5) / 2 + 1;
+                case "outBounce": return Bounce(t);
+                case "inBounce": return 1 - Bounce(1 - t);
+                case "inOutBounce": return t < .5 ? (1 - Bounce(1 - 2 * t)) / 2 : (1 + Bounce(2 * t - 1)) / 2;
+                default: return t;
+            }
+        }
+
+        static double InOut(double t, int power)
+        {
+            return t < .5 ? Math.Pow(2 * t, power) / 2 : 1 - Math.Pow(2 - 2 * t, power) / 2;
+        }
+
+        static double Bounce(double t)
+        {
+            if (t < 1 / 2.75) return 7.5625 * t * t;
+            if (t < 2 / 2.75)
+            {
+                t -= 1.5 / 2.75;
+                return 7.5625 * t * t + .75;
+            }
+            if (t < 2.5 / 2.75)
+            {
+                t -= 2.25 / 2.75;
+                return 7.5625 * t * t + .9375;
+            }
+            t -= 2.625 / 2.75;
+            return 7.5625 * t * t + .984375;
+        }
+    }
+}

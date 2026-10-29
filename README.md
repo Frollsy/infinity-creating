@@ -1,0 +1,120 @@
+# Infinity/Creating — Vivid Stasis 自定义谱模拟器（Unity）
+
+读取 `Custom Songs` 里的 `.vsc` 自定义谱面并游玩：4 条主轨 + 左/中/右 bumper 轨，
+判定/连击/分数按原版规则实现（依据见 `../vividstasis-sim/JUDGEMENT.md`），
+渲染尽量 1:1 还原原版的 320×180 画面。
+
+![gameplay](docs/hold-connected.jpg)
+
+## 命名
+
+| 用途 | 值 |
+|---|---|
+| 品牌 / 展示名 | **Infinity/Creating** |
+| 技术名（exe、数据目录、命名空间、日志前缀组件名） | `InfinityCreating` |
+| 日志前缀 | `[Infinity/Creating]` |
+| 编辑器菜单 | `Infinity/Creating/Run chart tests` |
+
+它仍然是 **Vivid Stasis 自定义谱的模拟器**：谱面源、判定规则、贴图网格都来自 VS，
+改名只是为了让这个工程有自己的身份，不再和游戏本身混称。
+
+## 运行
+
+**编辑器**：用 Unity 6（6000.0.58f2）打开本工程 → 打开 `Assets/Scenes/Main.unity` → Play。
+
+**独立版**：已构建在 `Build/InfinityCreating.exe`（1600x900）。
+
+谱面来源路径在 `Game.customSongsRoot`（默认 `D:\Steam\steamapps\common\vividstasis\Custom Songs`），
+在 Hierarchy 里选中 `Main`（Game 对象）可以在 Inspector 改。默认从 `APO / ENCORE` 开始。
+
+## 操作
+
+| 键 | 作用 |
+|---|---|
+| `D F J K` | 四条主轨 |
+| bumper | 不占用额外键：左 = D 或 F，中 = F 或 J，右 = J 或 K（和原版一致） |
+| `A` | 切换自动播放（默认开） |
+| `Space` / `Esc` | 暂停 / 继续（暂停时显示 PAUSE 面板） |
+| `R` | 重开当前谱面（结算页也可直接再来一局） |
+| `←` `→` | 切歌（选曲页/游戏中都可用） |
+| `↑` `↓` | 切难度 |
+| `Q` | 退出对局回到选曲页 |
+| `Enter` | 选曲页开始游戏 |
+| `[` `]` | note speed 1..20（原版 `op_note_speed`） |
+| `,` `.` | 输入 offset ±5 ms（写入 PlayerPrefs，下次启动保留） |
+| `End` | 开发用：直接跳到结算页 |
+
+## 现状
+
+| 模块 | 状态 |
+|---|---|
+| `.vsc` 解析（C#，逐行对齐 `load_text_chart`） | ✅ 137/137 张与 Python 参考实现**完全一致**（事件数 + noteCount） |
+| 判定核心（5 档窗口 / early-late / hold 头·片段·尾 / mine / bumper / combo） | ✅ 自动播放全 acrit，分数正好 **1,010,000**，combo = noteCount |
+| 坐标系 | ✅ 原版 **320×180** 网格，1 世界单位 = 1 原版像素；判定线 y=144（Unity 36） |
+| note 贴图 | ✅ 直接用原版 `sp_note_chip / hold`；**左轨蓝、右轨粉**（原版 `subimg = i>=2` 选帧） |
+| hold | ✅ 三段式：尾锚点 -6、身体连到端帽、头过线后不再画头帽 |
+| bumper | ✅ 三套：normal / timing(type 8) / mine(type 7)，画布 107/107/45、origin 53/53/22 |
+| 轨道背景 / 判定区 | ✅ `sp_laneOverlay`（左蓝右红整块）+ `sp_holdnote_overlay`（判定线下 93×36，顶行即判定线） |
+| 判定字 | ✅ 原版描边 `sp_judgements_2`（75×16）+ 右侧 combo |
+| 滚动曲线 | ✅ 移植 `NoteMotion`（`scroll = op_note_speed/5+1`，默认 1.2 → 0.12 px/ms） |
+| HUD 四角 | ✅ 2024 版式：整屏框、右上分数窗、左下曲名/作曲（**原版位图字体** nt_credits / nt_monacovs）、右下难度条+Level+数字、自动播放徽章 |
+| **音频** | ✅ 已接（M1）：`music.ogg` → `AudioSource`，`AudioClock` 用 `AudioSettings.dspTime` 当唯一时基；起始位置照原版 `cc_Create:109`（`min(firstNote-1.5s, 0) - 1.5s` 前奏），音频用 `PlayScheduled` 对齐 0 点；实测 1/2/3s 音画偏差 0.0ms |
+| 选曲 UI | 占位（M2）：黑底 + 当前曲目/难度 + 按键提示；真正的列表/封面在 M3 |
+| mods（CGM / SV） | ⬜ 未解析 `.vsm`（gimmick 在 `.vsm`，不在 `.vsc`）；`wave/driven/boost` 恒为 0 |
+| 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
+| 暂停 / 结算 | ✅ M2：PAUSE 面板（隐藏 HUD）、结算页（分数/acc/判定分布/FC·AC 徽章，自动进入，音频停止） |
+
+> 完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)；
+> 从 KuroakiGimmick 能移植什么见 [docs/PORT-KG.md](docs/PORT-KG.md)；
+> **接手开发请先读 [docs/HANDOFF-CODEX.md](docs/HANDOFF-CODEX.md)**；
+> 分层、硬规则与重构计划见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（提交前请过一遍）。
+
+## 结构
+
+```
+Assets/
+  Scripts/
+    Chart/VscChart.cs       .vsc 解析（返回事件流 + 警告）
+    Chart/ChartLibrary.cs   扫描 Custom Songs、读 info.json 元数据
+    Play/PlaySession.cs     判定 + 计分（纯 C#，无 Unity 依赖，可单测/headless）
+    Play/NoteMotion.cs      gmlNoteModsY 滚动公式（WTFPL，移植自 KuroakiGimmick）
+    App/AppController.cs    状态机（Boot/SongSelect/Play/Results）+ 歌单/谱面/时钟
+    App/AudioClock.cs       音频时基（dspTime），可退回手动累加
+    App/AppSettings.cs      输入 offset / note speed（纯数据）
+    View/PlayfieldView.cs   对象池渲染、轨道/判定区、note/hold/bumper sprite
+    View/HudView.cs         游戏中 HUD（读 HudState 快照）
+    View/PauseView.cs       暂停面板
+    View/ResultsView.cs     结算页
+    Audio/TrackPlayer.cs    music.ogg 加载 / 暂停 / 重同步
+    Game.cs                 装配：相机/视图/输入 → AppController（约 390 行）
+  Editor/
+    SetupScene.cs           生成 Assets/Scenes/Main.unity
+    ArtImportSettings.cs    Resources/Play 下贴图强制 PPU=1 / Point / 不压缩
+    ChartTests.cs           批量对拍 + 自动播放断言 → TestReport.txt
+    BuildScript.cs          构建 Build/InfinityCreating.exe
+  Resources/Play/           原版 note / overlay / 判定字贴图（从 data.win 导出）
+  StreamingAssets/oracle.tsv Python 参考实现导出的期望值（137 行）
+tools/
+  export_note_sprites.csx   UMT CLI：按 sprite 名从 data.win 导出
+  export_object_sprites.csx UMT CLI：按对象名查 sprite 再导出
+  compare_shots.py          原版/我们 的截图数值对比
+```
+
+## 验证
+
+```powershell
+# 解析对拍 + 自动播放断言（结果写到 TestReport.txt）
+& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+    -executeMethod InfinityCreating.EditorTools.ChartTests.RunAll -logFile 'E:\vs-tests.log'
+
+# 构建
+& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+    -executeMethod InfinityCreating.EditorTools.BuildScript.Build -logFile 'E:\vs-build.log'
+```
+
+当前基线：`parsed=137 parseErrors=0 compared=137 mismatches=0`，
+4 张抽样谱自动播放 `perfect=True score=1010000.0`。
+
+## 下一步
+
+见 [docs/ROADMAP.md](docs/ROADMAP.md)：M1 音频与时基 → M2 可玩性 → M3 选曲 → M4 保真度 → M5 打磨。

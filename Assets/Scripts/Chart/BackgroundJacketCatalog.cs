@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace InfinityCreating
+{
+    public enum BackgroundJacketKind
+    {
+        Default,
+        Builtin,
+        Custom,
+    }
+
+    public readonly struct BackgroundJacketSelection
+    {
+        public BackgroundJacketSelection(BackgroundJacketKind kind, int id, string path, string builtin)
+        {
+            Kind = kind;
+            Id = id;
+            Path = path;
+            Builtin = builtin;
+        }
+
+        public readonly BackgroundJacketKind Kind;
+        public readonly int Id;
+        public readonly string Path;
+        public readonly string Builtin;
+    }
+
+    /// <summary>
+    /// Resolves the image used by o_csm_jacket. The 12 plaudite slots and custom jacket[id]
+    /// wrapping rules follow Custom Gimmicks 1.14.2 exactly.
+    /// </summary>
+    public sealed class BackgroundJacketCatalog
+    {
+        static readonly string[] PlauditeNames =
+        {
+            "transparent", "pyromania", "valor", "unraveling", "supernova", "libertia",
+            "stopmotion", "convergence", "red", "plaudite", "astellion",
+        };
+
+        readonly SortedDictionary<int, string> custom = new SortedDictionary<int, string>();
+        public readonly List<string> Warnings = new List<string>();
+
+        public string Mode { get; private set; } = "plaudite";
+        public string DefaultJacketPath { get; private set; }
+        public int CustomArrayLength { get; private set; } = 1;
+
+        public static BackgroundJacketCatalog Load(SongEntry song, string difficulty)
+        {
+            var catalog = new BackgroundJacketCatalog();
+            if (song == null) return catalog;
+
+            string directory = Path.Combine(song.Root, song.FolderRel);
+            catalog.DefaultJacketPath = song.JacketPath;
+            string specificConfig = Path.Combine(directory, (difficulty ?? string.Empty) + "_cgmk_config.json");
+            string globalConfig = Path.Combine(directory, "cgmk_config.json");
+            string config = File.Exists(specificConfig) ? specificConfig
+                : File.Exists(globalConfig) ? globalConfig
+                : null;
+            string mode = config == null ? null : ChartLibrary.ReadJsonString(config, "JACKET_MANAGE_MODE");
+            if (!string.IsNullOrEmpty(mode))
+                catalog.Mode = mode.Trim().ToLowerInvariant();
+            if (catalog.Mode != "custom" && catalog.Mode != "plaudite")
+            {
+                catalog.Warnings.Add("Unknown JACKET_MANAGE_MODE '" + mode + "', using plaudite");
+                catalog.Mode = "plaudite";
+            }
+
+            if (catalog.Mode == "custom")
+            {
+                int maxId = 0;
+                foreach (string path in Directory.GetFiles(directory))
+                {
+                    string extension = Path.GetExtension(path);
+                    if (!extension.Equals(".png", StringComparison.OrdinalIgnoreCase) &&
+                        !extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+                        !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string stem = Path.GetFileNameWithoutExtension(path);
+                    if (!stem.StartsWith("jacket[", StringComparison.OrdinalIgnoreCase)) continue;
+                    string idText = stem.Substring("jacket[".Length);
+                    if (!int.TryParse(idText, out int id) || id < 0) continue;
+                    maxId = Math.Max(maxId, id);
+                    if (!catalog.custom.ContainsKey(id) ||
+                        extension.Equals(".png", StringComparison.OrdinalIgnoreCase))
+                        catalog.custom[id] = path;
+                }
+                catalog.CustomArrayLength = Math.Max(1, maxId + 1);
+            }
+            return catalog;
+        }
+
+        public BackgroundJacketSelection Resolve(VsmTimeline timeline, double timeMs)
+        {
+            if (Mode == "custom")
+            {
+                double raw = timeline == null ? 0 : timeline.ValueAt("custom_jacket", timeMs, 0);
+                int id = Normalize(raw, CustomArrayLength);
+                if (id == 0) return Default(0);
+                return custom.TryGetValue(id, out string path)
+                    ? new BackgroundJacketSelection(BackgroundJacketKind.Custom, id, path, null)
+                    : Default(id);
+            }
+
+            double plaudite = timeline == null ? 11 : timeline.ValueAt("plaudite_jacket", timeMs, 11);
+            int slot = Normalize(plaudite, 12);
+            if (slot == 11) return Default(11);
+            return new BackgroundJacketSelection(BackgroundJacketKind.Builtin, slot, null, PlauditeNames[slot]);
+        }
+
+        BackgroundJacketSelection Default(int id)
+        {
+            return new BackgroundJacketSelection(BackgroundJacketKind.Default, id,
+                DefaultJacketPath, null);
+        }
+
+        static int Normalize(double value, int length)
+        {
+            if (length <= 0) return 0;
+            if (value < 0) return length - 1;
+            if (!double.IsFinite(value)) return 0;
+            double wrapped = Math.Ceiling(value) % length;
+            return (int)wrapped;
+        }
+    }
+}

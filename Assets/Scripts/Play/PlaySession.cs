@@ -1,0 +1,558 @@
+using System;
+using System.Collections.Generic;
+
+namespace InfinityCreating.Play
+{
+    /// <summary>Judgement tiers, matching the game's 0..4 (lower is better).</summary>
+    public enum Judge
+    {
+        Acrit = 0,  // center perfect
+        Crit = 1,   // 35..70ms
+        Great = 2,  // 70..110ms
+        Good = 3,   // 110..150ms (+ late 150..200ms)
+        Miss = 4
+    }
+
+    /// <summary>Which part of a note produced the judgement (effects depend on it).</summary>
+    public enum HitKind
+    {
+        Chip,       // .vsc 0
+        Wide,       // .vsc 1 / 8 (bumper)
+        HoldHead,   // .vsc 2, the press
+        HoldTick,   // .vsc 2, body beat pieces
+        HoldTail,   // .vsc 2, release / end
+        Mine,       // .vsc 6 / 7 (dodge)
+    }
+
+    public enum NoteKind
+    {
+        Chip,        // .vsc type 0
+        BumperWide,  // .vsc type 1  (200ms window, always acrit)
+        BumperChip,  // .vsc type 8  (graded like a chip)
+        Hold,        // .vsc type 2
+        MineKey,     // .vsc type 6  (must be held at note time)
+        MineBumper   // .vsc type 7
+    }
+
+    /// <summary>
+    /// Timing windows are absolute milliseconds and identical for every note type
+    /// (see JUDGEMENT.md; the game stores them in cc.timings = [35,70,110,150,200]).
+    /// </summary>
+    public static class Windows
+    {
+        public const double W0 = 35;
+        public const double W1 = 70;
+        public const double W2 = 110;
+        public const double W3 = 150;
+        public const double W4 = 200;
+    }
+
+    public sealed class LaneNote
+    {
+        public double Ms;
+        public NoteKind Kind;
+        public double End;        // hold only
+        public double MsPerBeat;  // hold only
+        public int Parts;         // hold only
+    }
+
+    sealed class HoldRuntime
+    {
+        public LaneNote Note;
+        public int Piece = 1;   // the game starts pieces at 1 (obj_pressed_holds_Create: piece:1)
+        public bool Held;
+    }
+
+    /// <summary>
+    /// One completed judgement event. A single session update may contain several events when
+    /// a chord is pressed or multiple hold pieces become due in the same frame.
+    /// </summary>
+    public readonly struct JudgedHit
+    {
+        public readonly Judge Judge;
+        public readonly int Lane;
+        public readonly HitKind Kind;
+        public readonly int ComboAfter;
+        public readonly bool Indicator;
+        public readonly bool Particles;
+        public readonly bool Dust;
+
+        public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
+            bool indicator, bool particles, bool dust)
+        {
+            Judge = judge;
+            Lane = lane;
+            Kind = kind;
+            ComboAfter = comboAfter;
+            Indicator = indicator;
+            Particles = particles;
+            Dust = dust;
+        }
+    }
+
+    /// <summary>
+    /// Headless judgement/scoring core. Feed it time + input state each frame;
+    /// it reproduces the game's rules (see JUDGEMENT.md for the source lines).
+    /// </summary>
+    public sealed class PlaySession
+    {
+        // obj_note_rendering_Create_0: lanes that can compete for the same physical input.
+        // Note Judging Fix and Legacy Note Judging both default to enabled in the original.
+        static readonly int[][] BlockLanesByNoteLane =
+        {
+            new[] { 4 },
+            new[] { 4, 5 },
+            new[] { 5, 6 },
+            new[] { 6 },
+            new[] { 0, 1, 5 },
+            new[] { 1, 2, 4, 6 },
+            new[] { 2, 3, 5 },
+        };
+
+        public readonly List<LaneNote>[] Lanes = new List<LaneNote>[7];
+        readonly int[] next = new int[7];
+        readonly double[] lastHeld = new double[7];
+        readonly List<HoldRuntime> holds = new List<HoldRuntime>();
+        readonly List<JudgedHit> judgementsThisUpdate = new List<JudgedHit>();
+        readonly bool[] lanesBlocked = new bool[7];
+        readonly bool[] pressedNow = new bool[7];
+
+        public int NoteCount { get; private set; }
+        public double NoteValue { get { return 1000000.0 / Math.Max(1, NoteCount); } }
+
+        public int Acrit, EarlyCrit, LateCrit, EarlyGreat, LateGreat, EarlyGood, LateGood, EarlyMiss, LateMiss;
+        public int Combo, MaxCombo;
+        public double AccuracySum;
+        public int AccuracyCount;
+        public bool Autoplay;
+        public double TimingOffsetMs;
+
+        public int Crit { get { return EarlyCrit + LateCrit; } }
+        public int Great { get { return EarlyGreat + LateGreat; } }
+        public int Good { get { return EarlyGood + LateGood; } }
+        public int Miss { get { return EarlyMiss + LateMiss; } }
+
+        public double Score
+        {
+            get { return (Acrit * 1.01 + Crit * 1.00 + Great * 0.75 + Good * 0.50) * NoteValue; }
+        }
+
+        public double MinusScore
+        {
+            get { return 1010000.0 - ((Crit * 0.01 + Great * 0.26 + Good * 0.51 + Miss * 1.01) * NoteValue); }
+        }
+
+        public double Accuracy { get { return AccuracyCount == 0 ? 100.0 : AccuracySum / AccuracyCount; } }
+
+        /// <summary>Last judgement for the HUD (0..4), -1 when nothing yet.</summary>
+        public int LastJudge = -1;
+
+        /// <summary>Lane (0..6) of the most recent judgement, for hit effects.</summary>
+        public int LastJudgeLane;
+
+        /// <summary>Which part of the note produced the most recent judgement, for hit effects.</summary>
+        public HitKind LastHitKind;
+        public double LastJudgeAt = -9999;
+        public bool LastJudgeEarly;
+
+        /// <summary>
+        /// Every judgement completed by the latest <see cref="Update"/> call, in processing order.
+        /// Rendering consumes this list; HUD popup state still uses the Last* fields.
+        /// </summary>
+        public IReadOnlyList<JudgedHit> JudgementsThisUpdate => judgementsThisUpdate;
+
+        public PlaySession()
+        {
+            for (int i = 0; i < 7; i++) { Lanes[i] = new List<LaneNote>(); lastHeld[i] = double.NegativeInfinity; }
+        }
+
+        // ------------------------------------------------------------------ build
+        public void Build(VscChart chart, double initialBpm)
+        {
+            var events = new List<VscEvent>(chart.Events);
+            // BPM changes at the same timestamp apply BEFORE notes (verified against .stats_custom).
+            events.Sort((a, b) =>
+            {
+                int c = a.Ms.CompareTo(b.Ms);
+                if (c != 0) return c;
+                int pa = a.Type == 3 ? 0 : 1;
+                int pb = b.Type == 3 ? 0 : 1;
+                return pa.CompareTo(pb);
+            });
+
+            double bpm = initialBpm > 1 ? initialBpm : 240.0;
+            for (int i = 0; i < events.Count; i++)
+            {
+                var e = events[i];
+                switch (e.Type)
+                {
+                    case 3:
+                        if (e.Bpm > 1) bpm = e.Bpm;
+                        break;
+                    case 0:
+                        Add(e.Lane, NoteKind.Chip, e.Ms);
+                        break;
+                    case 1:
+                        Add(4 + e.Lane, NoteKind.BumperWide, e.Ms);
+                        break;
+                    case 8:
+                        Add(4 + e.Lane, NoteKind.BumperChip, e.Ms);
+                        break;
+                    case 6:
+                        Add(e.Lane, NoteKind.MineKey, e.Ms);
+                        break;
+                    case 7:
+                        Add(4 + e.Lane, NoteKind.MineBumper, e.Ms);
+                        break;
+                    case 2:
+                    {
+                        double msPerBeat = 60000.0 / bpm;
+                        int parts = (int)Math.Floor(Math.Max(0, e.End - e.Ms - 150.0) / msPerBeat);
+                        var note = new LaneNote
+                        {
+                            Ms = e.Ms, Kind = NoteKind.Hold, End = e.End,
+                            MsPerBeat = msPerBeat, Parts = parts
+                        };
+                        if (e.Lane >= 0 && e.Lane < 4) Lanes[e.Lane].Add(note);
+                        NoteCount += 2 + parts;
+                        break;
+                    }
+                }
+            }
+        }
+
+        void Add(int lane, NoteKind kind, double ms)
+        {
+            if (lane < 0 || lane >= 7) return;
+            Lanes[lane].Add(new LaneNote { Ms = ms, Kind = kind });
+            NoteCount++;
+        }
+
+        // ----------------------------------------------------------------- update
+        public void Update(double nowMs, bool[] keyHeld, bool[] keyPressed)
+        {
+            judgementsThisUpdate.Clear();
+            Array.Clear(lanesBlocked, 0, lanesBlocked.Length);
+
+            for (int lane = 0; lane < 7; lane++)
+            {
+                bool inputHeld, pressed;
+                if (lane < 4)
+                {
+                    inputHeld = keyHeld != null && keyHeld[lane];
+                    pressed = Autoplay ? false : (keyPressed != null && keyPressed[lane]);
+                    if (inputHeld) lastHeld[lane] = nowMs;
+                }
+                else
+                {
+                    int a = lane - 4; // 0=L, 1=M, 2=R
+                    inputHeld = BumperHeld(a, keyHeld);
+                    pressed = Autoplay ? false : BumperPressed(a, keyPressed);
+                    lastHeld[lane] = Math.Max(lastHeld[lane - 4], lastHeld[lane - 3]);
+                }
+
+                pressedNow[lane] = pressed;
+                bool held = Autoplay || inputHeld;
+
+                var list = Lanes[lane];
+                AutoMiss(lane, list, nowMs, held);
+
+                // First pass only advances auto-misses and decides which lanes may consume this
+                // frame's key press. This mirrors obj_note_rendering_Step_0.
+                MarkBlockedLanes(lane);
+
+                if (Autoplay && next[lane] < list.Count)
+                    AutoplayPress(lane, list[next[lane]], nowMs, held);
+            }
+
+            // Second pass: one physical key can map to adjacent bumper and key lanes, so an
+            // unblocked lane is the only one that may consume its next note.
+            if (!Autoplay)
+            {
+                for (int lane = 0; lane < 7; lane++)
+                {
+                    var list = Lanes[lane];
+                    if (!lanesBlocked[lane] && pressedNow[lane] && next[lane] < list.Count)
+                        TryPress(lane, list[next[lane]], nowMs, BumperHeldOrKey(lane, keyHeld));
+                }
+            }
+
+            UpdateHolds(nowMs, keyHeld);
+        }
+
+        void MarkBlockedLanes(int lane)
+        {
+            var ownNotes = Lanes[lane];
+            if (next[lane] >= ownNotes.Count) return;
+            double ownMs = ownNotes[next[lane]].Ms;
+
+            int[] competing = BlockLanesByNoteLane[lane];
+            for (int i = 0; i < competing.Length; i++)
+            {
+                int otherLane = competing[i];
+                var otherNotes = Lanes[otherLane];
+                lanesBlocked[otherLane] |=
+                    next[otherLane] >= otherNotes.Count || ownMs < otherNotes[next[otherLane]].Ms;
+
+                // Legacy Note Judging defaults on, so equal timestamps remain playable by both
+                // lanes. Turning it off would also block key lanes on equality.
+            }
+        }
+
+        static bool BumperHeldOrKey(int lane, bool[] held)
+        {
+            return lane < 4 ? held != null && held[lane] : BumperHeld(lane - 4, held);
+        }
+
+        /// <summary>Bumpers share the adjacent lane keys: L = 0|1, M = 1|2, R = 2|3.</summary>
+        static bool BumperHeld(int bumper, bool[] held)
+        {
+            if (held == null) return false;
+            switch (bumper)
+            {
+                case 0: return held[0] || held[1];
+                case 1: return held[1] || held[2];
+                default: return held[2] || held[3];
+            }
+        }
+
+        static bool BumperPressed(int bumper, bool[] pressed)
+        {
+            if (pressed == null) return false;
+            switch (bumper)
+            {
+                case 0: return pressed[0] || pressed[1];
+                case 1: return pressed[1] || pressed[2];
+                default: return pressed[2] || pressed[3];
+            }
+        }
+
+        void AutoMiss(int lane, List<LaneNote> list, double now, bool held)
+        {
+            while (next[lane] < list.Count)
+            {
+                var n = list[next[lane]];
+                double passed = now - n.Ms; // >0 means the note time is in the past
+
+                if (n.Kind == NoteKind.MineKey || n.Kind == NoteKind.MineBumper)
+                {
+                    if (passed < Windows.W0) break;
+                    // obj_note_rendering_Step_0 (mine branch): the dodge counts when the key has NOT
+                    // been held inside the W0 window before the mine — holding through it is a miss.
+                    bool dodged = Autoplay || lastHeld[lane] < n.Ms - Windows.W0;
+                    JudgeNow(dodged ? Judge.Acrit : Judge.Miss, false, lane, HitKind.Mine,
+                        indicator: !dodged, particles: false, dust: false);
+                    next[lane]++;
+                    continue;
+                }
+
+                double window = n.Kind == NoteKind.Hold ? Windows.W3 : Windows.W4;
+                if (passed <= window) break;
+
+                JudgeNow(Judge.Miss, false, lane,
+                    n.Kind == NoteKind.Hold ? HitKind.HoldHead : (lane >= 4 ? HitKind.Wide : HitKind.Chip),
+                    indicator: true, particles: false, dust: false);
+                if (n.Kind == NoteKind.Hold)
+                {
+                    // the game judges the head miss twice: once in the generic pass and once
+                    // inside add_hold() when the hold was never grabbed (unit count stays 2+parts)
+                    JudgeNow(Judge.Miss, false, lane, HitKind.HoldHead,
+                        indicator: false, particles: false, dust: false);
+                    holds.Add(new HoldRuntime { Note = n, Held = false });
+                }
+                next[lane]++;
+            }
+        }
+
+        void TryPress(int lane, LaneNote n, double now, bool held)
+        {
+            double distance = n.Ms - now; // >0: note still ahead (early press)
+            double abs = Math.Abs(distance);
+            bool early = distance >= 0;
+
+            switch (n.Kind)
+            {
+                case NoteKind.Chip:
+                case NoteKind.BumperChip:
+                {
+                    Judge j;
+                    if (abs <= Windows.W0) j = Judge.Acrit;
+                    else if (abs <= Windows.W1) j = Judge.Crit;
+                    else if (abs <= Windows.W2) j = Judge.Great;
+                    else if (abs <= Windows.W3) j = Judge.Good;
+                    else if (abs <= Windows.W4) j = early ? Judge.Miss : Judge.Good; // asymmetric (see doc)
+                    else return; // > 200ms early: ignored entirely
+                    JudgeNow(j, early, lane,
+                        n.Kind == NoteKind.BumperWide || n.Kind == NoteKind.BumperChip ? HitKind.Wide : HitKind.Chip);
+                    next[lane]++;
+                    break;
+                }
+                case NoteKind.BumperWide:
+                    // The game compares the signed distance: any hit up to 200ms early, or lateness
+                    // before the auto-miss, is an acrit.
+                    if (distance <= Windows.W4)
+                    {
+                        JudgeNow(Judge.Acrit, early, lane, HitKind.Wide);
+                        next[lane]++;
+                    }
+                    break;
+                case NoteKind.Hold:
+                    if (distance <= Windows.W3)
+                    {
+                        JudgeNow(Judge.Acrit, early, lane, HitKind.HoldHead);
+                        holds.Add(new HoldRuntime { Note = n, Held = true });
+                        next[lane]++;
+                    }
+                    break;
+            }
+        }
+
+        void AutoplayPress(int lane, LaneNote n, double now, bool held)
+        {
+            if (n.Ms - now > 0) return;
+            switch (n.Kind)
+            {
+                case NoteKind.Hold:
+                    JudgeNow(Judge.Acrit, false, lane, HitKind.HoldHead);
+                    holds.Add(new HoldRuntime { Note = n, Held = true });
+                    next[lane]++;
+                    break;
+                default:
+                    // chip / bumper / mine are handled by AutoMiss at their own windows
+                    if (n.Kind == NoteKind.Chip || n.Kind == NoteKind.BumperChip || n.Kind == NoteKind.BumperWide)
+                    {
+                        JudgeNow(Judge.Acrit, false, lane, lane >= 4 ? HitKind.Wide : HitKind.Chip);
+                        next[lane]++;
+                    }
+                    break;
+            }
+        }
+
+        void UpdateHolds(double now, bool[] keyHeld)
+        {
+            // Mirrors obj_pressed_holds_Step_0: the key state decides the body pieces, the tail is
+            // judged once on release, and the runtime survives until the tail has passed AND every
+            // piece has been judged (so dropped holds still miss their remaining pieces).
+            for (int i = holds.Count - 1; i >= 0; i--)
+            {
+                var h = holds[i];
+                var note = h.Note;
+                int lane = FindLaneOf(note);
+                bool pressed = Autoplay || (lane >= 4 ? BumperHeld(lane - 4, keyHeld) : keyHeld[lane]);
+
+                if (pressed)
+                {
+                    while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now <= 0)
+                    {
+                        JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTick,
+                            indicator: false, particles: false, dust: true);
+                        h.Piece++;
+                    }
+                }
+                else
+                {
+                    // pieces miss 200ms (timings[4]) after their own time
+                    while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now < -Windows.W4)
+                    {
+                        JudgeNow(Judge.Miss, false, lane, HitKind.HoldTick,
+                            indicator: true, particles: false, dust: false);
+                        h.Piece++;
+                    }
+                }
+
+                if (h.Held && (!pressed || note.End - now <= 0))
+                {
+                    h.Held = false;
+                    if (note.End - now <= Windows.W3) JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTail);
+                    else JudgeGoodEarly(lane); // released more than 150ms early = early good
+                }
+
+                bool keep = note.End - now > 0 || h.Piece <= note.Parts;
+                if (!keep || note.End - now < -Windows.W4 * 2) holds.RemoveAt(i);
+            }
+        }
+
+        int FindLaneOf(LaneNote note)
+        {
+            for (int lane = 0; lane < 7; lane++)
+                if (Lanes[lane].Contains(note)) return lane;
+            return 0;
+        }
+
+        /// <summary>
+        /// obj_pressed_holds_Draw_0 halves alpha after the hold is released or its head is missed.
+        /// Re-pressing does not set <c>held</c> back to true, so the dim state is permanent.
+        /// </summary>
+        public bool IsHoldDimmed(LaneNote note)
+        {
+            if (note == null) return false;
+            for (int i = 0; i < holds.Count; i++)
+                if (ReferenceEquals(holds[i].Note, note)) return !holds[i].Held;
+            return false;
+        }
+
+        // ------------------------------------------------------------------ judge
+        void JudgeNow(Judge j, bool early, int lane, HitKind kind,
+            bool indicator = true, bool particles = true, bool dust = true)
+        {
+            LastJudgeLane = lane;
+            LastHitKind = kind;
+            LastJudge = (int)j;
+            LastJudgeAt = j == Judge.Acrit ? 0 : 0; // timestamp filled by caller if needed
+            LastJudgeEarly = early;
+
+            switch (j)
+            {
+                case Judge.Acrit: Acrit++; break;
+                case Judge.Crit: if (early) EarlyCrit++; else LateCrit++; break;
+                case Judge.Great: if (early) EarlyGreat++; else LateGreat++; break;
+                case Judge.Good: if (early) EarlyGood++; else LateGood++; break;
+                case Judge.Miss: if (early) EarlyMiss++; else LateMiss++; break;
+            }
+
+            if (j == Judge.Miss) Combo = 0;
+            else if (j != Judge.Good) Combo++;
+            if (Combo > MaxCombo) MaxCombo = Combo;
+
+            AccuracySum += Weight(j);
+            AccuracyCount++;
+            judgementsThisUpdate.Add(new JudgedHit(j, lane, kind, Combo, indicator, particles, dust));
+        }
+
+        void JudgeGoodEarly(int lane)
+        {
+            LastJudgeLane = lane;
+            LastHitKind = HitKind.HoldTail;
+            // game passes judgement 3 with early=true -> count_early_good
+            LastJudge = (int)Judge.Good;
+            LastJudgeEarly = true;
+            EarlyGood++;
+            // good neither resets nor increases combo
+            AccuracySum += Weight(Judge.Good);
+            AccuracyCount++;
+            judgementsThisUpdate.Add(new JudgedHit(Judge.Good, lane, HitKind.HoldTail, Combo,
+                indicator: true, particles: false, dust: false));
+        }
+
+        public static double Weight(Judge j)
+        {
+            switch (j)
+            {
+                case Judge.Acrit: return 100;
+                case Judge.Crit: return 100;
+                case Judge.Great: return 75;
+                case Judge.Good: return 50;
+                default: return 0;
+            }
+        }
+
+        public bool IsComplete()
+        {
+            for (int lane = 0; lane < 7; lane++)
+                if (next[lane] < Lanes[lane].Count) return false;
+            return holds.Count == 0;
+        }
+
+        public IEnumerable<LaneNote> LaneNotes(int lane) { return Lanes[lane]; }
+    }
+}

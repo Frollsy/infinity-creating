@@ -1,0 +1,1195 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+namespace InfinityCreating.EditorTools
+{
+    /// <summary>
+    /// Batch-mode verification:
+    ///  1. parse every .vsc under Custom Songs and compare event/note counts against
+    ///     StreamingAssets/oracle.tsv (produced by the Python reference reader);
+    ///  2. run the headless autoplay simulation on a few charts and assert a perfect run
+    ///     (all acrit, score == 1,010,000, combo == note count).
+    /// </summary>
+    public static class ChartTests
+    {
+        [MenuItem("Infinity/Creating/Run chart tests")]
+        public static void RunAll()
+        {
+            var sb = new StringBuilder();
+            int parsed = 0, parseErrors = 0, compared = 0, mismatches = 0;
+
+            var songs = ChartLibrary.Scan(ChartLibrary.DefaultRoot);
+            sb.AppendLine("songs=" + songs.Count);
+
+            var oracle = LoadOracle();
+            sb.AppendLine("oracle rows=" + oracle.Count);
+
+            foreach (var song in songs)
+            {
+                double bpmDisplay = ParseBpm(song.BpmDisplay);
+                foreach (var diff in song.Difficulties)
+                {
+                    string path = ChartLibrary.DifficultyPath(song, diff);
+                    VscChart chart;
+                    try
+                    {
+                        chart = VscParser.ParseFile(path);
+                        parsed++;
+                    }
+                    catch (Exception ex)
+                    {
+                        parseErrors++;
+                        sb.AppendLine("PARSE ERROR " + song.FolderRel + "/" + diff + ": " + ex.Message);
+                        continue;
+                    }
+
+                    var session = new Play.PlaySession { Autoplay = true };
+                    session.Build(chart, bpmDisplay > 1 ? bpmDisplay * 2 : 240);
+
+                    string key = song.FolderRel + "/" + diff;
+                    string warn = chart.Warnings.Count > 0 ? " warnings=" + chart.Warnings.Count : string.Empty;
+                    if (warn.Length > 0) sb.AppendLine("WARN " + key + warn);
+
+                    if (oracle.TryGetValue(key, out var expected))
+                    {
+                        compared++;
+                        if (expected.Events != chart.Events.Count || expected.NoteCount != session.NoteCount)
+                        {
+                            mismatches++;
+                            sb.AppendLine(string.Format(
+                                "MISMATCH {0}: events {1}/{2} noteCount {3}/{4}",
+                                key, chart.Events.Count, expected.Events, session.NoteCount, expected.NoteCount));
+                        }
+                    }
+                }
+            }
+
+            sb.AppendLine($"parsed={parsed} parseErrors={parseErrors} compared={compared} mismatches={mismatches}");
+
+            // ---- autoplay assertion on a handful of charts
+            string[] probe = { "APO/ENCORE", "APO/Finale", "BLOM/FINALE", "Self/ENCORE" };
+            foreach (string key in probe)
+            {
+                int slash = key.LastIndexOf('/');
+                string folder = key.Substring(0, slash);
+                string diff = key.Substring(slash + 1);
+                var song = songs.Find(s => s.FolderRel == folder);
+                if (song == null) { sb.AppendLine("PROBE SKIP " + key); continue; }
+
+                var chart = VscParser.ParseFile(ChartLibrary.DifficultyPath(song, diff));
+                double bpmDisplay = ParseBpm(song.BpmDisplay);
+                var session = new Play.PlaySession { Autoplay = true };
+                session.Build(chart, bpmDisplay > 1 ? bpmDisplay * 2 : 240);
+
+                double maxT = 0;
+                foreach (var e in chart.Events)
+                {
+                    maxT = Math.Max(maxT, e.Ms);
+                    if (e.Type == 2) maxT = Math.Max(maxT, e.End);
+                }
+
+                for (double t = 0; t <= maxT + 3000; t += 1.0)
+                    session.Update(t, new bool[4], new bool[4]);
+
+                bool perfect = session.Miss == 0 && session.Good == 0 && session.Great == 0
+                               && session.Crit == 0 && session.Acrit == session.NoteCount;
+                sb.AppendLine(string.Format(
+                    "PROBE {0}: notes={1} acrit={2} crit={3} great={4} good={5} miss={6} combo={7} score={8:F1} perfect={9}",
+                    key, session.NoteCount, session.Acrit, session.Crit, session.Great, session.Good,
+                    session.Miss, session.MaxCombo, session.Score, perfect));
+            }
+
+            CheckGimmickCrop(sb);
+            CheckMineJudgement(sb);
+            CheckHoldJudgement(sb);
+            CheckMissEffectFlags(sb);
+            CheckHoldVisualState(sb);
+            CheckOffsetSign(sb);
+            CheckComboDustOffsets(sb);
+            CheckHitIndicatorFade(sb);
+            CheckMultiHitBatch(sb);
+            CheckBumperLaneArbitration(sb);
+            CheckSongQuery(sb);
+            CheckSettingsClamp(sb);
+            CheckKeyBindings(sb);
+            CheckExternalStorageSchema(sb);
+            CheckResourceCachingAndAutoMode(sb);
+            CheckBackgroundParticles(sb);
+            CheckVsmJacketCompatibility(sb);
+            CheckVsmCorpus(sb);
+            CheckChartReloadAndLibrary(sb);
+            CheckAppFlow(sb);
+
+            string outPath = Path.Combine(Directory.GetCurrentDirectory(), "TestReport.txt");
+            File.WriteAllText(outPath, sb.ToString(), Encoding.UTF8);
+            Debug.Log("[Infinity/Creating] test report written to " + outPath + "\n" + sb);
+        }
+
+        /// <summary>
+        /// Mines (type 6/7) are dodges: letting go through the note is an A.CRITICAL, holding into it
+        /// is a miss (obj_note_rendering_Step_0: last_held &lt; note.ms - timings[0]).
+        /// </summary>
+        static void CheckMineJudgement(StringBuilder sb)
+        {
+            int fail = 0;
+
+            Play.PlaySession Run(bool holdThrough)
+            {
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = 1000, Type = 6, Lane = 0 });
+                var s = new Play.PlaySession();
+                s.Build(chart, 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                for (double t = 0; t <= 1500; t += 1.0)
+                {
+                    held[0] = holdThrough;
+                    s.Update(t, held, pressed);
+                    pressed[0] = false;
+                }
+                return s;
+            }
+
+            var dodge = Run(false);
+            bool dodgeOk = dodge.Acrit == 1 && dodge.Miss == 0;
+            if (!dodgeOk) fail++;
+            sb.AppendLine($"MINE dodge (key released): {dodge.Acrit} acrit / {dodge.Miss} miss -> " + (dodgeOk ? "ok" : "FAIL"));
+
+            var held = Run(true);
+            bool heldOk = held.Miss == 1 && held.Acrit == 0;
+            if (!heldOk) fail++;
+            sb.AppendLine($"MINE held through: {held.Acrit} acrit / {held.Miss} miss -> " + (heldOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("mine checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// Hold structure (obj_pressed_holds_Step_0): a held hold is all acrit, and a hold dropped
+        /// early still misses the remaining pieces (so the chart can finish).
+        /// </summary>
+        static void CheckHoldJudgement(StringBuilder sb)
+        {
+            int fail = 0;
+
+            Play.PlaySession Run(double releaseAt)
+            {
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = 1000, Type = 2, Lane = 0, End = 2000 });
+                var s = new Play.PlaySession();
+                s.Build(chart, 240);          // 240 BPM -> 250ms per beat -> parts = floor((1000-150)/250) = 3
+                var held = new bool[4];
+                var pressed = new bool[4];
+                for (double t = 0; t <= 3000; t += 1.0)
+                {
+                    bool down = t >= 900 && t < releaseAt;
+                    // emulate a key edge so the head press registers once
+                    pressed[0] = down && !held[0];
+                    held[0] = down;
+                    s.Update(t, held, pressed);
+                }
+                return s;
+            }
+
+            var full = Run(3000);
+            bool fullOk = full.Acrit == 5 && full.Miss == 0 && full.IsComplete();
+            if (!fullOk) fail++;
+            sb.AppendLine($"HOLD held through: acrit={full.Acrit} miss={full.Miss} complete={full.IsComplete()} -> " + (fullOk ? "ok" : "FAIL"));
+
+            var dropped = Run(1400);
+            bool droppedOk = dropped.Acrit == 2 && dropped.Good == 1 && dropped.Miss == 2 && dropped.IsComplete();
+            if (!droppedOk) fail++;
+            sb.AppendLine($"HOLD dropped early: acrit={dropped.Acrit} good={dropped.Good} miss={dropped.Miss} complete={dropped.IsComplete()} -> " + (droppedOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("hold checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// obj_note_rendering_Step_0 passes indicator=true, squares=false, dust=false for passive
+        /// misses. A miss caused by an active but too-early press still passes all three flags.
+        /// </summary>
+        static void CheckMissEffectFlags(StringBuilder sb)
+        {
+            var passiveChart = new VscChart();
+            passiveChart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+            var passive = new Play.PlaySession();
+            passive.Build(passiveChart, 240);
+            passive.Update(1300, new bool[4], new bool[4]);
+            bool passiveOk = passive.JudgementsThisUpdate.Count == 1
+                             && passive.JudgementsThisUpdate[0].Judge == Play.Judge.Miss
+                             && passive.JudgementsThisUpdate[0].Indicator
+                             && !passive.JudgementsThisUpdate[0].Particles
+                             && !passive.JudgementsThisUpdate[0].Dust;
+
+            var activeChart = new VscChart();
+            activeChart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+            var active = new Play.PlaySession();
+            active.Build(activeChart, 240);
+            active.Update(800, new[] { true, false, false, false }, new[] { true, false, false, false });
+            bool activeOk = active.JudgementsThisUpdate.Count == 1
+                            && active.JudgementsThisUpdate[0].Judge == Play.Judge.Miss
+                            && active.JudgementsThisUpdate[0].Indicator
+                            && active.JudgementsThisUpdate[0].Particles
+                            && active.JudgementsThisUpdate[0].Dust;
+
+            int fail = (passiveOk ? 0 : 1) + (activeOk ? 0 : 1);
+            sb.AppendLine($"MISS effects passive-indicator-only={passiveOk} active-full={activeOk}");
+            sb.AppendLine("miss effect checks failed=" + fail);
+        }
+
+        static void CheckHoldVisualState(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 1000, Type = 2, Lane = 0, End = 2500 });
+            var session = new Play.PlaySession();
+            session.Build(chart, 240);
+            var note = session.Lanes[0][0];
+
+            session.Update(900, new bool[4], new bool[4]);
+            bool brightBefore = !session.IsHoldDimmed(note);
+
+            session.Update(1000, new[] { true, false, false, false }, new[] { true, false, false, false });
+            bool brightHeld = !session.IsHoldDimmed(note);
+
+            session.Update(1200, new bool[4], new bool[4]);
+            bool dimmedAfterRelease = session.IsHoldDimmed(note);
+
+            session.Update(1300, new[] { true, false, false, false }, new[] { true, false, false, false });
+            bool remainsDimmed = session.IsHoldDimmed(note);
+
+            bool ok = brightBefore && brightHeld && dimmedAfterRelease && remainsDimmed;
+            if (!ok)
+                sb.AppendLine($"HOLD visual before={brightBefore} held={brightHeld} "
+                              + $"released={dimmedAfterRelease} reconnected={remainsDimmed} -> FAIL");
+            else
+                sb.AppendLine("HOLD visual bright -> dimmed on release -> remains dimmed after reconnect -> ok");
+            sb.AppendLine("hold visual checks failed=" + (ok ? 0 : 1));
+        }
+
+        /// <summary>
+        /// Offset sign, matching the game's cc.offset_ms: judgement reads
+        /// <c>currentms - op_timing_offset</c>, so a positive timing offset delays the chart (what you
+        /// need when the audio output lags). Visuals add op_visual_offset on top of that.
+        /// </summary>
+        static void CheckOffsetSign(StringBuilder sb)
+        {
+            int fail = 0;
+
+            var fake = new FakeClock { NowMs = 1000 };
+            var app = new App.AppController(ChartLibrary.DefaultRoot, fake)
+            {
+                TimingOffsetMs = 40,
+                VisualOffsetMs = 10,
+            };
+
+            bool judgeOk = Math.Abs(app.JudgeTimeMs - 960) < 0.001;
+            bool visualOk = Math.Abs(app.VisualTimeMs - 950) < 0.001;
+            if (!judgeOk) fail++;
+            if (!visualOk) fail++;
+            sb.AppendLine($"OFFSET judge={app.JudgeTimeMs:F0} visual={app.VisualTimeMs:F0} -> "
+                          + (judgeOk && visualOk ? "ok" : "FAIL"));
+
+            // a hit 40ms late must be perfect once the timing offset is +40
+            Play.PlaySession Hit(double offset)
+            {
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+                var s = new Play.PlaySession();
+                s.Build(chart, 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                s.Update(0, held, pressed);
+                held[0] = true;
+                pressed[0] = true;
+                s.Update(1040 - offset, held, pressed);   // the press lands 40ms late
+                return s;
+            }
+
+            var shifted = Hit(40);
+            var raw = Hit(0);
+            bool shiftOk = shifted.Acrit == 1 && raw.Acrit == 0 && raw.Crit == 1;
+            if (!shiftOk) fail++;
+            sb.AppendLine($"OFFSET late hit: +40 -> acrit={shifted.Acrit}; none -> acrit={raw.Acrit} crit={raw.Crit} "
+                          + (shiftOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("offset checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// o_combodisplay's dust sits at 160 +/- (string_width(combo_text) / 2 + 6).
+        /// The sprite font advance is 15 - 7 = 8px, including the trailing separation.
+        /// </summary>
+        static void CheckComboDustOffsets(StringBuilder sb)
+        {
+            int[] combos = { 1, 10, 482, 3236 };
+            float[] expected = { 10f, 14f, 18f, 22f };
+            int fail = 0;
+            for (int i = 0; i < combos.Length; i++)
+            {
+                float actual = View.HudView.ComboDustOffset(combos[i]);
+                bool ok = Math.Abs(actual - expected[i]) < 0.001f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "COMBO dust combo={0} offset={1:0.#} expected={2:0.#} -> {3}",
+                    combos[i], actual, expected[i], ok ? "ok" : "FAIL"));
+            }
+            sb.AppendLine("combo dust checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// obj_noteIndicatorNew fades image_alpha 1 -> 0 from 1/6s over 1/3s with EaseOutExpo.
+        /// </summary>
+        static void CheckHitIndicatorFade(StringBuilder sb)
+        {
+            double[] ages = { 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5 };
+            float[] expected = { 1f, 0.1767767f, 0.03125f, 0f };
+            int fail = 0;
+            for (int i = 0; i < ages.Length; i++)
+            {
+                float actual = View.HitBoxLayer.AlphaAt(ages[i]);
+                bool ok = Math.Abs(actual - expected[i]) < 0.0001f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "HITBOX fade age={0:0.000}s alpha={1:0.0000} expected={2:0.0000} -> {3}",
+                    ages[i], actual, expected[i], ok ? "ok" : "FAIL"));
+            }
+            sb.AppendLine("hitbox fade checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// A four-key chord is processed inside one Update call. Every lane must remain in the
+        /// event batch, rather than only the final LastJudge/LastJudgeLane value.
+        /// </summary>
+        static void CheckMultiHitBatch(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            for (int lane = 0; lane < 4; lane++)
+                chart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = lane });
+
+            var session = new Play.PlaySession();
+            session.Build(chart, 240);
+            session.Update(999, new bool[4], new bool[4]);
+            bool emptyBefore = session.JudgementsThisUpdate.Count == 0;
+
+            session.Update(1000, new[] { true, true, true, true }, new[] { true, true, true, true });
+            var hits = session.JudgementsThisUpdate;
+            bool ok = emptyBefore && hits.Count == 4 && session.Acrit == 4;
+            for (int i = 0; i < hits.Count; i++)
+            {
+                ok &= hits[i].Lane == i
+                      && hits[i].Judge == Play.Judge.Acrit
+                      && hits[i].Kind == Play.HitKind.Chip
+                      && hits[i].ComboAfter == i + 1;
+            }
+
+            session.Update(1001, new[] { true, true, true, true }, new bool[4]);
+            bool cleared = session.JudgementsThisUpdate.Count == 0;
+            if (!ok || !cleared)
+            {
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "MULTIHIT events={0} acrit={1} expected=4 lanes 0..3 cleared={2} -> FAIL",
+                    hits.Count, session.Acrit, cleared));
+            }
+            else
+            {
+                sb.AppendLine("MULTIHIT four-key chord: 4 events / 4 acrit / lanes 0..3 / cleared -> ok");
+            }
+            sb.AppendLine("multihit checks failed=" + (ok && cleared ? 0 : 1));
+        }
+
+        /// <summary>
+        /// A timing bumper and a key chip can share the same physical key. The original's default
+        /// Note Judging Fix blocks the later lane so a press for the earlier note cannot consume the
+        /// later note as an accidental early 150-200ms MISS.
+        /// </summary>
+        static void CheckBumperLaneArbitration(StringBuilder sb)
+        {
+            int fail = 0;
+
+            bool Run(bool bumperFirst)
+            {
+                double bumperMs = bumperFirst ? 1000 : 1200;
+                double chipMs = bumperFirst ? 1200 : 1000;
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = bumperMs, Type = 8, Lane = 0 });
+                chart.Events.Add(new VscEvent { Ms = chipMs, Type = 0, Lane = 1 });
+
+                var session = new Play.PlaySession();
+                session.Build(chart, 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                double firstMs = Math.Min(bumperMs, chipMs);
+                double secondMs = Math.Max(bumperMs, chipMs);
+                int firstLane = bumperFirst ? 4 : 1;
+                int secondLane = bumperFirst ? 1 : 4;
+
+                session.Update(firstMs - 1, held, pressed);
+                held[1] = true;
+                pressed[1] = true;
+                session.Update(firstMs, held, pressed);
+                bool firstOk = session.JudgementsThisUpdate.Count == 1
+                               && session.JudgementsThisUpdate[0].Lane == firstLane
+                               && session.Miss == 0;
+
+                held[1] = false;
+                pressed[1] = false;
+                session.Update(firstMs + 1, held, pressed);
+
+                held[1] = true;
+                pressed[1] = true;
+                session.Update(secondMs, held, pressed);
+                bool secondOk = session.JudgementsThisUpdate.Count == 1
+                                && session.JudgementsThisUpdate[0].Lane == secondLane
+                                && session.Miss == 0;
+                return firstOk && secondOk && session.Acrit == 2;
+            }
+
+            bool chipFirst = Run(false);
+            bool bumperFirst = Run(true);
+            if (!chipFirst) fail++;
+            if (!bumperFirst) fail++;
+            sb.AppendLine($"BUMPER arbitration chip-first={chipFirst} bumper-first={bumperFirst} -> "
+                          + (fail == 0 ? "ok" : "FAIL"));
+            sb.AppendLine("bumper arbitration checks failed=" + fail);
+        }
+
+        static void CheckSongQuery(StringBuilder sb)
+        {
+            var songs = new List<SongEntry>
+            {
+                new SongEntry
+                {
+                    FolderRel = "alpha", Title = "中文曲目", Artist = "Artist A", BpmDisplay = "120",
+                    Difficulties = { "FINALE", "ENCORE" },
+                },
+                new SongEntry
+                {
+                    FolderRel = "beta", Title = "Beta Song", Artist = "中文作者", BpmDisplay = "90-180",
+                    Difficulties = { "OPENING" },
+                },
+                new SongEntry
+                {
+                    FolderRel = "gamma", Title = "Gamma", Artist = "Artist C", BpmDisplay = "Variable",
+                    Difficulties = { "FINALE" },
+                },
+            };
+
+            var query = new SongQuery();
+            query.Search = "中文";
+            var found = query.Apply(songs);
+            bool searchOk = found.Count == 2 && found.Exists(s => s.FolderRel == "alpha")
+                                            && found.Exists(s => s.FolderRel == "beta");
+
+            query.Search = string.Empty;
+            query.Difficulty = "FINALE";
+            var filtered = query.Apply(songs);
+            bool filterOk = filtered.Count == 2 && filtered.TrueForAll(s => s.Difficulties.Contains("FINALE"));
+
+            query.Difficulty = string.Empty;
+            query.SortMode = SongSortMode.Bpm;
+            query.Descending = true;
+            var byBpm = query.Apply(songs);
+            bool bpmOk = byBpm.Count == 3 && byBpm[0].FolderRel == "alpha"
+                                           && byBpm[1].FolderRel == "beta"
+                                           && byBpm[2].FolderRel == "gamma";
+
+            query.SortMode = SongSortMode.Title;
+            query.Descending = true;
+            var byTitle = query.Apply(songs);
+            bool titleOk = byTitle.Count == 3 && byTitle[0].FolderRel == "alpha";
+
+            query.Search = "definitely missing";
+            bool emptyOk = query.Apply(songs).Count == 0;
+            var difficulties = SongQuery.CollectDifficulties(songs);
+            bool difficultyListOk = difficulties.Count == 3 && difficulties.Contains("FINALE")
+                                    && difficulties.Contains("OPENING") && difficulties.Contains("ENCORE");
+
+            int fail = 0;
+            if (!searchOk) fail++;
+            if (!filterOk) fail++;
+            if (!bpmOk) fail++;
+            if (!titleOk) fail++;
+            if (!emptyOk) fail++;
+            if (!difficultyListOk) fail++;
+            sb.AppendLine($"SONG QUERY search={searchOk} filter={filterOk} bpm-sort={bpmOk} "
+                          + $"title-sort={titleOk} empty={emptyOk} difficulties={difficultyListOk}");
+            sb.AppendLine("song query checks failed=" + fail);
+        }
+
+        static void CheckSettingsClamp(StringBuilder sb)
+        {
+            var settings = new App.AppSettings
+            {
+                TimingOffsetMs = 999,
+                VisualOffsetMs = -999,
+                NoteSpeed = 40,
+                MusicVolume = -12,
+                BackgroundParticleDensity = 99,
+                LaneKeys = new[] { "D", "D", "Space", "" },
+                ResolutionWidth = 20,
+                ResolutionHeight = 20,
+            };
+            settings.Clamp();
+            bool ok = Math.Abs(settings.TimingOffsetMs - 300) < 0.001
+                      && Math.Abs(settings.VisualOffsetMs + 300) < 0.001
+                      && settings.NoteSpeed == 20
+                      && settings.MusicVolume == 0
+                      && settings.BackgroundParticleDensity == 3
+                      && settings.LaneKeys.Length == 4
+                      && settings.LaneKeys[0] == "D"
+                      && settings.LaneKeys[1] == "F"
+                      && settings.LaneKeys[2] == "J"
+                      && settings.LaneKeys[3] == "K"
+                      && settings.ResolutionWidth == 640
+                      && settings.ResolutionHeight == 360;
+            var copy = settings.Clone();
+            ok &= copy.TimingOffsetMs == settings.TimingOffsetMs
+                  && copy.MusicVolume == settings.MusicVolume
+                  && copy.BackgroundParticleDensity == settings.BackgroundParticleDensity;
+            var lowDensity = new App.AppSettings { BackgroundParticleDensity = -9 };
+            lowDensity.Clamp();
+            ok &= lowDensity.BackgroundParticleDensity == 0;
+            sb.AppendLine($"SETTINGS clamp={ok}");
+            sb.AppendLine("settings checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckKeyBindings(StringBuilder sb)
+        {
+            int fail = 0;
+            var keys = App.LaneKeyBindings.CreateDefaults();
+            bool swapOk = App.LaneKeyBindings.AssignWithSwap(keys, 0, "J")
+                          && keys[0] == "J" && keys[2] == "D";
+            if (!swapOk) fail++;
+
+            var beforeReserved = (string[])keys.Clone();
+            bool reservedRejected = !App.LaneKeyBindings.AssignWithSwap(keys, 1, "Space")
+                                    && keys[1] == beforeReserved[1];
+            if (!reservedRejected) fail++;
+
+            var malformed = new[] { "D", "D", "Space", "" };
+            App.LaneKeyBindings.Normalize(malformed);
+            bool normalizeOk = malformed[0] == "D" && malformed[1] == "F"
+                               && malformed[2] == "J" && malformed[3] == "K";
+            if (!normalizeOk) fail++;
+
+            bool captureOk = View.KeyBindingUtility.TryGetCapturedKey(KeyCode.A, out string captured)
+                             && captured == "A"
+                             && View.KeyBindingUtility.TryGetCapturedKey(KeyCode.Alpha3, out _)
+                             && View.KeyBindingUtility.TryGetCapturedKey(KeyCode.R, out _)
+                             && View.KeyBindingUtility.TryGetCapturedKey(KeyCode.Alpha7, out _)
+                             && View.KeyBindingUtility.TryGetCapturedKey(KeyCode.KeypadDivide, out _)
+                             && !View.KeyBindingUtility.TryGetCapturedKey(KeyCode.Space, out _)
+                             && View.KeyBindingUtility.TryGetCapturedKey(KeyCode.LeftShift, out _)
+                             && View.KeyBindingUtility.ToKeyCode("J", 0) == KeyCode.J
+                             && View.KeyBindingUtility.ToKeyCode("KeypadDivide", 0) == KeyCode.KeypadDivide
+                             && View.KeyBindingUtility.ToKeyCode("not-a-key", 0) == KeyCode.D;
+            if (!captureOk) fail++;
+
+            var special = App.LaneKeyBindings.CreateDefaults();
+            bool specialSetOk =
+                App.LaneKeyBindings.AssignWithSwap(special, 0, "Alpha3")
+                && App.LaneKeyBindings.AssignWithSwap(special, 1, "R")
+                && App.LaneKeyBindings.AssignWithSwap(special, 2, "Alpha7")
+                && App.LaneKeyBindings.AssignWithSwap(special, 3, "KeypadDivide")
+                && special[0] == "Alpha3" && special[1] == "R"
+                && special[2] == "Alpha7" && special[3] == "KeypadDivide";
+            if (!specialSetOk) fail++;
+
+            var settings = new App.AppSettings
+            {
+                LaneKeys = new[] { "A", "S", "L", "Semicolon" },
+            };
+            var copy = settings.Clone();
+            copy.LaneKeys[0] = "Z";
+            bool deepCopyOk = settings.LaneKeys[0] == "A" && copy.LaneKeys[0] == "Z";
+            if (!deepCopyOk) fail++;
+
+            sb.AppendLine($"KEYS swap={swapOk} reserved={reservedRejected} normalize={normalizeOk} "
+                          + $"capture={captureOk} special-set={specialSetOk} deep-copy={deepCopyOk}");
+            sb.AppendLine("key binding checks failed=" + fail);
+        }
+
+        static void CheckExternalStorageSchema(StringBuilder sb)
+        {
+            string root = Directory.GetCurrentDirectory();
+            bool contentOk = File.Exists(Path.Combine(root, "Content", "Play", "sp_note_chip_normal_0.png"))
+                             && File.Exists(Path.Combine(root, "Content", "Fonts", "fnt_credits.png"))
+                             && File.Exists(Path.Combine(root, "Content", "Fonts", "fnt_credits.txt"))
+                             && File.Exists(Path.Combine(root, "Content", "Fonts", "fnt_monacovs.png"))
+                             && File.Exists(Path.Combine(root, "Content", "Fonts", "fnt_monacovs.txt"));
+            string[] plauditeMasks =
+            {
+                "transparent", "pyromania", "valor", "unraveling", "supernova", "libertia",
+                "stopmotion", "convergence", "red", "plaudite", "astellion",
+            };
+            bool jacketMasksOk = true;
+            foreach (string name in plauditeMasks)
+                jacketMasksOk &= File.Exists(Path.Combine(root, "Content", "Play", "JacketMasks",
+                    "song_" + name + "_0.png"));
+            string contentFonts = Path.Combine(root, "Content", "Fonts");
+            bool fontPathOk = string.Equals(View.HudView.ResolveFontsDirectory(Path.Combine(root, "Content")),
+                                  contentFonts, StringComparison.OrdinalIgnoreCase)
+                              && string.Equals(View.HudView.ResolveFontsDirectory(root),
+                                  contentFonts, StringComparison.OrdinalIgnoreCase);
+            var scoreFont = View.BitmapFont.Load(Path.Combine(contentFonts, "fnt_credits.png"),
+                Path.Combine(contentFonts, "fnt_credits.txt"));
+            var bodyFont = View.BitmapFont.Load(Path.Combine(contentFonts, "fnt_monacovs.png"),
+                Path.Combine(contentFonts, "fnt_monacovs.txt"));
+            bool fontGlyphsOk = scoreFont.Valid && scoreFont.Measure("1010000") > 0f
+                                && bodyFont.Valid && bodyFont.Measure("Weavers") > 0f;
+
+            var source = new App.AppSettings
+            {
+                TimingOffsetMs = 12,
+                VisualOffsetMs = -7,
+                NoteSpeed = 9,
+                MusicVolume = 65,
+                BackgroundParticleDensity = 3,
+                LaneKeys = new[] { "A", "S", "L", "Semicolon" },
+                Autoplay = true,
+                Fullscreen = true,
+                ResolutionWidth = 1920,
+                ResolutionHeight = 1080,
+            };
+            var data = new App.SaveData
+            {
+                lastSong = "APO",
+                lastDifficulty = "ENCORE",
+            };
+            data.ReadSettings(source);
+            var roundTrip = JsonUtility.FromJson<App.SaveData>(JsonUtility.ToJson(data));
+            var loaded = new App.AppSettings();
+            roundTrip.WriteSettings(loaded);
+            bool saveOk = Math.Abs(loaded.TimingOffsetMs - 12) < 0.001
+                          && Math.Abs(loaded.VisualOffsetMs + 7) < 0.001
+                          && loaded.NoteSpeed == 9
+                          && loaded.MusicVolume == 65
+                          && loaded.BackgroundParticleDensity == 3
+                          && loaded.LaneKeys.Length == 4
+                          && loaded.LaneKeys[0] == "A"
+                          && loaded.LaneKeys[3] == "Semicolon"
+                          && loaded.Autoplay
+                          && loaded.Fullscreen
+                          && loaded.ResolutionWidth == 1920
+                          && roundTrip.lastSong == "APO"
+                          && roundTrip.lastDifficulty == "ENCORE";
+
+            var legacyData = JsonUtility.FromJson<App.SaveData>("{\"version\":1}");
+            var legacySettings = new App.AppSettings { BackgroundParticleDensity = 0 };
+            legacyData.WriteSettings(legacySettings);
+            bool legacyDefaultOk = legacySettings.BackgroundParticleDensity == 1;
+            legacySettings.Clamp();
+            legacyDefaultOk &= legacySettings.LaneKeys.Length == 4
+                               && legacySettings.LaneKeys[0] == "D"
+                               && legacySettings.LaneKeys[1] == "F"
+                               && legacySettings.LaneKeys[2] == "J"
+                               && legacySettings.LaneKeys[3] == "K";
+
+            sb.AppendLine($"EXTERNAL storage content={contentOk} jackets={jacketMasksOk} fonts={fontPathOk}/{fontGlyphsOk} "
+                          + $"save-json={saveOk} legacy-particles={legacyDefaultOk}");
+            sb.AppendLine("external storage checks failed=" +
+                          ((contentOk && jacketMasksOk && fontPathOk && fontGlyphsOk && saveOk && legacyDefaultOk) ? 0 : 1));
+        }
+
+        static void CheckResourceCachingAndAutoMode(StringBuilder sb)
+        {
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "IcCacheTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                byte[] png;
+                var source = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+                try
+                {
+                    var pixels = new Color[64 * 64];
+                    for (int i = 0; i < pixels.Length; i++)
+                        pixels[i] = new Color(i / 4096f, 0.35f, 0.75f, 1f);
+                    source.SetPixels(pixels);
+                    source.Apply();
+                    png = source.EncodeToPNG();
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(source);
+                }
+
+                string firstPath = Path.Combine(root, "first.png");
+                string secondPath = Path.Combine(root, "second.png");
+                File.WriteAllBytes(firstPath, png);
+                File.WriteAllBytes(secondPath, png);
+                var first = new SongEntry { JacketPath = firstPath, FolderRel = "first", Title = "First" };
+                var second = new SongEntry { JacketPath = secondPath, FolderRel = "second", Title = "Second" };
+                var cache = new View.SkinProvider(View.SkinProvider.Mode.Auto, root, 1, 1024 * 1024);
+                var thumb = cache.ChartJacketThumbnail(first);
+                bool thumbOk = thumb != null && thumb.width <= 256 && thumb.height <= 256
+                               && cache.CachedThumbnailBytes > 0;
+
+                cache.Jacket(firstPath);
+                cache.Jacket(secondPath);
+                bool evictionOk = cache.CachedJacketCount == 1 && cache.CachedJacketBytes > 0;
+                cache.Jacket(firstPath);
+                bool recentKept = cache.CachedJacketCount == 1 && cache.CachedJacketBytes > 0;
+                cache.ClearChartJacketCache();
+                bool clearOk = cache.CachedJacketBytes == 0 && cache.CachedJacketCount == 0
+                               && cache.CachedThumbnailBytes == 0 && cache.CachedThumbnailCount == 0;
+
+                string projectContent = Path.Combine(Directory.GetCurrentDirectory(), "Content");
+                var auto = new View.SkinProvider(View.SkinProvider.Mode.Auto, projectContent);
+                var fallback = new View.SkinProvider(View.SkinProvider.Mode.Placeholder, projectContent);
+                bool autoModeOk = auto.Chip(0) != null && fallback.Chip(0) == null;
+                if (!thumbOk) fail++;
+                if (!evictionOk) fail++;
+                if (!recentKept) fail++;
+                if (!clearOk) fail++;
+                if (!autoModeOk) fail++;
+                sb.AppendLine($"CACHE thumb={thumbOk} eviction={evictionOk} recent={recentKept} "
+                              + $"clear={clearOk} auto-content={autoModeOk}");
+                sb.AppendLine("resource cache checks failed=" + fail);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        static void CheckBackgroundParticles(StringBuilder sb)
+        {
+            int fail = 0;
+            bool densityOk = Play.BackgroundParticleField.ParticlesPerEmission(0) == 0
+                             && Play.BackgroundParticleField.ParticlesPerEmission(1) == 2
+                             && Play.BackgroundParticleField.ParticlesPerEmission(2) == 2
+                             && Play.BackgroundParticleField.ParticlesPerEmission(3) == 1
+                             && Play.BackgroundParticleField.ClampDensity(-1) == 0
+                             && Play.BackgroundParticleField.ClampDensity(9) == 3;
+            if (!densityOk) fail++;
+
+            const double start = -3000.0;
+            long emission = 300;
+            double birth = Play.BackgroundParticleField.BirthMs(start, emission);
+            bool firstOk = Play.BackgroundParticleField.TrySample(start, birth, emission, 0, 1,
+                out var first);
+            bool secondOk = Play.BackgroundParticleField.TrySample(start, birth, emission, 1, 1,
+                out var second);
+            bool repeatOk = Play.BackgroundParticleField.TrySample(start, birth, emission, 0, 1,
+                out var repeated);
+            bool pairOk = firstOk && secondOk
+                          && first.X == second.X && first.Y == second.Y
+                          && first.Frame >= 0 && first.Frame <= 3
+                          && first.Alpha == 1f;
+            bool deterministic = firstOk && repeated.X == first.X && repeated.Y == first.Y
+                                 && repeated.VelocityX == first.VelocityX
+                                 && repeated.VelocityY == first.VelocityY
+                                 && repeated.Frame == first.Frame;
+            bool velocityOk = firstOk
+                              && Math.Abs(first.VelocityX) <= Play.BackgroundParticleField.SpeedPerTick + 0.0001f
+                              && Math.Abs(first.VelocityY) <= Play.BackgroundParticleField.SpeedPerTick + 0.0001f;
+            if (!pairOk) fail++;
+            if (!deterministic) fail++;
+            if (!velocityOk) fail++;
+
+            double firstBirth = Play.BackgroundParticleField.BirthMs(start, 0);
+            bool cadenceOk = !Play.BackgroundParticleField.TrySample(start, firstBirth - 0.01, 0, 0, 1, out _)
+                             && Play.BackgroundParticleField.TrySample(start, firstBirth, 0, 0, 1, out _);
+            int frameMask = 0;
+            for (long i = 0; i < 64; i++)
+            {
+                if (Play.BackgroundParticleField.TrySample(start,
+                        Play.BackgroundParticleField.BirthMs(start, i), i, 0, 1, out var sample))
+                    frameMask |= 1 << sample.Frame;
+            }
+            bool framesOk = frameMask == 0xF;
+            if (!cadenceOk || !framesOk) fail++;
+
+            double later = birth + 6 * Play.BackgroundParticleField.TickMs;
+            bool driftOk = Play.BackgroundParticleField.TrySample(start, later, emission, 0, 1,
+                out var moved)
+                           && Math.Abs(moved.X - (first.X + (first.VelocityX + 0.5f) * moved.AgeTicks)) < 0.001f
+                           && Math.Abs(moved.Y - (first.Y + (first.VelocityY + 0.5f) * moved.AgeTicks)) < 0.001f;
+            if (!driftOk) fail++;
+
+            bool beforeBirthOk = !Play.BackgroundParticleField.TrySample(start, birth - 1, emission, 0, 1,
+                out _);
+            bool atLifetimeOk = !Play.BackgroundParticleField.TrySample(start,
+                birth + Play.BackgroundParticleField.LifetimeMs, emission, 0, 1, out _);
+            bool disabledOk = !Play.BackgroundParticleField.TrySample(start, birth, emission, 0, 0,
+                out _);
+            if (!beforeBirthOk || !atLifetimeOk || !disabledOk) fail++;
+
+            bool midAlphaOk = false;
+            for (long i = 0; i < 256 && !midAlphaOk; i++)
+            {
+                double at = Play.BackgroundParticleField.BirthMs(start, i)
+                            + 60 * Play.BackgroundParticleField.TickMs;
+                midAlphaOk = Play.BackgroundParticleField.TrySample(start, at, i, 0, 1, out var mid)
+                             && Math.Abs(mid.Alpha - 0.5f) < 0.001f;
+            }
+            if (!midAlphaOk) fail++;
+
+            bool outOfBoundsOk = false;
+            for (long i = 0; i < 256 && !outOfBoundsOk; i++)
+                outOfBoundsOk = !Play.BackgroundParticleField.TrySample(start,
+                    Play.BackgroundParticleField.BirthMs(start, i) + 119 * Play.BackgroundParticleField.TickMs,
+                    i, 0, 1, out _);
+            if (!outOfBoundsOk) fail++;
+
+            sb.AppendLine($"BACKGROUND particles density={densityOk} pair={pairOk} deterministic={deterministic} "
+                          + $"velocity={velocityOk} cadence={cadenceOk} frames={framesOk} drift={driftOk} "
+                          + $"lifetime={beforeBirthOk && atLifetimeOk} "
+                          + $"alpha={midAlphaOk} disabled={disabledOk} cull={outOfBoundsOk}");
+            sb.AppendLine("background particle checks failed=" + fail);
+        }
+
+        static void CheckVsmJacketCompatibility(StringBuilder sb)
+        {
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "IcVsmJacket_" + Guid.NewGuid().ToString("N"));
+            string songDir = Path.Combine(root, "JacketCase");
+            Directory.CreateDirectory(songDir);
+            try
+            {
+                File.WriteAllText(Path.Combine(songDir, "jacket.png"), "default");
+                File.WriteAllText(Path.Combine(songDir, "jacket[1.png"), "one");
+                File.WriteAllText(Path.Combine(songDir, "jacket[2.jpg"), "two");
+                File.WriteAllText(Path.Combine(songDir, "FINALE_cgmk_config.json"),
+                    "{\"JACKET_MANAGE_MODE\":\"custom\"}");
+
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+                chart.Events.Add(new VscEvent { Ms = 1000, Type = 3, Bpm = 240 });
+                var vsm = VsmTimeline.Parse(
+                    "!obj:obj_custom_gimmick\n" +
+                    "!proxies:0\n" +
+                    "0,0,linear,0,0,custom_jacket,-1\n" +
+                    "2,4,linear,0,2,custom_jacket,-1\n" +
+                    "4,0,linear,_,_,particle_alpha,-1\n" +
+                    "8,0,linear,-1,-1,custom_jacket,-1\n",
+                    chart, 120);
+                bool timingOk = Math.Abs(vsm.TimeAtBeat(0)) < 0.001
+                                && Math.Abs(vsm.TimeAtBeat(2) - 1000) < 0.001
+                                && Math.Abs(vsm.TimeAtBeat(4) - 1500) < 0.001;
+                bool easingOk = Math.Abs(vsm.ValueAt("custom_jacket", 1000, -1)) < 0.001
+                                && Math.Abs(vsm.ValueAt("custom_jacket", 1500, -1) - 1) < 0.001
+                                && Math.Abs(vsm.ValueAt("custom_jacket", 2000, -1) - 2) < 0.001
+                                && Math.Abs(vsm.ValueAt("particle_alpha", 2000, -1) - 1) < 0.001;
+                if (!timingOk || !easingOk) fail++;
+
+                var song = new SongEntry
+                {
+                    Root = root,
+                    FolderRel = "JacketCase",
+                    JacketPath = Path.Combine(songDir, "jacket.png"),
+                    Difficulties = { "FINALE" },
+                };
+                var jackets = BackgroundJacketCatalog.Load(song, "FINALE");
+                var atStart = jackets.Resolve(vsm, 0);
+                var atOne = jackets.Resolve(vsm, 1500);
+                var atTwo = jackets.Resolve(vsm, 2000);
+                var atNegative = jackets.Resolve(vsm, 2500);
+                bool catalogOk = jackets.Mode == "custom" && jackets.CustomArrayLength == 3
+                                 && atStart.Kind == BackgroundJacketKind.Default
+                                 && atOne.Kind == BackgroundJacketKind.Custom && atOne.Id == 1
+                                 && atTwo.Kind == BackgroundJacketKind.Custom && atTwo.Id == 2
+                                 && atNegative.Kind == BackgroundJacketKind.Custom && atNegative.Id == 2;
+                if (!catalogOk) fail++;
+
+                File.Delete(Path.Combine(songDir, "FINALE_cgmk_config.json"));
+                var plauditeCatalog = BackgroundJacketCatalog.Load(song, "FINALE");
+                var plauditeDefault = plauditeCatalog.Resolve(null, 0);
+                var transparent = VsmTimeline.Parse("0,0,linear,0,0,plaudite_jacket,-1\n", chart, 120);
+                var transparentChoice = plauditeCatalog.Resolve(transparent, 0);
+                bool plauditeOk = plauditeCatalog.Mode == "plaudite"
+                                  && plauditeDefault.Kind == BackgroundJacketKind.Default
+                                  && plauditeDefault.Id == 11
+                                  && transparentChoice.Kind == BackgroundJacketKind.Builtin
+                                  && transparentChoice.Builtin == "transparent";
+                if (!plauditeOk) fail++;
+
+                sb.AppendLine($"VSM/JACKET timing={timingOk} easing={easingOk} custom={catalogOk} plaudite={plauditeOk} "
+                              + $"values={vsm.ValueAt("custom_jacket", 1000, -1):0.###}/"
+                              + $"{vsm.ValueAt("custom_jacket", 1500, -1):0.###}/"
+                              + $"{vsm.ValueAt("custom_jacket", 2000, -1):0.###}/"
+                              + $"{vsm.ValueAt("custom_jacket", 2500, -1):0.###} "
+                              + $"alpha={vsm.ValueAt("particle_alpha", 2000, -1):0.###} "
+                              + $"choices={atStart.Kind}:{atStart.Id}/{atOne.Kind}:{atOne.Id}/"
+                              + $"{atTwo.Kind}:{atTwo.Id}/{atNegative.Kind}:{atNegative.Id}");
+                sb.AppendLine("vsm jacket checks failed=" + fail);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        static void CheckVsmCorpus(StringBuilder sb)
+        {
+            int files = 0, events = 0, failures = 0;
+            foreach (var song in ChartLibrary.Scan(ChartLibrary.DefaultRoot))
+            {
+                double bpm = ParseBpm(song.BpmDisplay) * 2.0;
+                foreach (string difficulty in song.Difficulties)
+                {
+                    string vscPath = ChartLibrary.DifficultyPath(song, difficulty);
+                    string vsmPath = Path.ChangeExtension(vscPath, ".vsm");
+                    if (!File.Exists(vsmPath)) continue;
+                    try
+                    {
+                        var chart = VscParser.ParseFile(vscPath);
+                        var vsm = VsmTimeline.Load(vsmPath, chart, bpm > 1 ? bpm : 240);
+                        files++;
+                        events += vsm.Events.Count;
+                    }
+                    catch (Exception ex)
+                    {
+                        failures++;
+                        sb.AppendLine("VSM ERROR " + song.FolderRel + "/" + difficulty + ": " + ex.Message);
+                    }
+                }
+            }
+            sb.AppendLine($"VSM CORPUS files={files} events={events} failures={failures}");
+            sb.AppendLine("vsm corpus checks failed=" + failures);
+        }
+
+        static void CheckChartReloadAndLibrary(StringBuilder sb)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "IcReloadTest_" + Guid.NewGuid().ToString("N"));
+            string switchedRoot = Path.Combine(Path.GetTempPath(), "IcLibrarySwitch_" + Guid.NewGuid().ToString("N"));
+            string songDir = Path.Combine(root, "ReloadCase");
+            Directory.CreateDirectory(songDir);
+            string switchedSongDir = Path.Combine(switchedRoot, "PortableCase");
+            Directory.CreateDirectory(switchedSongDir);
+            File.WriteAllText(Path.Combine(songDir, "info.json"),
+                "{\"name\":\"Before\",\"artist\":\"Tester\",\"bpm_display\":\"120\"}");
+            File.WriteAllText(Path.Combine(songDir, "ENCORE.vsc"), "0.00,0,0\n");
+            File.WriteAllText(Path.Combine(switchedSongDir, "info.json"),
+                "{\"name\":\"Portable\",\"artist\":\"Tester\",\"bpm_display\":\"180\"}");
+            File.WriteAllText(Path.Combine(switchedSongDir, "FINALE.vsc"), "0.00,0,0\n");
+
+            int fail = 0;
+            try
+            {
+                var app = new App.AppController(root) { Autoplay = true };
+                app.Boot("ReloadCase", "ENCORE");
+                if (!app.StartPlay()) throw new InvalidOperationException("initial StartPlay failed");
+                var oldSession = app.Session;
+                var oldChart = app.Chart;
+                app.TogglePause();
+
+                File.Delete(Path.Combine(songDir, "ENCORE.vsc"));
+                bool failedAsExpected = !app.ReloadCurrentChart();
+                if (!failedAsExpected || !ReferenceEquals(app.Session, oldSession)
+                    || !ReferenceEquals(app.Chart, oldChart) || app.IsRunning
+                    || string.IsNullOrEmpty(app.LastError))
+                {
+                    fail++;
+                    sb.AppendLine("RELOAD invalid chart: old session/state was not preserved");
+                }
+
+                File.WriteAllText(Path.Combine(songDir, "ENCORE.vsc"), "0.00,0,0\n1000.00,0,1\n");
+                bool reloaded = app.ReloadCurrentChart();
+                if (!reloaded || ReferenceEquals(app.Session, oldSession)
+                    || app.Session.NoteCount != 2 || app.Session.Score > 0.01 || !app.IsRunning)
+                {
+                    fail++;
+                    sb.AppendLine("RELOAD updated chart: new session was not built");
+                }
+
+                File.WriteAllText(Path.Combine(songDir, "info.json"),
+                    "{\"name\":\"After\",\"artist\":\"Tester\",\"bpm_display\":\"140\"}");
+                File.WriteAllText(Path.Combine(songDir, "FINALE.vsc"), "0.00,0,0\n");
+                app.OpenSongSelect();
+                bool refreshed = app.ReloadLibrary();
+                if (!refreshed || app.CurrentSong.Title != "After"
+                    || app.CurrentSong.BpmDisplay != "140"
+                    || app.CurrentDifficulty != "ENCORE"
+                    || app.CurrentSong.Difficulties.Count != 2)
+                {
+                    fail++;
+                    sb.AppendLine("LIBRARY refresh did not update metadata/difficulties or preserve selection");
+                }
+
+                File.Delete(Path.Combine(songDir, "ENCORE.vsc"));
+                refreshed = app.ReloadLibrary();
+                if (!refreshed || app.CurrentDifficulty != "FINALE"
+                    || !app.LibraryRefreshMessage.Contains("回退"))
+                {
+                    fail++;
+                    sb.AppendLine("LIBRARY refresh did not fall back after selected difficulty was removed");
+                }
+
+                bool switched = app.ReloadLibrary(switchedRoot);
+                if (!switched || app.ChartsRoot != switchedRoot || app.Songs.Count != 1
+                    || app.CurrentSong.Title != "Portable" || app.CurrentDifficulty != "FINALE")
+                {
+                    fail++;
+                    sb.AppendLine("LIBRARY refresh did not switch to a newly available portable root");
+                }
+
+                sb.AppendLine($"RELOAD transactional={fail == 0} library-refresh={refreshed}");
+                sb.AppendLine("chart reload checks failed=" + fail);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                if (Directory.Exists(switchedRoot)) Directory.Delete(switchedRoot, true);
+            }
+        }
+
+        sealed class FakeClock : App.ITimeSource
+        {
+            public double NowMs { get; set; }
+            public bool IsRunning => true;
+            public void Start(double startMs) { NowMs = startMs; }
+            public void Pause() { }
+            public void Resume() { }
+            public void Seek(double ms) { NowMs = ms; }
+            public void Advance(double deltaMs) { NowMs += deltaMs; }
+        }
+
+        /// <summary>
+        /// Integration check of the M2 flow: boot straight into a chart, let autoplay run the whole
+        /// song at 100ms steps, and assert the controller reaches Results with a perfect score.
+        /// </summary>
+        static void CheckAppFlow(StringBuilder sb)
+        {
+            int fail = 0;
+            try
+            {
+                var app = new App.AppController(ChartLibrary.DefaultRoot) { Autoplay = true };
+                app.Boot("APO", "ENCORE");
+                if (app.State != App.AppState.MainMenu)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW boot: expected MainMenu, got " + app.State);
+                }
+
+                app.OpenSettings();
+                if (app.State != App.AppState.Settings || app.SettingsReturnState != App.AppState.MainMenu)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: main-menu settings round trip is invalid");
+                }
+                app.CloseSettings();
+                if (app.State != App.AppState.MainMenu)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: settings did not return to main menu");
+                }
+
+                app.OpenSongSelect();
+                if (app.State != App.AppState.SongSelect)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: song select did not open");
+                }
+                app.OpenSettings();
+                app.CloseSettings();
+                if (app.State != App.AppState.SongSelect)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: settings did not return to song select");
+                }
+                if (!app.StartPlay() || app.State != App.AppState.Play)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: play did not start from song select");
+                }
+
+                var none = new bool[4];
+                // 5ms steps ~ 200fps: autoplay must land inside the +-35ms AC window
+                int guard = 0;
+                while (app.State == App.AppState.Play && guard++ < 120000)
+                    app.Update(5.0, none, none);
+
+                if (app.State != App.AppState.Results) { fail++; sb.AppendLine("FLOW: expected Results after the last note, got " + app.State); }
+                if (app.Session == null || Math.Abs(app.Session.Score - 1010000.0) > 0.5)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: autoplay score = " + (app.Session != null ? app.Session.Score.ToString("F1") : "null"));
+                }
+
+                // restart from Results must go back into Play with a fresh session
+                app.Restart();
+                if (app.State != App.AppState.Play) { fail++; sb.AppendLine("FLOW: restart from Results stayed in " + app.State); }
+                if (app.Session == null || app.Session.Score > 0.01) { fail++; sb.AppendLine("FLOW: restart did not reset the score"); }
+
+                sb.AppendLine("flow checks failed=" + fail);
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("FLOW EXCEPTION: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Pure check of the gimmick crop rule (docs/GIMMICK.md §11.11): the default is the lane
+        /// strip, writing prcl/prcr replaces both edges as-is, and a negative width swaps them.
+        /// </summary>
+        static void CheckGimmickCrop(StringBuilder sb)
+        {
+            int fail = 0;
+
+            void Expect(string name, Play.GimmickCrop c, float l, float r, float t, float b)
+            {
+                bool ok = Math.Abs(c.Left - l) < 0.01f && Math.Abs(c.Right - r) < 0.01f
+                          && Math.Abs(c.Top - t) < 0.01f && Math.Abs(c.Bottom - b) < 0.01f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "CROP {0}: {1} [{2:0.#},{3:0.#} - {4:0.#},{5:0.#}] expected [{6:0.#},{7:0.#} - {8:0.#},{9:0.#}]",
+                    name, ok ? "ok" : "FAIL", c.Left, c.Top, c.Right, c.Bottom, l, t, r, b));
+            }
+
+            var d = Play.GimmickCrop.FromMods(Play.GimmickCrop.UnsetSentinel, Play.GimmickCrop.UnsetSentinel);
+            Expect("default=lanestrip", d, 113, 208, 0, 165);
+            if (d.IncludesUi) { fail++; sb.AppendLine("CROP default must not include UI"); }
+
+            var full = Play.GimmickCrop.FromMods(320, Play.GimmickCrop.UnsetSentinel);
+            Expect("prcl=320 => full width", full, 0.35f, 320, 0, 165);
+            if (!full.IncludesUi) { fail++; sb.AppendLine("CROP prcl=320 must include UI"); }
+
+            var left = Play.GimmickCrop.FromMods(160, Play.GimmickCrop.UnsetSentinel);
+            Expect("prcl=160 => 0.35..160", left, 0.35f, 160, 0, 165);
+
+            var slice = Play.GimmickCrop.FromMods(114, 138);
+            Expect("pair 114/138", slice, 114, 138, 0, 165);
+            if (slice.IncludesUi) { fail++; sb.AppendLine("CROP 24px slice must not include UI"); }
+
+            sb.AppendLine("gimmick crop checks failed=" + fail);
+        }
+
+        struct Expect
+        {
+            public int Events;
+            public int NoteCount;
+        }
+
+        static Dictionary<string, Expect> LoadOracle()
+        {
+            var map = new Dictionary<string, Expect>();
+            string path = "Assets/StreamingAssets/oracle.tsv";
+            if (!File.Exists(path)) return map;
+            foreach (string line in File.ReadAllLines(path))
+            {
+                if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) continue;
+                string[] p = line.Split('\t');
+                if (p.Length < 4) continue;
+                map[p[0] + "/" + p[1]] = new Expect
+                {
+                    Events = int.Parse(p[2], CultureInfo.InvariantCulture),
+                    NoteCount = int.Parse(p[3], CultureInfo.InvariantCulture),
+                };
+            }
+            return map;
+        }
+
+        static double ParseBpm(string s)
+        {
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) return v;
+            return 120;
+        }
+    }
+}

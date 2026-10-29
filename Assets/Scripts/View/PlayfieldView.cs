@@ -1,0 +1,421 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace InfinityCreating.View
+{
+    /// <summary>
+    /// Playfield drawn on the game's original 320x180 pixel grid (1 world unit = 1 original pixel,
+    /// camera orthographic size 90), so art assets can be authored at their native sprite sizes.
+    ///
+    /// Layout (matches the GML lane table):
+    ///   key lanes   x = 126, 149, 172, 195   (spacing 23)
+    ///   bumpers     x = 137.5, 160.5, 183.5  (on the seams; L is hit by lane 1 or 2, R by 3 or 4)
+    ///   judge line  y = 144
+    /// </summary>
+    public sealed class PlayfieldView
+    {
+        // ---- original-grid constants ------------------------------------
+        // GameMaker's canvas is 320x180 with Y growing downward (judge line at y=144).
+        // Unity's Y grows upward, so the field is mirrored: judge at 36, top of field at 180.
+        public const double JudgeY = 36;
+        public const double TopY = 180;
+        public const double LaneWidth = 23;
+        public const double NoteHeight = 7;
+        public const double HoldBodyWidth = 9;
+        public const double JudgeLineHalfWidth = 52;
+
+        // ---- scroll mods (gmlNoteModsY) ---------------------------------
+        // Note speed is a player option in the original (1..20); scrollspeed = speed/5 + 1,
+        // so the default speed 1 gives 1.2 and 0.12 px/ms (144 px = 1200 ms of lookahead).
+        public double NoteSpeed = 1;
+        public double YOffset;
+        public double Driven;
+        public double BeatsPerSecond;
+        public double Wave;
+
+        const int PoolSize = 400;
+
+        Transform root;
+        SkinProvider skin;
+
+        /// <summary>Gimmick layer seam (A5). Null implementation until the gmk milestone.</summary>
+        public IGimmickLayer Gimmicks { get; set; } = new NullGimmickLayer();
+
+        /// <summary>Hit indicator (expanding rectangle). Null until created by the Game shell.</summary>
+        public HitBoxLayer HitBoxes { get; set; }
+
+        /// <summary>Deterministic hit particles (sparks + dust). Created by the Game shell.</summary>
+        public HitParticles HitFx { get; set; }
+
+        /// <summary>Particle seam (A5). Null implementation until the particle milestone.</summary>
+        public IParticleLayer Particles { get; set; } = new NullParticleLayer();
+
+        /// <summary>Hides the whole playfield (song select / results do not render it).</summary>
+        public void SetVisible(bool visible)
+        {
+            if (root != null && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
+        }
+
+        Sprite whiteSprite;
+        readonly Sprite[] chipSprites = new Sprite[2];    // sp_note_chip_normal_0/1  (blue / pink, 22x7)
+        Sprite mineSprite;       // sp_note_chip_mine_normal_0
+        readonly Sprite[] holdBodySprites = new Sprite[2];  // sp_note_hold_normal_0/1 (blue / pink, 22x1)
+        // 0 = normal, 1 = timing, 2 = mine; each holds the L/M/R frames
+        readonly Sprite[][] bumperSets = { new Sprite[3], new Sprite[3], new Sprite[3] };
+        Sprite laneOverlaySprite;   // sp_noteLaneOverlay   (16x20)
+        Sprite holdOverlaySprite;   // sp_holdnote_overlay  (93x36)
+        readonly List<SpriteRenderer> pool = new List<SpriteRenderer>();
+        int used;
+
+        sealed class RenderNote
+        {
+            public double Ms;
+            public double End;
+            public int Lane;
+            public Play.NoteKind Kind;
+            public Play.LaneNote Source;
+        }
+
+        readonly List<RenderNote> notes = new List<RenderNote>();
+        Play.PlaySession session;
+        int firstVisibleNote;
+
+        // ------------------------------------------------------------------ init
+        public void Init(Transform parent, SkinProvider skinProvider)
+        {
+            skin = skinProvider ?? new SkinProvider(SkinProvider.Mode.Placeholder);
+            root = new GameObject("Playfield").transform;
+            root.SetParent(parent, false);
+
+            whiteSprite = MakeWhiteSprite();
+
+            // every asset comes from SkinProvider (rule R3); in placeholder mode it returns null
+            // and the draw calls below fall back to procedural quads
+            chipSprites[0] = skin.Chip(0);
+            chipSprites[1] = skin.Chip(1);
+            mineSprite = skin.Mine();
+            holdBodySprites[0] = skin.HoldBody(0);
+            holdBodySprites[1] = skin.HoldBody(1);
+            for (int b = 0; b < 3; b++)
+            {
+                bumperSets[0][b] = skin.Bumper(0, b);
+                bumperSets[1][b] = skin.Bumper(1, b);
+                bumperSets[2][b] = skin.Bumper(2, b);
+            }
+            laneOverlaySprite = skin.LaneOverlay();
+            holdOverlaySprite = skin.HoldOverlay();
+            if (skin.CurrentMode == SkinProvider.Mode.Dev && chipSprites[0] == null)
+                Debug.LogWarning("[Infinity/Creating] note sprites missing under Content/Play - falling back to procedural quads");
+
+            for (int i = 0; i < PoolSize; i++)
+            {
+                var go = new GameObject("n" + i);
+                go.transform.SetParent(root, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sortingOrder = 10;
+                go.SetActive(false);
+                pool.Add(sr);
+            }
+
+            BuildDecor();
+        }
+
+        void BuildDecor()
+        {
+            var line = new Color(0.09f, 0.09f, 0.09f, 1f);
+            float height = (float)(TopY - JudgeY);
+            float midY = (float)((TopY + JudgeY) * 0.5);
+
+            // Lane background: original sp_laneOverlay (93x180 content inside a 320x180 canvas,
+            // left pair blue / right pair red, separators baked in). Drawn 1:1 over the canvas.
+            if (laneOverlaySprite != null)
+            {
+                var go = new GameObject("lanebg");
+                go.transform.SetParent(root, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = laneOverlaySprite;
+                sr.color = Color.white;
+                sr.sortingOrder = -20;
+                sr.transform.position = new Vector3(160f, 90f, 0);
+            }
+
+            // Judgement zone: original sp_holdnote_overlay (93x36) joins the bottom of the
+            // lane overlay, i.e. the band below the judge line.
+            if (holdOverlaySprite != null)
+            {
+                var go = new GameObject("holdoverlay");
+                go.transform.SetParent(root, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = holdOverlaySprite;
+                sr.color = Color.white;
+                sr.sortingOrder = 2;
+                sr.transform.position = new Vector3(160.5f, holdOverlaySprite.rect.height * 0.5f, 0);
+            }
+
+            // lane separators: only needed when the original overlay art is missing
+            for (int i = 0; i <= 4 && laneOverlaySprite == null; i++)
+            {
+                float x = (float)(126 - LaneWidth * 0.5 + i * LaneWidth);
+                var go = new GameObject("sep" + i);
+                go.transform.SetParent(root, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = whiteSprite;
+                sr.color = line;
+                sr.sortingOrder = 1;
+                sr.transform.position = new Vector3(x, midY, 0);
+                sr.transform.localScale = new Vector3(1f, height, 1f);
+            }
+
+            // bumper seams (slightly brighter, they are playable tracks)
+            for (int b = 0; b < 3 && laneOverlaySprite == null; b++)
+            {
+                var go = new GameObject("seam" + b);
+                go.transform.SetParent(root, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = whiteSprite;
+                sr.color = new Color(0.14f, 0.14f, 0.14f, 1f);
+                sr.sortingOrder = 2;
+                sr.transform.position = new Vector3((float)XOf(4 + b), midY, 0);
+                sr.transform.localScale = new Vector3(1.5f, height, 1f);
+            }
+
+            // judge line: the original is the top white row of sp_holdnote_overlay, which is
+            // already drawn above, so only add a fallback line when the band sprite is missing.
+            if (holdOverlaySprite == null)
+            {
+                var jl = new GameObject("judgeline");
+                jl.transform.SetParent(root, false);
+                var jlSr = jl.AddComponent<SpriteRenderer>();
+                jlSr.sprite = whiteSprite;
+                jlSr.color = new Color(0.95f, 0.95f, 0.95f, 1f);
+                jlSr.sortingOrder = 8;
+                jl.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
+                jl.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2), 1f, 1f);
+            }
+        }
+
+        static Sprite MakeWhiteSprite()
+        {
+            var tex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            tex.SetPixel(0, 0, Color.white);
+            tex.Apply();
+            tex.filterMode = FilterMode.Point;
+            return Sprite.Create(tex, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f), 1f);
+        }
+
+        // ----------------------------------------------------------------- chart
+        public void SetChart(Play.PlaySession session)
+        {
+            this.session = session;
+            notes.Clear();
+            firstVisibleNote = 0;
+            for (int lane = 0; lane < 7; lane++)
+                foreach (var n in session.LaneNotes(lane))
+                    notes.Add(new RenderNote { Ms = n.Ms, End = n.End, Lane = lane, Kind = n.Kind, Source = n });
+            notes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
+        }
+
+        /// <summary>Key lanes at 126 + 23*lane; bumpers on the seams between them.</summary>
+        double XOf(int lane)
+        {
+            if (lane < 4) return 126 + LaneWidth * lane;
+            return 126 + LaneWidth * ((lane - 4) + 0.5);
+        }
+
+        /// <summary>Lane centre in playfield x, for callers that emit effects (e.g. hit particles).</summary>
+        public float LaneX(int lane) => (float)XOf(lane);
+
+        /// <summary>
+        /// Original Y mapping (gmlNoteModsY): y = 144 - distance*0.1*scroll, in the game's
+        /// downward Y. Unity is upward, so the result is mirrored: unityY = 180 - y.
+        /// </summary>
+        float YOf(double distance)
+        {
+            double scroll = Play.NoteMotion.SpeedToScroll(NoteSpeed);
+            double yGm = Play.NoteMotion.YFromScroll(distance, YOffset, Driven, BeatsPerSecond, scroll, Wave);
+            return (float)(180.0 - yGm);
+        }
+
+        // ---------------------------------------------------------------- render
+        public void Render(double nowMs)
+        {
+            if (root == null) return;
+            used = 0;
+            AdvanceVisibleWindow(nowMs);
+
+            for (int i = firstVisibleNote; i < notes.Count; i++)
+            {
+                var n = notes[i];
+
+                // Notes are sorted by time and Y is monotonic in distance, so once a note is far
+                // above the field every following one is as well.
+                float y = YOf(n.Ms - nowMs);
+                if (y > TopY + 60) break;
+
+                float x = (float)XOf(n.Lane);
+                // The original picks frame 0/1 with `subimg = i >= 2`: blue on lanes 0-1,
+                // pink on lanes 2-3 (obj_note_rendering_Draw_0).
+                int side = n.Lane >= 2 ? 1 : 0;
+                var chipArt = chipSprites[side];
+                var holdArt = holdBodySprites[side];
+
+                if (n.Kind == Play.NoteKind.Hold && n.End > n.Ms)
+                {
+                    // obj_pressed_holds_Draw_0: once held becomes false, alpha stays at 0.5.
+                    // Re-pressing does not restore held, so the hold never becomes bright again.
+                    float alpha = session != null && session.IsHoldDimmed(n.Source) ? 0.5f : 1f;
+                    Color holdTint = new Color(1f, 1f, 1f, alpha);
+                    // Original (obj_note_rendering_Draw_0, case 3), in GameMaker's downward Y:
+                    //   head is the LOWER end, the tail sprite sits 6px below its time, and the body
+                    //   runs from the tail cap down to the head cap (the caps overlap the body).
+                    // Once the head reaches the judge line the head cap is no longer drawn at all
+                    // (original pressed state: both anchors clamp to 140, body runs to 144).
+                    float tailY = YOf(n.End - nowMs) - 6f;
+                    bool headPassed = y < (float)JudgeY;
+
+                    float bodyLower = headPassed ? (float)JudgeY : y + 1f;
+                    float bodyUpper = Mathf.Min(tailY - 1f, (float)TopY);
+                    if (bodyUpper > bodyLower)
+                    {
+                        float h = bodyUpper - bodyLower;
+                        float mid = (bodyUpper + bodyLower) * 0.5f;
+                        if (holdArt != null)
+                            DrawArt(holdArt, x, mid, 1f, h, 5, holdTint);
+                        else
+                            DrawQuad(x, mid, (float)HoldBodyWidth, h,
+                                new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), 5);
+                    }
+
+                    if (!headPassed)
+                        DrawHeadTail(x, y, 12, side, alpha);
+                    if (tailY > (float)JudgeY - 1f)
+                        DrawHeadTail(x, tailY, 12, side, alpha);
+                    continue;
+                }
+
+                // one-shot notes vanish at the judge line (holds keep going above it)
+                if (y < (float)JudgeY - 0.5f) continue;
+
+                switch (n.Kind)
+                {
+                    case Play.NoteKind.Chip:
+                        if (chipArt != null) DrawArt(chipArt, x, y, 1f, 1f, 14);
+                        else DrawQuad(x, y, (float)LaneWidth, (float)NoteHeight, new Color(0.93f, 0.93f, 0.93f), 14);
+                        break;
+                    case Play.NoteKind.BumperWide:
+                        DrawBumper(0, n.Lane - 4, y, 15);
+                        break;
+                    case Play.NoteKind.BumperChip:
+                        DrawBumper(1, n.Lane - 4, y, 15);   // type 8 = bumper timing
+                        break;
+                    case Play.NoteKind.MineKey:
+                        if (mineSprite != null) DrawArt(mineSprite, x, y, 1f, 1f, 14);
+                        else DrawQuad(x, y, (float)NoteHeight, (float)NoteHeight, new Color(1f, 0.30f, 0.34f, 0.95f), 14, 45f);
+                        break;
+                    case Play.NoteKind.MineBumper:
+                        DrawBumper(2, n.Lane - 4, y, 15);   // type 7 = bumper mine
+                        break;
+                }
+            }
+        }
+
+        void AdvanceVisibleWindow(double nowMs)
+        {
+            while (firstVisibleNote < notes.Count)
+            {
+                var n = notes[firstVisibleNote];
+                double visibleEndMs = n.Kind == Play.NoteKind.Hold && n.End > n.Ms ? n.End : n.Ms;
+                float y = YOf(visibleEndMs - nowMs);
+                if (n.Kind == Play.NoteKind.Hold) y -= 6f;
+                if (y >= (float)JudgeY - 0.5f) break;
+                firstVisibleNote++;
+            }
+        }
+
+        /// <summary>
+        /// Draws a bumper note. <paramref name="set"/> selects the original sprite set:
+        /// 0 = sp_note_bumper_normal, 1 = sp_note_bumper_timing_normal, 2 = sp_note_bumper_mine_normal.
+        /// Each set holds the L/M/R frames (0/1/2) that the game picks with subimg = lane-4.
+        /// </summary>
+        void DrawBumper(int set, int index, float y, int order, Color? tint = null)
+        {
+            index = Mathf.Clamp(index, 0, 2);
+            set = Mathf.Clamp(set, 0, 2);
+            var frame = bumperSets[set][index];
+            if (frame != null)
+            {
+                // GameMaker origin: normal/timing frames are 107px wide with origin x=53,
+                // the mine frames are 45px wide with origin x=22 (from data.win).
+                float originX = set == 2 ? 22f : 53f;
+                float offset = frame.rect.width * 0.5f - originX;
+                DrawArt(frame, (float)XOf(4 + index) + offset, y, 1f, 1f, order, tint ?? Color.white);
+                return;
+            }
+
+            var col = tint ?? BumperColor(index);
+            float w = (float)(LaneWidth * 2 - 1);
+            DrawQuad((float)XOf(4 + index), y, w, (float)NoteHeight, col, order);
+        }
+
+        /// <summary>Colors sampled from the game's own sp_note_bumper_normal_0/1/2 sprites.</summary>
+        static Color BumperColor(int index)
+        {
+            switch (index)
+            {
+                case 0: return new Color(0.016f, 0.117f, 1f);       // L 闂?blue  #041EFF
+                case 1: return new Color(0.816f, 0f, 1f);           // M 闂?magenta #D000FF
+                default: return new Color(0.949f, 0.051f, 0.153f);  // R 闂?red   #F20D27
+            }
+        }
+
+        void DrawQuad(float x, float y, float w, float h, Color color, int order, float rotationDeg = 0f)
+        {
+            var sr = Take();
+            if (sr == null) return;
+            sr.sprite = whiteSprite;
+            sr.color = color;
+            sr.transform.position = new Vector3(x, y, 0);
+            sr.transform.localScale = new Vector3(w, h, 1f);
+            sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
+            sr.sortingOrder = order;
+        }
+
+        /// <summary>Draws a sprite at its native size (PPU=1 闂?1 unit per pixel) with an optional tint.</summary>
+        void DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order, Color? tint = null)
+        {
+            var sr = Take();
+            if (sr == null) return;
+            sr.sprite = sp;
+            sr.color = tint ?? Color.white;
+            sr.transform.position = new Vector3(x, y, 0);
+            sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
+            sr.sortingOrder = order;
+        }
+
+        /// <summary>Hold head/tail: the normal skin reuses the chip sprite for both (GML: lane_sprites[1]/[3]).</summary>
+        void DrawHeadTail(float x, float y, int order, int side, float alpha)
+        {
+            var art = chipSprites[side];
+            Color tint = new Color(1f, 1f, 1f, alpha);
+            if (art != null) DrawArt(art, x, y, 1f, 1f, order, tint);
+            else DrawQuad(x, y, (float)LaneWidth, (float)NoteHeight, tint, order);
+        }
+
+        SpriteRenderer Take()
+        {
+            if (used >= pool.Count) return null;
+            var sr = pool[used++];
+            sr.gameObject.SetActive(true);
+            sr.transform.localRotation = Quaternion.identity;
+            return sr;
+        }
+
+        /// <summary>Hides sprites that were not used this frame.</summary>
+        public void EndFrame()
+        {
+            for (int i = used; i < pool.Count; i++)
+                if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false);
+        }
+    }
+}

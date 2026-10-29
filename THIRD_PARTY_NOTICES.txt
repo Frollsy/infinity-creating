@@ -1,0 +1,13 @@
+Infinity/Creating Beta 0.0.1 - Third-party notices
+
+Vivid Stasis
+  This project reads user-owned custom charts and optionally loads user-supplied,
+  locally extracted artwork. No Vivid Stasis artwork is included in this release.
+
+KuroakiGimmick
+  Timing, rendering and scoring behavior was studied against the KuroakiGimmick
+  source and the documented WTFPL-licensed implementation.
+
+Unity
+  Built with Unity 6. See the Unity runtime files and Unity licensing terms for
+  runtime redistribution terms.
