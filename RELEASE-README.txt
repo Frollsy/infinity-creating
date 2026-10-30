@@ -1,7 +1,11 @@
-Infinity/Creating Beta 0.0.1 (Windows x64)
+Infinity/Creating Beta 0.0.2 (Windows x64)
 ==========================================
 
 Infinity/Creating is a local Vivid Stasis custom-chart player.
+
+This beta adds deterministic note motion, Hold lifecycle fixes, dynamic
+background particles, `.vsp` image gimmicks, unified GMK layer priorities,
+and a world-space gameplay HUD that VSP layer 1001 can cover.
 
 Running
 -------
@@ -15,10 +19,17 @@ Graphics
 This public beta does not include extracted Vivid Stasis artwork.
 It starts with procedural placeholder graphics when Content is absent.
 
-To use compatible original artwork locally, create Content/Play beside
-InfinityCreating.exe and place the expected PNG files there. When Content/Play
-is present, the game loads it automatically on the next launch. Use -placeholder
+To use compatible original artwork locally, create Content/Play and Content/Fonts
+beside InfinityCreating.exe and place the expected files there. When Content is
+present, the game loads it automatically on the next launch. Use -placeholder
 to force procedural graphics even when Content exists.
+
+Known limitations
+-----------------
+This beta focuses on core chart playback, NoteMotion, VSP images, dynamic
+background particles and gameplay HUD layering. Legacy proxy (pr*), VSV scroll
+warp, imgskew, bloom, alternate skins and several native gimmick effects are
+not implemented yet.
 
 Save data
 ---------

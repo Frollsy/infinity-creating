@@ -1,4 +1,4 @@
-Infinity/Creating Beta 0.0.1 - Third-party notices
+Infinity/Creating Beta 0.0.2 - Third-party notices
 
 Vivid Stasis
   This project reads user-owned custom charts and optionally loads user-supplied,
