@@ -25,6 +25,7 @@ namespace InfinityCreating.View
         public float LineHeight { get; private set; }
 
         public bool Valid => sheet != null && glyphs.Count > 0;
+        public Texture2D Sheet => sheet;
 
         BitmapFont(Texture2D sheet) { this.sheet = sheet; }
 
@@ -132,6 +133,22 @@ namespace InfinityCreating.View
             float w = 0f;
             foreach (char c in text) w += glyphs.TryGetValue(c, out var g) ? g.Advance : 0f;
             return w;
+        }
+
+        /// <summary>
+        /// Returns the untrimmed glyph rectangle in the source sheet's bottom-left coordinates.
+        /// Used by the world-space HUD sprite renderer; the IMGUI path retains its own UV math.
+        /// </summary>
+        public bool TryGetGlyph(char character, out Rect rect, out float advance, out float height)
+        {
+            rect = default;
+            advance = 0f;
+            height = 0f;
+            if (!Valid || !glyphs.TryGetValue(character, out var glyph)) return false;
+            rect = new Rect(glyph.X, sheet.height - glyph.Y - glyph.H, glyph.W, glyph.H);
+            advance = glyph.Advance;
+            height = glyph.H;
+            return true;
         }
 
         /// <summary>Draws <paramref name="text"/> with its top-left at (x, y) in grid units.</summary>

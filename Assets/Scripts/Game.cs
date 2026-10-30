@@ -58,6 +58,7 @@ namespace InfinityCreating
         SkinProvider skin;
         Camera cam;
         readonly HudView hud = new HudView();
+        HudSpriteView hudWorld;
         readonly MainMenuView mainMenuView = new MainMenuView();
         readonly SongSelectView songSelectView = new SongSelectView();
         readonly SettingsView settingsView = new SettingsView();
@@ -110,6 +111,7 @@ namespace InfinityCreating
             skin = new SkinProvider(skinMode, ContentRoot);
             hud.Skin = skin;
             hud.ContentRoot = ContentRoot;
+            hudWorld = new HudSpriteView(transform, skin, ContentRoot);
             view = new PlayfieldView();
             view.Init(transform, skin);
             view.HitBoxes = new HitBoxLayer(transform);
@@ -356,6 +358,9 @@ namespace InfinityCreating
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
             gimmickImages.SetVisible(inPlay);
+            bool showHud = inPlay && !audioLoading && app.IsRunning;
+            hudWorld.SetVisible(showHud);
+            if (showHud) hudWorld.Render(BuildHud());
             if (inPlay)
             {
                 view.HitFx?.Update(app.VisualTimeMs);
@@ -635,9 +640,16 @@ namespace InfinityCreating
                         DrawLoading();
                         break;
                     }
-                    // while paused the PAUSE panel replaces the HUD (the original hides it too)
-                    if (app.IsRunning) hud.Draw(BuildHud());
-                    else HandlePauseAction(pauseView.Draw(BuildPause()));
+                    // The world-space HUD participates in GMK sorting. Keep the old OnGUI HUD
+                    // only as the no-art/placeholder fallback. Pause always replaces it.
+                    if (app.IsRunning)
+                    {
+                        if (!hudWorld.HasArt) hud.Draw(BuildHud());
+                    }
+                    else
+                    {
+                        HandlePauseAction(pauseView.Draw(BuildPause()));
+                    }
                     break;
             }
         }

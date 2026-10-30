@@ -1,0 +1,252 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using UnityEngine;
+
+namespace InfinityCreating.View
+{
+    /// <summary>
+    /// World-space gameplay HUD. The original cc object and judgement/combo displays live at
+    /// depth -1000, which is image priority 1000; VSP images at 1001 therefore draw above them.
+    /// Textures are rendered by SpriteRenderer instead of OnGUI so that ordering is possible.
+    /// </summary>
+    public sealed class HudSpriteView
+    {
+        const float ComboAdvance = 8f;
+        const float ComboInkWidth = 15f;
+        const float ComboDustPadding = 6f;
+        const int GradientBands = 8;
+
+        readonly Transform root;
+        readonly SkinProvider skin;
+        readonly List<SpriteRenderer> pool = new List<SpriteRenderer>(256);
+        readonly Dictionary<Texture2D, Sprite> textures = new Dictionary<Texture2D, Sprite>();
+        readonly Dictionary<(BitmapFont Font, char Character, int Band), Sprite> glyphs =
+            new Dictionary<(BitmapFont, char, int), Sprite>();
+        readonly List<Sprite> ownedSprites = new List<Sprite>();
+        readonly BitmapFont credits;
+        readonly BitmapFont body;
+        Texture2D overlay;
+        int used;
+        bool visible = true;
+        int cachedScore = int.MinValue;
+        string scoreText = "0";
+        int cachedCombo = int.MinValue;
+        string comboText = string.Empty;
+
+        public bool HasArt => overlay != null;
+
+        public HudSpriteView(Transform parent, SkinProvider skinProvider, string contentRoot)
+        {
+            var go = new GameObject("WorldHud");
+            go.transform.SetParent(parent, false);
+            root = go.transform;
+            skin = skinProvider;
+            overlay = skin != null ? skin.HudOverlay() : null;
+
+            string fonts = HudView.ResolveFontsDirectory(contentRoot);
+            bool warn = Directory.Exists(fonts);
+            credits = BitmapFont.Load(Path.Combine(fonts, "fnt_credits.png"),
+                Path.Combine(fonts, "fnt_credits.txt"), warn);
+            body = BitmapFont.Load(Path.Combine(fonts, "fnt_monacovs.png"),
+                Path.Combine(fonts, "fnt_monacovs.txt"), warn);
+        }
+
+        public void SetVisible(bool value)
+        {
+            visible = value;
+            if (root != null && root.gameObject.activeSelf != value)
+                root.gameObject.SetActive(value);
+            if (!value) HideFrom(0);
+        }
+
+        public void Render(in HudState state)
+        {
+            used = 0;
+            if (!visible || overlay == null) return;
+
+            DrawTexture(overlay, 0f, 0f, 320f, 180f, Color.white);
+            DrawTexture(skin.ScoreBox(0), 259f, 2f, 61f, 15f, Color.white);
+
+            int score = (int)state.Score;
+            if (score != cachedScore)
+            {
+                cachedScore = score;
+                scoreText = score.ToString(CultureInfo.InvariantCulture);
+            }
+            if (credits.Valid)
+            {
+                float width = credits.Measure(scoreText);
+                DrawText(credits, scoreText, 290f - width * 0.5f, 1f, Color.white);
+            }
+
+            DrawSongLine(state);
+            DrawTexture(skin.DifficultyBadge(state.DifficultyBadge),
+                274f, 167f, 44f, 11f, Color.white);
+            DrawTexture(skin.LevelLabel(), 277f, 170f, 20f, 5f, Color.white);
+            DrawTexture(skin.DifficultyNumber(state.DifficultyNumberFrame),
+                300f, 169f, 14f, 6f, Color.white);
+            if (state.Autoplay)
+                DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f, Color.white);
+
+            DrawJudgement(state);
+            HideFrom(used);
+        }
+
+        void DrawSongLine(in HudState state)
+        {
+            if (!body.Valid) return;
+            string name = state.Title ?? string.Empty;
+            string artist = state.Artist ?? string.Empty;
+            float nameWidth = body.Measure(name);
+            const float y = 166f;
+            const float maxWidth = 300f;
+            DrawGradient(body, name, 3f, y,
+                new Color32(0xFF, 0x00, 0x6E, 0xFF),
+                new Color32(0xD8, 0x00, 0xFF, 0xFF), maxWidth);
+            DrawGradient(body, "/", 3f + nameWidth + 2f, y, Color.white, Color.white, maxWidth);
+            DrawGradient(body, artist, 3f + nameWidth + 8f, y,
+                new Color32(0xB2, 0x00, 0xFF, 0xFF),
+                new Color32(0x1F, 0x1F, 0xFF, 0xFF), maxWidth);
+        }
+
+        void DrawJudgement(in HudState state)
+        {
+            if (state.Judge < 0) return;
+            float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(state.JudgeAgeMs / 500.0));
+            if (state.JudgeTexture != null)
+            {
+                float w = state.JudgeTexture.width * pop;
+                float h = state.JudgeTexture.height * pop;
+                DrawTexture(state.JudgeTexture, 160f - w * 0.5f, 28f - h * 0.5f,
+                    w, h, Color.white);
+            }
+
+            if (state.Combo <= 0 || skin == null) return;
+            if (state.Combo != cachedCombo)
+            {
+                cachedCombo = state.Combo;
+                comboText = state.Combo.ToString(CultureInfo.InvariantCulture);
+            }
+            float total = (comboText.Length - 1) * ComboAdvance + ComboInkWidth;
+            float t = Mathf.Clamp01((float)(state.JudgeAgeMs / 500.0));
+            float bounce = 3f * (1f - Mathf.Sqrt(t));
+            float x = 160f - total * 0.5f;
+            float inkTop = 6f + bounce;
+            for (int i = 0; i < comboText.Length; i++)
+            {
+                Texture2D texture = skin.ComboGlyph(comboText[i]);
+                if (texture == null) continue;
+                DrawTexture(texture, x + i * ComboAdvance - 10f, inkTop - 8f,
+                    32f, 32f, Color.white);
+            }
+        }
+
+        void DrawText(BitmapFont font, string text, float x, float top, Color tint)
+        {
+            if (!font.Valid || string.IsNullOrEmpty(text)) return;
+            float pen = x;
+            foreach (char character in text)
+            {
+                if (!font.TryGetGlyph(character, out Rect rect, out float advance, out _))
+                    continue;
+                DrawGlyph(font, character, rect, pen, top, tint);
+                pen += advance;
+            }
+        }
+
+        void DrawGradient(BitmapFont font, string text, float x, float top,
+            Color topColor, Color bottomColor, float maxWidth)
+        {
+            if (!font.Valid || string.IsNullOrEmpty(text)) return;
+            float pen = x;
+            float limit = x + maxWidth;
+            foreach (char character in text)
+            {
+                if (!font.TryGetGlyph(character, out Rect rect, out float advance,
+                        out float height))
+                    continue;
+                if (pen + rect.width > limit) break;
+                float bandHeight = height / GradientBands;
+                for (int band = 0; band < GradientBands; band++)
+                {
+                    var bandRect = new Rect(rect.x, rect.y + rect.height - (band + 1) * bandHeight,
+                        rect.width, bandHeight);
+                    Color color = Color.Lerp(topColor, bottomColor,
+                        (band + 0.5f) / GradientBands);
+                    DrawGlyph(font, character, bandRect, pen,
+                        top + band * bandHeight, color, band);
+                }
+                pen += advance;
+            }
+        }
+
+        void DrawGlyph(BitmapFont font, char character, Rect rect, float x, float top,
+            Color tint, int band = -1)
+        {
+            var key = (font, character, band);
+            if (!glyphs.TryGetValue(key, out Sprite sprite))
+            {
+                sprite = Sprite.Create(font.Sheet, rect, new Vector2(0.5f, 0.5f),
+                    1f, 0, SpriteMeshType.FullRect);
+                glyphs[key] = sprite;
+                ownedSprites.Add(sprite);
+            }
+            DrawSprite(sprite, x, top, rect.width, rect.height, tint);
+        }
+
+        void DrawTexture(Texture2D texture, float x, float top, float width, float height,
+            Color tint)
+        {
+            if (texture == null) return;
+            if (!textures.TryGetValue(texture, out Sprite sprite))
+            {
+                sprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height),
+                    new Vector2(0.5f, 0.5f), 1f, 0, SpriteMeshType.FullRect);
+                textures[texture] = sprite;
+                ownedSprites.Add(sprite);
+            }
+            DrawSprite(sprite, x, top, width, height, tint);
+        }
+
+        void DrawSprite(Sprite sprite, float x, float top, float width, float height, Color tint)
+        {
+            var renderer = Take();
+            renderer.sprite = sprite;
+            renderer.color = tint;
+            renderer.sortingOrder = RenderPriority.JudgmentDisplay;
+            renderer.transform.localPosition = new Vector3(
+                x + width * 0.5f,
+                180f - top - height * 0.5f,
+                -used * 0.00001f);
+            Vector2 native = sprite.bounds.size;
+            renderer.transform.localScale = new Vector3(
+                width / Mathf.Max(0.0001f, native.x),
+                height / Mathf.Max(0.0001f, native.y),
+                1f);
+            renderer.transform.localRotation = Quaternion.identity;
+        }
+
+        SpriteRenderer Take()
+        {
+            if (used >= pool.Count)
+            {
+                var go = new GameObject("hud" + pool.Count);
+                go.transform.SetParent(root, false);
+                var renderer = go.AddComponent<SpriteRenderer>();
+                renderer.enabled = false;
+                pool.Add(renderer);
+            }
+            var result = pool[used++];
+            result.enabled = true;
+            return result;
+        }
+
+        void HideFrom(int first)
+        {
+            for (int i = first; i < pool.Count; i++)
+                if (pool[i].enabled) pool[i].enabled = false;
+        }
+    }
+}
