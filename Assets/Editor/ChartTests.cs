@@ -126,6 +126,7 @@ namespace InfinityCreating.EditorTools
             CheckVsmCorpus(sb);
             CheckNoteMotionCorpus(sb);
             CheckChartReloadAndLibrary(sb);
+            CheckResultEndTime(sb);
             CheckAppFlow(sb);
 
             string outPath = Path.Combine(Directory.GetCurrentDirectory(), "TestReport.txt");
@@ -840,10 +841,53 @@ namespace InfinityCreating.EditorTools
                     i, 0, 1, out _);
             if (!outOfBoundsOk) fail++;
 
+            var motionChart = new VscChart();
+            motionChart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var motionVsm = VsmTimeline.Parse(
+                "0,4,linear,0,1,particlexpower,-1\n" +
+                "0,4,linear,0,0.2,particleypower,-1\n" +
+                "1,0,linear,0,2,pburstleft,-1\n" +
+                "2,0,linear,0,1,pburstright,-1\n",
+                motionChart, 120);
+            var power = new Play.BackgroundParticlePowerTrack(motionVsm, start);
+            var atOneSecond = power.OffsetAt(start + 1000);
+            power.EnsureThrough(start + 3000);
+            var seekBack = power.OffsetAt(start + 1000);
+            bool powerDeterministicOk = atOneSecond.X == seekBack.X && atOneSecond.Y == seekBack.Y;
+            double manualX = 0, manualY = 0;
+            for (int tick = 1; tick <= 60; tick++)
+            {
+                double time = start + tick * Play.BackgroundParticleField.TickMs;
+                manualX += motionVsm.ValueAt("particlexpower", time,
+                    Play.BackgroundParticleField.DefaultPower);
+                manualY += motionVsm.ValueAt("particleypower", time,
+                    Play.BackgroundParticleField.DefaultPower);
+            }
+            bool powerIntegrationOk = Math.Abs(atOneSecond.X - manualX) < 1e-4
+                                      && Math.Abs(atOneSecond.Y - manualY) < 1e-4;
+
+            var leftBurst = motionVsm.Events.Find(e => e.Name == "pburstleft");
+            bool burstAtBirthOk = Play.BackgroundParticleField.TrySampleBurst(
+                leftBurst, leftBurst.StartMs, 1, power, 0, out var leftBirth)
+                && Math.Abs(leftBirth.X - 130f) < 1e-4f;
+            // A zero power interval keeps the callback offset at birth, but its own velocity must move it.
+            bool burstMoveOk = Play.BackgroundParticleField.TrySampleBurst(
+                leftBurst, leftBurst.StartMs + 500, 1, power, 0, out var leftMoved)
+                && leftMoved.X <= leftBirth.X;
+            bool burstCountOk = Play.BackgroundParticleField.BurstParticleCount(leftBurst, 1) == 4
+                                && Play.BackgroundParticleField.BurstParticleCount(leftBurst, 3) == 2;
+
             sb.AppendLine($"BACKGROUND particles density={densityOk} pair={pairOk} deterministic={deterministic} "
                           + $"velocity={velocityOk} cadence={cadenceOk} frames={framesOk} drift={driftOk} "
                           + $"lifetime={beforeBirthOk && atLifetimeOk} "
-                          + $"alpha={midAlphaOk} disabled={disabledOk} cull={outOfBoundsOk}");
+                          + $"alpha={midAlphaOk} disabled={disabledOk} cull={outOfBoundsOk} "
+                          + $"power={powerDeterministicOk && powerIntegrationOk} "
+                          + $"burst={burstAtBirthOk && burstMoveOk && burstCountOk}");
+            if (!powerDeterministicOk || !powerIntegrationOk)
+                sb.AppendLine($"POWER values at=({atOneSecond.X:F6},{atOneSecond.Y:F6}) "
+                              + $"manual=({manualX:F6},{manualY:F6}) seek=({seekBack.X:F6},{seekBack.Y:F6})");
+            if (!powerDeterministicOk || !powerIntegrationOk) fail++;
+            if (!burstAtBirthOk || !burstMoveOk || !burstCountOk) fail++;
             sb.AppendLine("background particle checks failed=" + fail);
         }
 
@@ -864,7 +908,14 @@ namespace InfinityCreating.EditorTools
                 "0,0,linear,0,0,scrollind0,-1\n" +
                 "1,2,linear,1,0.5,scrollind1,-1\n" +
                 "0,0,linear,0,-1,scrollind3,-1\n" +
-                "0,0,linear,0,0,scrollind4,-1\n",
+                "0,0,linear,0,0,scrollind4,-1\n" +
+                "0,0,linear,10,10,xoffset,-1\n" +
+                "0,0,linear,2,2,xoffsetind1,-1\n" +
+                "0,0,linear,100,100,beat,-1\n" +
+                "0,0,linear,190,190,noterot,-1\n" +
+                "0,0,linear,0.5,0.5,notealp,-1\n" +
+                "0,0,linear,0.5,0.5,notealpind0,-1\n" +
+                "0,0,linear,1600,1600,drawuntil,-1\n",
                 chart, 120);
 
             var s = Play.NoteMotionSampler.Sample(vsm, 1000, 1);
@@ -876,11 +927,19 @@ namespace InfinityCreating.EditorTools
                             && Math.Abs(s.YOffset - 10) < 1e-9
                             && Math.Abs(s.Wave - 25) < 1e-9
                             && Math.Abs(s.Driven - 0.5) < 1e-9
-                            && Math.Abs(s.BoostDistance - 5) < 1e-9;
+                            && Math.Abs(s.BoostDistance - 5) < 1e-9
+                            && Math.Abs(s.XOffset - 10) < 1e-9
+                            && Math.Abs(s.BeatMotion - 100) < 1e-9
+                            && Math.Abs(s.NoteRotation - 190) < 1e-9
+                            && Math.Abs(s.NoteAlpha - 0.5) < 1e-9
+                            && Math.Abs(s.DrawUntilMs - 1600) < 1e-9;
             bool lanesOk = s.LaneScroll(0) == 0
                            && Math.Abs(s.LaneScroll(1) - 0.75) < 1e-9
                            && s.LaneScroll(3) == -1
-                           && Math.Abs(s.LaneYOffset(2) - 10) < 1e-9;
+                           && Math.Abs(s.LaneYOffset(2) - 10) < 1e-9
+                           && Math.Abs(s.LaneXOffset(1) - 12) < 1e-9
+                           && Math.Abs(s.Alpha(0) - 0.25) < 1e-9
+                           && Math.Abs(s.Alpha(1) - 0.5) < 1e-9;
             bool judgeOk = Math.Abs(s.JudgementLineY -
                 (144 - 0.5 * 4 * 1.2 * 1.5 * 22)) < 1e-9;
             bool zeroScrollOk = double.IsPositiveInfinity(s.FutureDistance(4));
@@ -891,6 +950,9 @@ namespace InfinityCreating.EditorTools
                     s.BeatsPerSecond, s.ScrollForLane(1), s.Wave),
                 500, s.LaneBoostTime(1), s.LaneBoostDistance(1), true);
             bool yOk = Math.Abs(s.Y(500, 1) - expectedY) < 1e-9;
+            double expectedX = Play.NoteMotion.XFromValues(
+                s.Beat, 500, s.LaneXOffset(1), s.BeatMotion);
+            bool xOk = Math.Abs(s.X(500, 1) - expectedX) < 1e-9;
             var repeat = Play.NoteMotionSampler.Sample(vsm, 1000, 1);
             bool deterministicOk = s.Y(500, 1) == repeat.Y(500, 1)
                                    && s.FutureDistance(1) == repeat.FutureDistance(1);
@@ -905,6 +967,19 @@ namespace InfinityCreating.EditorTools
             bool lastWriteOk = Math.Abs(orderedAtOne.ScrollSpeed - 3) < 1e-9;
             var orderedAtTwo = Play.NoteMotionSampler.Sample(ordered, 1250, 1);
             bool sentinelOk = Math.Abs(orderedAtTwo.YOffset - 6) < 1e-9;
+            var sentinelTo = VsmTimeline.Parse(
+                "0,0,linear,10,10,yoffset,-1\n" +
+                "4,2,linear,20,_,yoffset,-1\n",
+                chart, 120);
+            bool sentinelToOk = Math.Abs(Play.NoteMotionSampler.Sample(
+                sentinelTo, 1750, 1).YOffset - 15) < 1e-9
+                                && Math.Abs(Play.NoteMotionSampler.Sample(
+                                    sentinelTo, 2000, 1).YOffset - 10) < 1e-9;
+
+            var velocityDefault = VsmTimeline.Parse(
+                "36,24,linear,_,0.01,velocity,-1\n", chart, 120);
+            bool velocityDefaultOk = Math.Abs(Play.NoteMotionSampler.Sample(
+                velocityDefault, 9500, 1).Velocity - 1) < 1e-9;
 
             bool baseZeroTimeOk = Math.Abs(Play.NoteMotion.ApplyBoost(
                 144, 500, 0, 10, false) - 134) < 1e-9;
@@ -958,9 +1033,40 @@ namespace InfinityCreating.EditorTools
             bool pendingHoldSwapOk = View.PlayfieldView.TryGetHoldBodyBounds(
                 100, 150, false, out float pendingBodyTop, out float pendingBodyBottom)
                                      && pendingBodyTop > pendingBodyBottom;
+            bool activeHoldReachesLine = View.PlayfieldView.TryGetHoldBodyBounds(
+                140, 100, true, out float lineBodyTop, out float lineBodyBottom)
+                                         && Math.Abs(lineBodyTop - 77f) < 1e-4f
+                                         && Math.Abs(lineBodyBottom - 36f) < 1e-4f;
+            float clippedTop = 80, clippedBottom = 10;
+            bool crossingBodyClippedOk = View.PlayfieldView.ClipHoldBodyToJudgeLine(
+                ref clippedTop, ref clippedBottom, 36f)
+                && Math.Abs(clippedBottom - 36f) < 1e-4f;
+            float hiddenTop = 20, hiddenBottom = 0;
+            bool belowBodyHiddenOk = !View.PlayfieldView.ClipHoldBodyToJudgeLine(
+                ref hiddenTop, ref hiddenBottom, 36f);
+            bool endCapEdgeOk = View.PlayfieldView.IsHoldEndCapAboveJudgeLine(40f, 36f)
+                                && !View.PlayfieldView.IsHoldEndCapAboveJudgeLine(38f, 36f);
 
-            var deferred = VsmTimeline.Parse("0,0,linear,0,0,xoffset,-1\n", chart, 120);
-            bool deferredWarningOk = deferred.CompatibilityWarnings.Any(w => w.Contains("xoffset"));
+            var freezeVsm = VsmTimeline.Parse("2,2,linear,1,0,freeze,-1\n", chart, 120);
+            var frozen = Play.NoteMotionSampler.Sample(freezeVsm, 1250, 1);
+            var unfrozen = Play.NoteMotionSampler.Sample(freezeVsm, 1500, 1);
+            bool freezeOk = Math.Abs(frozen.FreezeTimeMs - 1000) < 1e-9
+                            && Math.Abs(frozen.ScrollTimeMs - 1000) < 1e-9
+                            && unfrozen.FreezeTimeMs == 0
+                            && Math.Abs(unfrozen.ScrollTimeMs - 1500) < 1e-9;
+
+            var freezeJudgeChart = new VscChart();
+            freezeJudgeChart.Events.Add(new VscEvent { Ms = 1500, Type = 0, Lane = 0 });
+            var freezeJudgeVsm = VsmTimeline.Parse("1,4,linear,1,0,freeze,-1\n", freezeJudgeChart, 120);
+            var freezeJudgeSession = new Play.PlaySession();
+            freezeJudgeSession.Build(freezeJudgeChart, 120);
+            var freezeJudgeMotion = Play.NoteMotionSampler.Sample(freezeJudgeVsm, 1701, 1);
+            freezeJudgeSession.Update(1701, noKeys, noKeys);
+            bool freezeJudgeOk = Math.Abs(freezeJudgeMotion.ScrollTimeMs - 500) < 1e-9
+                                  && freezeJudgeSession.NextNoteIndex(0) == 1;
+
+            var deferred = VsmTimeline.Parse("0,0,linear,0,0,reset_scrollspeed,-1\n", chart, 120);
+            bool deferredWarningOk = deferred.CompatibilityWarnings.Any(w => w.Contains("reset_scrollspeed"));
 
             string warningRoot = Path.Combine(Path.GetTempPath(), "IcVsvWarning_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(warningRoot);
@@ -984,19 +1090,25 @@ namespace InfinityCreating.EditorTools
             if (!judgeOk) fail++;
             if (!zeroScrollOk || !negativeScrollOk) fail++;
             if (!yOk || !deterministicOk) fail++;
-            if (!lastWriteOk || !sentinelOk) fail++;
+            if (!lastWriteOk || !sentinelOk || !sentinelToOk || !velocityDefaultOk) fail++;
             if (!baseZeroTimeOk || !customGateOk) fail++;
+            if (!xOk || !freezeOk || !freezeJudgeOk) fail++;
             if (!offsetLifetimeOk || !negativeLifetimeOk || !activeHoldOk ||
                 !activeHoldBodyOk || !pendingHoldSwapOk) fail++;
+            if (!activeHoldReachesLine) fail++;
+            if (!crossingBodyClippedOk || !belowBodyHiddenOk || !endCapEdgeOk) fail++;
             if (!deferredWarningOk || !vsvWarningOk) fail++;
 
             sb.AppendLine($"NOTE MOTION timeline={timelineOk} global={globalOk} lanes={lanesOk} "
                           + $"judge={judgeOk} y={yOk} deterministic={deterministicOk} "
+                          + $"x={xOk} freeze={freezeOk && freezeJudgeOk} "
                           + $"last-write={lastWriteOk} sentinel={sentinelOk} "
+                          + $"sentinel-to={sentinelToOk} velocity-default={velocityDefaultOk} "
                           + $"negative={negativeScrollOk} zero={zeroScrollOk} "
                           + $"boost={baseZeroTimeOk && customGateOk} "
                           + $"lifetime={offsetLifetimeOk && negativeLifetimeOk && activeHoldOk} "
-                          + $"hold-body={activeHoldBodyOk && pendingHoldSwapOk} "
+                          + $"hold-body={activeHoldBodyOk && pendingHoldSwapOk && activeHoldReachesLine} "
+                          + $"hold-clip={crossingBodyClippedOk && belowBodyHiddenOk && endCapEdgeOk} "
                           + $"diagnostics={deferredWarningOk && vsvWarningOk}");
             sb.AppendLine("note motion mod checks failed=" + fail);
         }
@@ -1115,12 +1227,15 @@ namespace InfinityCreating.EditorTools
         {
             if (name == "scrollspeed" || name == "velocity" || name == "yoffset" ||
                 name == "wave" || name == "driven" || name == "boost_time" ||
-                name == "boost_distance")
+                name == "boost_distance" || name == "xoffset" || name == "beat" ||
+                name == "noterot" || name == "notealp" || name == "freeze" ||
+                name == "drawuntil")
                 return true;
             for (int lane = 0; lane < 7; lane++)
             {
                 if (name == "scrollind" + lane || name == "yoffsetind" + lane ||
-                    name == "boost_timeind" + lane || name == "boost_distanceind" + lane)
+                    name == "boost_timeind" + lane || name == "boost_distanceind" + lane ||
+                    name == "xoffsetind" + lane || name == "notealpind" + lane)
                     return true;
             }
             return false;
@@ -1279,6 +1394,52 @@ namespace InfinityCreating.EditorTools
                 if (Directory.Exists(root)) Directory.Delete(root, true);
                 if (Directory.Exists(switchedRoot)) Directory.Delete(switchedRoot, true);
             }
+        }
+
+        static void CheckResultEndTime(StringBuilder sb)
+        {
+            int fail = 0;
+            double Run(double chartEndMs, double musicEndMs, out double durationMs)
+            {
+                string root = Path.Combine(Path.GetTempPath(), "IcEndTime_" + Guid.NewGuid().ToString("N"));
+                string songDir = Path.Combine(root, "EndCase");
+                Directory.CreateDirectory(songDir);
+                try
+                {
+                    File.WriteAllText(Path.Combine(songDir, "info.json"),
+                        "{\"name\":\"End Test\",\"artist\":\"Tester\",\"bpm_display\":\"120\"}");
+                    File.WriteAllText(Path.Combine(songDir, "ENCORE.vsc"),
+                        "0.00,0,0\n"
+                        + chartEndMs.ToString("F3", CultureInfo.InvariantCulture) + ",0,1\n");
+                    var app = new App.AppController(root) { Autoplay = true };
+                    app.Boot("EndCase", "ENCORE");
+                    if (!app.StartPlay()) throw new InvalidOperationException("StartPlay failed");
+                    app.SetMusicDurationMs(musicEndMs);
+                    durationMs = app.DurationMs;
+                    var none = new bool[4];
+                    int guard = 0;
+                    while (app.State == App.AppState.Play && guard++ < 20000)
+                        app.Update(5.0, none, none);
+                    if (app.State != App.AppState.Results) fail++;
+                    return app.NowMs;
+                }
+                finally
+                {
+                    if (Directory.Exists(root)) Directory.Delete(root, true);
+                }
+            }
+
+            double musicLaterMs = Run(5000, 10000, out double musicLaterDuration);
+            double chartLaterMs = Run(12000, 6000, out double chartLaterDuration);
+            bool musicLaterOk = Math.Abs(musicLaterDuration - 10000) < 1e-6
+                                && musicLaterMs >= 10000;
+            bool chartLaterOk = Math.Abs(chartLaterDuration - 12000) < 1e-6
+                                && chartLaterMs >= 12000;
+            if (!musicLaterOk) fail++;
+            if (!chartLaterOk) fail++;
+            sb.AppendLine($"END TIME music-later={musicLaterOk}@{musicLaterMs:F0}ms "
+                          + $"chart-later={chartLaterOk}@{chartLaterMs:F0}ms");
+            sb.AppendLine("result end time checks failed=" + fail);
         }
 
         sealed class FakeClock : App.ITimeSource

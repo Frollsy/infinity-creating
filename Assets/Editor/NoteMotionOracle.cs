@@ -28,10 +28,13 @@ namespace InfinityCreating.EditorTools
             using (var writer = new StreamWriter(output, false, new UTF8Encoding(false)))
             {
                 writer.WriteLine("chart\ttime\tbeat\tbpm\tscroll\tvelocity\tdriven\twave\tyoffset\tboost_time\tboost_distance\tcustom\t"
+                    + "xoffset\tbeat_motion\trotation\tnote_alpha\tfreeze\tscroll_time\tdraw_until\t"
                     + string.Join("\t", Enumerable.Range(0, 7).Select(i => "scroll" + i))
                     + "\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "yoffset" + i))
                     + "\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "boost_time" + i))
                     + "\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "boost_distance" + i))
+                    + "\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "xoffset_lane" + i))
+                    + "\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "alpha_lane" + i))
                     + "\tjudge_y\t" + string.Join("\t", Enumerable.Range(0, 7).Select(i => "y500_" + i)));
 
                 foreach (var song in ChartLibrary.Scan(ChartLibrary.DefaultRoot))
@@ -98,6 +101,20 @@ namespace InfinityCreating.EditorTools
                             writer.Write(s.BoostDistance.ToString("R", CultureInfo.InvariantCulture));
                             writer.Write('\t');
                             writer.Write(s.CustomBoost ? "1" : "0");
+                            writer.Write('\t');
+                            writer.Write(s.XOffset.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.BeatMotion.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.NoteRotation.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.NoteAlpha.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.FreezeTimeMs.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.ScrollTimeMs.ToString("R", CultureInfo.InvariantCulture));
+                            writer.Write('\t');
+                            writer.Write(s.DrawUntilMs.ToString("R", CultureInfo.InvariantCulture));
                             for (int i = 0; i < 7; i++)
                             {
                                 writer.Write('\t');
@@ -117,6 +134,16 @@ namespace InfinityCreating.EditorTools
                             {
                                 writer.Write('\t');
                                 writer.Write(s.LaneBoostDistance(i).ToString("R", CultureInfo.InvariantCulture));
+                            }
+                            for (int i = 0; i < 7; i++)
+                            {
+                                writer.Write('\t');
+                                writer.Write(s.LaneXOffset(i).ToString("R", CultureInfo.InvariantCulture));
+                            }
+                            for (int i = 0; i < 7; i++)
+                            {
+                                writer.Write('\t');
+                                writer.Write(s.Alpha(i).ToString("R", CultureInfo.InvariantCulture));
                             }
                             writer.Write('\t');
                             writer.Write(s.JudgementLineY.ToString("R", CultureInfo.InvariantCulture));
@@ -140,12 +167,15 @@ namespace InfinityCreating.EditorTools
         {
             if (name == "scrollspeed" || name == "velocity" || name == "yoffset" ||
                 name == "wave" || name == "driven" || name == "boost_time" ||
-                name == "boost_distance")
+                name == "boost_distance" || name == "xoffset" || name == "beat" ||
+                name == "noterot" || name == "notealp" || name == "freeze" ||
+                name == "drawuntil")
                 return true;
             for (int lane = 0; lane < 7; lane++)
             {
                 if (name == "scrollind" + lane || name == "yoffsetind" + lane ||
-                    name == "boost_timeind" + lane || name == "boost_distanceind" + lane)
+                    name == "boost_timeind" + lane || name == "boost_distanceind" + lane ||
+                    name == "xoffsetind" + lane || name == "notealpind" + lane)
                     return true;
             }
             return false;

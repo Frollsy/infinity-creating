@@ -24,6 +24,8 @@ namespace InfinityCreating.View
         public const double NoteHeight = 7;
         public const double HoldBodyWidth = 9;
         public const double JudgeLineHalfWidth = 52;
+        public const double NoteAlignmentOffset = 3;
+        const float HoldBodyCapOverlap = 1f;
 
         // ---- scroll mods (gmlNoteModsY) ---------------------------------
         // Note speed is a player option in the original (1..20); scrollspeed = speed/5 + 1,
@@ -260,7 +262,7 @@ namespace InfinityCreating.View
         float YOf(double distance, int lane, Play.NoteMotionSnapshot snapshot)
         {
             double yGm = snapshot.Y(distance, lane);
-            return (float)(180.0 - yGm);
+            return (float)(180.0 - (NoteAlignmentOffset + yGm));
         }
 
         // ---------------------------------------------------------------- render
@@ -282,17 +284,20 @@ namespace InfinityCreating.View
             used = 0;
             AdvanceVisibleWindow();
             UpdateDrivenLine(motion);
+            float judgeLineY = (float)(180.0 - motion.JudgementLineY);
 
             double futureDistance = 0.0;
             for (int lane = 0; lane < Play.NoteMotion.LaneCount; lane++)
                 futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane));
+            double scrollTimeMs = motion.ScrollTimeMs;
 
             for (int i = firstVisibleNote; i < notes.Count; i++)
             {
                 var n = notes[i];
                 if (!IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) continue;
+                if (n.Ms > motion.DrawUntilMs) break;
 
-                double distance = n.Ms - nowMs;
+                double distance = n.Ms - scrollTimeMs;
                 if (distance > futureDistance) break;
                 float y = YOf(distance, n.Lane, motion);
                 // Position is not a lifetime signal. Negative velocity can legitimately park a
@@ -301,7 +306,11 @@ namespace InfinityCreating.View
                 // must not be discarded merely because a mod moved the sampled body off screen.
                 if (n.Kind != Play.NoteKind.Hold && y < -50f) continue;
 
-                float x = (float)XOf(n.Lane);
+                float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane));
+                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane));
+                float rotation = (float)motion.NoteRotation;
+                float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
+                float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
                 // The original picks frame 0/1 with `subimg = i >= 2`: blue on lanes 0-1,
                 // pink on lanes 2-3 (obj_note_rendering_Draw_0).
                 int side = n.Lane >= 2 ? 1 : 0;
@@ -312,18 +321,24 @@ namespace InfinityCreating.View
                 {
                     // obj_pressed_holds_Draw_0: once held becomes false, alpha stays at 0.5.
                     // Re-pressing does not restore held, so the hold never becomes bright again.
-                    float alpha = session != null && session.IsHoldDimmed(n.Source) ? 0.5f : 1f;
+                    float alpha = noteAlpha * (session != null && session.IsHoldDimmed(n.Source) ? 0.5f : 1f);
                     Color holdTint = new Color(1f, 1f, 1f, alpha);
                     bool headConsumed = session != null &&
                                         !session.IsNotePending(n.Lane, n.IndexInLane);
                     bool activeHold = session != null && session.IsHoldTracked(n.Source);
 
-                    float headGm = (float)motion.Y(distance, n.Lane);
-                    float tailGm = 6f + (float)motion.Y(n.End - nowMs, n.Lane);
+                    float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane));
+                    float tailGm = (float)(NoteAlignmentOffset + 6.0
+                        + motion.Y(n.End - scrollTimeMs, n.Lane));
                     float tailAnchorY = 180f - tailGm;
                     bool hasBody = TryGetHoldBodyBounds(
                         headGm, tailGm, activeHold || headConsumed,
                         out float bodyTop, out float bodyBottom);
+                    if (hasBody)
+                    {
+                        hasBody = ClipHoldBodyToJudgeLine(
+                            ref bodyTop, ref bodyBottom, judgeLineY);
+                    }
                     if (hasBody)
                     {
                         float h = bodyTop - bodyBottom;
@@ -335,30 +350,43 @@ namespace InfinityCreating.View
                                 new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), 5);
                     }
 
-                    if (!activeHold && !headConsumed)
+                    if (!activeHold && !headConsumed &&
+                        IsHoldEndCapAboveJudgeLine(180f - headGm, judgeLineY))
                         DrawHeadTail(x, 180f - headGm, 12, side, alpha);
-                    DrawHeadTail(x, tailAnchorY, 12, side, alpha);
+                    if (IsHoldEndCapAboveJudgeLine(tailAnchorY, judgeLineY))
+                        DrawHeadTail(x, tailAnchorY, 12, side, alpha);
                     continue;
                 }
 
                 switch (n.Kind)
                 {
                     case Play.NoteKind.Chip:
-                        if (chipArt != null) DrawArt(chipArt, x, y, 1f, 1f, 14);
-                        else DrawQuad(x, y, (float)LaneWidth, (float)NoteHeight, new Color(0.93f, 0.93f, 0.93f), 14);
+                        if (chipArt != null)
+                            DrawArt(chipArt, x, y - rotOffsetY, 1f, 1f, 14,
+                                new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        else
+                            DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
+                                new Color(0.93f, 0.93f, 0.93f, noteAlpha), 14, rotation);
                         break;
                     case Play.NoteKind.BumperWide:
-                        DrawBumper(0, n.Lane - 4, y, 15);
+                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
                     case Play.NoteKind.BumperChip:
-                        DrawBumper(1, n.Lane - 4, y, 15);   // type 8 = bumper timing
+                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 8 = bumper timing
                         break;
                     case Play.NoteKind.MineKey:
-                        if (mineSprite != null) DrawArt(mineSprite, x, y, 1f, 1f, 14);
-                        else DrawQuad(x, y, (float)NoteHeight, (float)NoteHeight, new Color(1f, 0.30f, 0.34f, 0.95f), 14, 45f);
+                        if (mineSprite != null)
+                            DrawArt(mineSprite, x, y - rotOffsetY, 1f, 1f, 14,
+                                new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        else
+                            DrawQuad(x, y - rotOffsetY, (float)NoteHeight, (float)NoteHeight,
+                                new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha), 14, rotation);
                         break;
                     case Play.NoteKind.MineBumper:
-                        DrawBumper(2, n.Lane - 4, y, 15);   // type 7 = bumper mine
+                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 7 = bumper mine
                         break;
                 }
             }
@@ -409,9 +437,24 @@ namespace InfinityCreating.View
 
             float upperGm = Mathf.Min(headGm, tailGm);
             float lowerGm = Mathf.Max(headGm, tailGm);
-            bodyTop = 180f - (upperGm + 4f);
-            bodyBottom = 180f - lowerGm;
+            float bodyTopGm = upperGm + 4f - HoldBodyCapOverlap;
+            float bodyBottomGm = active ? lowerGm + 4f : lowerGm - 3f;
+            bodyTop = 180f - bodyTopGm;
+            bodyBottom = 180f - bodyBottomGm;
             return bodyTop > bodyBottom;
+        }
+
+        /// <summary>
+        /// The end sprite is seven pixels tall. Hide it before any part crosses the judgement line,
+        /// not only when its center has already crossed.
+        /// </summary>
+        public static bool IsHoldEndCapAboveJudgeLine(float centerY, float judgeLineY)
+            => centerY - (float)NoteHeight * 0.5f >= judgeLineY;
+
+        public static bool ClipHoldBodyToJudgeLine(ref float top, ref float bottom, float judgeLineY)
+        {
+            bottom = Mathf.Max(bottom, judgeLineY);
+            return top > bottom;
         }
 
         void UpdateDrivenLine(Play.NoteMotionSnapshot motion)
@@ -430,7 +473,8 @@ namespace InfinityCreating.View
         /// 0 = sp_note_bumper_normal, 1 = sp_note_bumper_timing_normal, 2 = sp_note_bumper_mine_normal.
         /// Each set holds the L/M/R frames (0/1/2) that the game picks with subimg = lane-4.
         /// </summary>
-        void DrawBumper(int set, int index, float y, int order, Color? tint = null)
+        void DrawBumper(int set, int index, float x, float y, int order,
+            Color? tint = null, float rotationDeg = 0f)
         {
             index = Mathf.Clamp(index, 0, 2);
             set = Mathf.Clamp(set, 0, 2);
@@ -441,13 +485,13 @@ namespace InfinityCreating.View
                 // the mine frames are 45px wide with origin x=22 (from data.win).
                 float originX = set == 2 ? 22f : 53f;
                 float offset = frame.rect.width * 0.5f - originX;
-                DrawArt(frame, (float)XOf(4 + index) + offset, y, 1f, 1f, order, tint ?? Color.white);
+                DrawArt(frame, x + offset, y, 1f, 1f, order, tint ?? Color.white, rotationDeg);
                 return;
             }
 
             var col = tint ?? BumperColor(index);
             float w = (float)(LaneWidth * 2 - 1);
-            DrawQuad((float)XOf(4 + index), y, w, (float)NoteHeight, col, order);
+            DrawQuad(x, y, w, (float)NoteHeight, col, order, rotationDeg);
         }
 
         /// <summary>Colors sampled from the game's own sp_note_bumper_normal_0/1/2 sprites.</summary>
@@ -474,7 +518,8 @@ namespace InfinityCreating.View
         }
 
         /// <summary>Draws a sprite at its native size (PPU=1 闂?1 unit per pixel) with an optional tint.</summary>
-        void DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order, Color? tint = null)
+        void DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order,
+            Color? tint = null, float rotationDeg = 0f)
         {
             var sr = Take();
             if (sr == null) return;
@@ -482,6 +527,7 @@ namespace InfinityCreating.View
             sr.color = tint ?? Color.white;
             sr.transform.position = new Vector3(x, y, 0);
             sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
+            sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
             sr.sortingOrder = order;
         }
 

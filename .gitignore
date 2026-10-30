@@ -40,6 +40,9 @@ sysinfo.txt
 /TestReport.txt
 /combo-capture/
 /TestArtifacts/
+/infinitycreatingremake/
+__pycache__/
+*.pyc
 
 # Root-level debug screenshots
 /*.png

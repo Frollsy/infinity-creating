@@ -22,6 +22,29 @@ namespace InfinityCreating.Play
         public static double ScrollMultiplier(double scrollSpeed, double laneScroll, double velocity)
             => scrollSpeed * laneScroll * velocity;
 
+        /// <summary>Original gmlNoteModsX: a two-beat lateral envelope plus xoffset.</summary>
+        public static double XFromValues(double beatAtTime, double distance, double xOffset, double beatMotion)
+        {
+            if (beatMotion == 0 && double.IsFinite(beatAtTime) && double.IsFinite(distance))
+                return xOffset;
+
+            double beat = (beatAtTime + 0.3) % 2.0;
+            double f = beat % 1.0;
+            double amount = 0.0;
+            if (f < 0.3)
+            {
+                amount = f / 0.3;
+                amount *= amount;
+            }
+            else if (f < 0.7)
+            {
+                amount = 1.0 - (f - 0.3) / 0.4;
+                amount = 1.0 - (1.0 - amount) * (1.0 - amount);
+            }
+            return xOffset + beatMotion / 100.0 * 11.0 * amount
+                * (beat < 1.0 ? 1.0 : -1.0) * Math.Sin(distance / 60.0 + Math.PI / 2.0);
+        }
+
         /// <summary>Player option "note speed" (1..20) → the game's scrollspeed modifier.</summary>
         public static double SpeedToScroll(double noteSpeed) => (noteSpeed / 5.0) + 1.0;
 
@@ -104,12 +127,21 @@ namespace InfinityCreating.Play
         public double YOffset;
         public double BoostTime;
         public double BoostDistance;
+        public double XOffset;
+        public double BeatMotion;
+        public double NoteRotation;
+        public double NoteAlpha;
+        public double FreezeTimeMs;
+        public double DrawUntilMs = double.MaxValue;
+        public double ScrollTimeMs;
         public bool CustomBoost;
 
         internal readonly double[] laneScroll = new double[NoteMotion.LaneCount];
         internal readonly double[] laneYOffset = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostTime = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostDistance = new double[NoteMotion.LaneCount];
+        internal readonly double[] laneXOffset = new double[NoteMotion.LaneCount];
+        internal readonly double[] laneNoteAlpha = new double[NoteMotion.LaneCount];
 
         public double BeatsPerSecond => Bpm / 60.0;
 
@@ -121,8 +153,13 @@ namespace InfinityCreating.Play
         public double LaneYOffset(int lane) => laneYOffset[lane];
         public double LaneBoostTime(int lane) => laneBoostTime[lane];
         public double LaneBoostDistance(int lane) => laneBoostDistance[lane];
+        public double LaneXOffset(int lane) => laneXOffset[lane];
+        public double Alpha(int lane) => laneNoteAlpha[lane];
 
         public double ScrollForLane(int lane) => ScrollSpeed * LaneScroll(lane) * Velocity;
+
+        public double X(double distance, int lane) =>
+            NoteMotion.XFromValues(Beat, distance, LaneXOffset(lane), BeatMotion);
 
         /// <summary>GameMaker-space Y before the Unity y-axis mirroring.</summary>
         public double Y(double distance, int lane)
@@ -169,7 +206,9 @@ namespace InfinityCreating.Play
                 Bpm = timeline != null ? timeline.BpmAtTime(visualTimeMs) : 240.0,
                 ScrollSpeed = NoteMotion.SpeedToScroll(noteSpeed),
                 Velocity = 1.0,
+                NoteAlpha = 1.0,
                 BoostTime = DefaultBoostTime,
+                ScrollTimeMs = visualTimeMs,
                 CustomBoost = string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase),
             };
@@ -179,6 +218,7 @@ namespace InfinityCreating.Play
                 {
                     s.laneScroll[lane] = 1.0;
                     s.laneBoostTime[lane] = 2.0 * DefaultBoostTime;
+                    s.laneNoteAlpha[lane] = 1.0;
                 }
                 return s;
             }
@@ -190,6 +230,13 @@ namespace InfinityCreating.Play
             s.YOffset = timeline.ValueAt("yoffset", visualTimeMs, 0.0);
             s.BoostTime = timeline.ValueAt("boost_time", visualTimeMs, DefaultBoostTime);
             s.BoostDistance = timeline.ValueAt("boost_distance", visualTimeMs, 0.0);
+            s.XOffset = timeline.ValueAt("xoffset", visualTimeMs, 0.0);
+            s.BeatMotion = timeline.ValueAt("beat", visualTimeMs, 0.0);
+            s.NoteRotation = timeline.ValueAt("noterot", visualTimeMs, 0.0);
+            s.NoteAlpha = timeline.ValueAt("notealp", visualTimeMs, 1.0);
+            s.FreezeTimeMs = timeline.ValueAt("freeze", visualTimeMs, 0.0);
+            s.DrawUntilMs = timeline.ValueAt("drawuntil", visualTimeMs, double.MaxValue);
+            s.ScrollTimeMs = s.FreezeTimeMs == 0.0 ? visualTimeMs : s.FreezeTimeMs;
 
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
             {
@@ -201,6 +248,10 @@ namespace InfinityCreating.Play
                 s.laneBoostDistance[lane] = s.BoostDistance == 0
                     ? 0.0
                     : s.BoostDistance + timeline.ValueAt("boost_distanceind" + lane, visualTimeMs, 0.0);
+                s.laneXOffset[lane] = s.XOffset
+                    + timeline.ValueAt("xoffsetind" + lane, visualTimeMs, 0.0);
+                s.laneNoteAlpha[lane] = s.NoteAlpha
+                    * timeline.ValueAt("notealpind" + lane, visualTimeMs, 1.0);
             }
             return s;
         }
@@ -222,7 +273,9 @@ namespace InfinityCreating.Play
                 Driven = driven,
                 Wave = wave,
                 YOffset = yOffset,
+                NoteAlpha = 1.0,
                 BoostTime = DefaultBoostTime,
+                ScrollTimeMs = timeMs,
                 CustomBoost = false,
             };
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
@@ -230,6 +283,7 @@ namespace InfinityCreating.Play
                 s.laneScroll[lane] = 1.0;
                 s.laneYOffset[lane] = yOffset;
                 s.laneBoostTime[lane] = DefaultBoostTime;
+                s.laneNoteAlpha[lane] = 1.0;
             }
             return s;
         }

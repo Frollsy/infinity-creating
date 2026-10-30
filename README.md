@@ -58,10 +58,11 @@
 | HUD 四角 | ✅ 2024 版式：整屏框、右上分数窗、左下曲名/作曲（**原版位图字体** nt_credits / nt_monacovs）、右下难度条+Level+数字、自动播放徽章 |
 | **音频** | ✅ 已接（M1）：`music.ogg` → `AudioSource`，`AudioClock` 用 `AudioSettings.dspTime` 当唯一时基；起始位置照原版 `cc_Create:109`（`min(firstNote-1.5s, 0) - 1.5s` 前奏），音频用 `PlayScheduled` 对齐 0 点；实测 1/2/3s 音画偏差 0.0ms |
 | 选曲 UI | ✅ 列表式选曲、搜索、难度过滤、曲名/BPM 排序、曲绘缓存和键盘/鼠标导航 |
-| note motion mods | ✅ `scrollspeed / velocity / scrollind / yoffset(+ind) / wave / driven / boost_time(+ind) / boost_distance(+ind)` 已接 |
-| 其它 VSM 演出 | 🟡 `.vsm` 已解析；`xoffset / beat / noterot / notealp / freeze / drawuntil`、proxy、动态粒子仍待接 |
+| note motion mods | ✅ 基础滚动、`xoffset(+ind) / beat / noterot / notealp(+ind) / freeze / drawuntil` 已接 |
+| 动态背景粒子 | ✅ `particlexpower / particleypower` 的 60Hz 累计位移，以及 `pburstleft/right + pburstspeed` 已接 |
+| 其它 VSM 演出 | 🟡 plaudite 专项粒子、proxy 和 `.vsp` 图片仍未接；`.vsv` 使用恒等映射并告警 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
-| 暂停 / 结算 | ✅ M2：PAUSE 面板（隐藏 HUD）、结算页（分数/acc/判定分布/FC·AC 徽章，自动进入，音频停止） |
+| 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
 
 > 完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)；
 > 从 KuroakiGimmick 能移植什么见 [docs/PORT-KG.md](docs/PORT-KG.md)；
@@ -115,7 +116,7 @@ tools/
 当前基线：`parsed=137 parseErrors=0 compared=137 mismatches=0`，
 4 张抽样谱自动播放 `perfect=True score=1010000.0`。
 
-基础 note motion 另做 45 张谱、100ms 网格和事件边界采样；独立 Python Oracle：
+完整 note motion 另做 53 张谱、100ms 网格和事件边界采样；独立 Python Oracle：
 
 ```powershell
 & 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
@@ -127,4 +128,4 @@ python tools\vsm_note_motion_oracle.py
 
 ## 下一步
 
-基础滚动已经完成。下一步是先接 `xoffset / beat / noterot / notealp / freeze`，随后做动态粒子与 `.vsp`/proxy，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+通用 NoteMotion 和动态背景粒子已经完成。下一步是 `.vsp` 图片与 proxy，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。

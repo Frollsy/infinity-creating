@@ -65,7 +65,10 @@ namespace InfinityCreating.App
         public VsmTimeline Vsm { get; private set; }
         public BackgroundJacketCatalog JacketCatalog { get; private set; }
         public Play.PlaySession Session { get; private set; }
-        public double DurationMs { get; private set; }
+        /// <summary>Effective playback/results end: the later of the chart and loaded music.</summary>
+        public double DurationMs => Math.Max(ChartEndMs, MusicEndMs);
+        public double ChartEndMs { get; private set; }
+        public double MusicEndMs { get; private set; }
         /// <summary>The chart's time-zero pre-roll position, in milliseconds.</summary>
         public double ChartStartMs { get; private set; }
         public double NowMs => clock.NowMs;
@@ -98,6 +101,9 @@ namespace InfinityCreating.App
         /// aligned with a laggy display without touching judgement.
         /// </summary>
         public double VisualOffsetMs { get; set; }
+
+        /// <summary>Player op_note_speed; VSM's scrollspeed default is speed/5+1.</summary>
+        public int NoteSpeed { get; set; } = 1;
 
         /// <summary>Song time the renderer should draw; visuals use timing + visual offset, like the original.</summary>
         public double VisualTimeMs => clock.NowMs - TimingOffsetMs - VisualOffsetMs;
@@ -178,7 +184,7 @@ namespace InfinityCreating.App
                 double bpm = ParseBpm(song.BpmDisplay) * 2.0;   // the game starts from bpm_display * 2
                 session.Build(chart, bpm);
                 string vsmPath = Path.ChangeExtension(chartPath, ".vsm");
-                var vsm = VsmTimeline.Load(vsmPath, chart, bpm);
+                var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
                 var jackets = BackgroundJacketCatalog.Load(song, diff);
 
                 double maxT = 0;
@@ -197,7 +203,8 @@ namespace InfinityCreating.App
                 Vsm = vsm;
                 JacketCatalog = jackets;
                 Session = session;
-                DurationMs = maxT + 2500;
+                ChartEndMs = maxT;
+                MusicEndMs = 0;
                 LastNoteMs = maxT;
                 LastError = null;
 
@@ -289,6 +296,15 @@ namespace InfinityCreating.App
             if (State != AppState.Play) return;
             if (paused) clock.Pause();
             else clock.Resume();
+        }
+
+        /// <summary>
+        /// Called once the chart's AudioClip has decoded. Missing audio publishes zero, which keeps
+        /// the chart end as the effective finish time.
+        /// </summary>
+        public void SetMusicDurationMs(double durationMs)
+        {
+            MusicEndMs = double.IsFinite(durationMs) && durationMs > 0 ? durationMs : 0;
         }
 
         public void ReturnToSongSelect()
@@ -392,7 +408,6 @@ namespace InfinityCreating.App
             if (clock.IsRunning)
             {
                 clock.Advance(deltaMs);
-                if (clock.NowMs > DurationMs) clock.Pause();
             }
             if (!clock.IsRunning) return;
 
@@ -407,9 +422,12 @@ namespace InfinityCreating.App
                 JudgedThisFrame = true;
             }
 
-            // chart is over once every note has been judged and the tail has passed
-            if (JudgedCount >= Session.NoteCount && clock.NowMs > LastNoteMs + 800)
+            // Do not end early when a song has an outro, and do not cut a chart short when its
+            // judgement data extends beyond the loaded audio.
+            if (JudgedCount >= Session.NoteCount && clock.NowMs >= DurationMs)
                 OpenResults();
+            else if (clock.NowMs > Math.Max(DurationMs, LastNoteMs + 2500))
+                clock.Pause();
         }
 
         public bool IsComplete => Session != null && JudgedCount >= Session.NoteCount;

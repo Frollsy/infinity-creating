@@ -43,6 +43,7 @@ namespace InfinityCreating
         readonly List<BpmPoint> bpm = new List<BpmPoint>();
         readonly Dictionary<string, List<VsmEvent>> tracks =
             new Dictionary<string, List<VsmEvent>>(StringComparer.OrdinalIgnoreCase);
+        double scrollSpeedDefault = 1.2;
 
         public readonly List<VsmEvent> Events = new List<VsmEvent>();
         public readonly List<string> Warnings = new List<string>();
@@ -55,17 +56,18 @@ namespace InfinityCreating
         public int ProxyCount { get; private set; }
         public string Path { get; private set; }
 
-        public static VsmTimeline Empty(VscChart chart, double initialBpm)
+        public static VsmTimeline Empty(VscChart chart, double initialBpm, double noteSpeed = 1.0)
         {
             var timeline = new VsmTimeline();
+            timeline.scrollSpeedDefault = noteSpeed / 5.0 + 1.0;
             timeline.Build(chart, initialBpm);
             return timeline;
         }
 
-        public static VsmTimeline Load(string path, VscChart chart, double initialBpm)
+        public static VsmTimeline Load(string path, VscChart chart, double initialBpm, double noteSpeed = 1.0)
         {
-            if (!File.Exists(path)) return Empty(chart, initialBpm);
-            var timeline = Parse(File.ReadAllText(path), chart, initialBpm);
+            if (!File.Exists(path)) return Empty(chart, initialBpm, noteSpeed);
+            var timeline = Parse(File.ReadAllText(path), chart, initialBpm, noteSpeed);
             timeline.Path = path;
             string vsvPath = System.IO.Path.ChangeExtension(path, ".vsv");
             if (File.Exists(vsvPath))
@@ -76,9 +78,10 @@ namespace InfinityCreating
             return timeline;
         }
 
-        public static VsmTimeline Parse(string text, VscChart chart, double initialBpm)
+        public static VsmTimeline Parse(string text, VscChart chart, double initialBpm, double noteSpeed = 1.0)
         {
             var timeline = new VsmTimeline();
+            timeline.scrollSpeedDefault = noteSpeed / 5.0 + 1.0;
             bool inPerFrame = false;
             int order = 0;
             string[] lines = (text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -239,6 +242,7 @@ namespace InfinityCreating
                 return byTime != 0 ? byTime : a.Order.CompareTo(b.Order);
             });
 
+            var freezeValues = new List<VsmEvent>();
             for (int i = 0; i < Events.Count; i++)
             {
                 var e = Events[i];
@@ -246,6 +250,14 @@ namespace InfinityCreating
                 double bpmAtStart = BpmAtBeat(e.Beat);
                 e.DurationMs = e.DurationBeats * 60000.0 / bpmAtStart;
                 if (e.Proxy != -1) continue;
+                if (e.Name.Equals("freeze", StringComparison.OrdinalIgnoreCase))
+                {
+                    // freeze is registered as a start/end callback, not a normal tween. Both callbacks
+                    // store the event start time; From/To are only switches.
+                    freezeValues.Add(InstantFreeze(e, e.StartMs, e.From, e.Order * 2));
+                    freezeValues.Add(InstantFreeze(e, e.StartMs + e.DurationMs, e.To, e.Order * 2 + 1));
+                    continue;
+                }
                 if (!tracks.TryGetValue(e.Name, out var list))
                 {
                     list = new List<VsmEvent>();
@@ -253,6 +265,8 @@ namespace InfinityCreating
                 }
                 list.Add(e);
             }
+            if (freezeValues.Count > 0)
+                tracks["freeze"] = freezeValues;
 
             foreach (var pair in tracks)
             {
@@ -267,7 +281,7 @@ namespace InfinityCreating
                     var e = list[i];
                     double current = EvaluateList(list, i, e.StartMs, DefaultValue(e.Name));
                     e.ResolvedFrom = e.From == OriginalFrom ? current : e.From;
-                    e.ResolvedTo = e.To == OriginalFrom ? e.ResolvedFrom : e.To;
+                    e.ResolvedTo = e.To == OriginalFrom ? current : e.To;
                 }
             }
 
@@ -329,13 +343,43 @@ namespace InfinityCreating
             return e.ResolvedFrom + (e.ResolvedTo - e.ResolvedFrom) * ModEasing.Eval(e.Ease, progress);
         }
 
-        static double DefaultValue(string name)
+        double DefaultValue(string name)
         {
+            if (name.Equals("scrollspeed", StringComparison.OrdinalIgnoreCase)) return scrollSpeedDefault;
+            if (name.Equals("velocity", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("notealpind", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.StartsWith("scrollind", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("boost_time", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("boost_timeind", StringComparison.OrdinalIgnoreCase)) return 300.0;
+            if (name.Equals("drawuntil", StringComparison.OrdinalIgnoreCase)) return double.MaxValue;
             if (name.Equals("particle_alpha", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("pburstspeed", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.Equals("particlexpower", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("particleypower", StringComparison.OrdinalIgnoreCase)) return 0.5;
             if (name.Equals("plaudite_jacket", StringComparison.OrdinalIgnoreCase)) return 11.0;
             return 0.0;
+        }
+
+        static VsmEvent InstantFreeze(VsmEvent source, double timeMs, double endpoint, int order)
+        {
+            double value = endpoint == 0 ? 0.0 : source.StartMs;
+            return new VsmEvent
+            {
+                Beat = source.Beat,
+                DurationBeats = 0,
+                Ease = "linear",
+                From = value,
+                To = value,
+                Name = "freeze",
+                Proxy = -1,
+                Order = order,
+                SourceLine = source.SourceLine,
+                StartMs = timeMs,
+                DurationMs = 0,
+                ResolvedFrom = value,
+                ResolvedTo = value,
+            };
         }
 
         void AddDeferredModWarnings()
@@ -355,16 +399,9 @@ namespace InfinityCreating
         public static bool IsDeferredNoteMod(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
-            if (name.Equals("beat", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("xoffset", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("noterot", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("freeze", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("drawuntil", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("reset_scrollspeed", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("reset_scrollspeed", StringComparison.OrdinalIgnoreCase))
                 return true;
-            return name.StartsWith("xoffsetind", StringComparison.OrdinalIgnoreCase)
-                   || name.StartsWith("notealpind", StringComparison.OrdinalIgnoreCase);
+            return false;
         }
 
         static bool TryNumber(string text, out double value)

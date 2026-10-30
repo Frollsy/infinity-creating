@@ -178,6 +178,7 @@ namespace InfinityCreating
             settings.Clamp();
             app.TimingOffsetMs = settings.TimingOffsetMs;
             app.VisualOffsetMs = settings.VisualOffsetMs;
+            app.NoteSpeed = settings.NoteSpeed;
             view.NoteSpeed = settings.NoteSpeed;
             app.Autoplay = settings.Autoplay;
             track.SetVolume(settings.MusicVolume / 100f);
@@ -363,7 +364,9 @@ namespace InfinityCreating
             int lane = hit.Lane;
             int judge = (int)hit.Judge;
             bool wide = lane >= 4;
-            float x = view.LaneX(lane);
+            double noteDistance = noteMotion != null ? hit.NoteMs - noteMotion.ScrollTimeMs : 0.0;
+            float x = view.LaneX(lane)
+                      + (noteMotion != null ? (float)noteMotion.X(noteDistance, lane) : 0f);
             float y = (float)(noteMotion != null ? noteMotion.JudgementLineY : 144.0);
 
             // The GML passes three independent flags: indicator, square sparks and diamond dust.
@@ -496,7 +499,7 @@ namespace InfinityCreating
             view.HitFx?.Clear();
             view.HitBoxes?.Clear();
             backgroundParticles?.Clear();
-            backgroundParticles?.ConfigureJacket(app.JacketCatalog, app.Vsm);
+            backgroundParticles?.ConfigureJacket(app.JacketCatalog, app.Vsm, app.ChartStartMs);
             lastPlayedFolder = song.FolderRel;
             lastPlayedDifficulty = difficulty;
             SaveSettings();
@@ -525,6 +528,7 @@ namespace InfinityCreating
             }
 
             track.SetVolume(settings.MusicVolume / 100f);
+            app.SetMusicDurationMs(track.LengthMs);
             audioClock.AudioDriven = track.HasClip;
             track.PlayFrom(app.NowMs);
             audioClock.Rebase(app.NowMs);
