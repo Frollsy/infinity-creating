@@ -345,6 +345,10 @@ namespace InfinityCreating
 
         double DefaultValue(string name)
         {
+            // Image tracks use their own original defaults. In particular, "_" at the first
+            // image event must resolve to 160/90/1/sentinel rather than the generic zero.
+            if (VspCatalog.TryImageMod(name, out string imageKind, out _))
+                return VspCatalog.Default(imageKind);
             if (name.Equals("scrollspeed", StringComparison.OrdinalIgnoreCase)) return scrollSpeedDefault;
             if (name.Equals("velocity", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||

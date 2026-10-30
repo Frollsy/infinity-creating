@@ -1379,6 +1379,9 @@ namespace InfinityCreating.EditorTools
                     "0,0,linear,100,100,imgxtime_a,-1\n" +
                     "0,0,linear,200,200,imgytime_a,-1\n" +
                     "0,0,linear,100,100,imgscaleytime_a,-1\n" +
+                    "0,2,linear,_,200,imgx_c,-1\n" +
+                    "0,2,linear,_,_,imgalp_c,-1\n" +
+                    "0,2,linear,_,2,imgscalex_c,-1\n" +
                     "0,0,linear,0,0,imgalp_d,-1\n" +
                     "0,0,linear,5.5,5.5,imgidx_anim,-1\n", chart, 120);
                 var noteMotion = Play.NoteMotionSampler.Sample(timeline, 0, 1);
@@ -1403,6 +1406,19 @@ namespace InfinityCreating.EditorTools
                                 && Math.Abs(c.X - 160) < 1e-6 && Math.Abs(c.Y - 90) < 1e-6
                                 && anim.FrameIndex == 2;
                 if (!motionOk) { fail++; sb.AppendLine("ImageMotion values/layer scope/frame failed"); }
+
+                var middleMotion = Play.NoteMotionSampler.Sample(timeline, 500, 1);
+                var middleRows = Play.ImageMotionSampler.Sample(timeline, catalog, middleMotion, 500);
+                var cMiddle = middleRows.FirstOrDefault(x => x.Image.Id == "c");
+                bool imageSentinelDefaultsOk = cMiddle != null
+                    && Math.Abs(cMiddle.X - 180.0) < 1e-6
+                    && Math.Abs(cMiddle.Width - 30.0) < 1e-6
+                    && Math.Abs(cMiddle.Alpha - 1.0) < 1e-9;
+                if (!imageSentinelDefaultsOk)
+                {
+                    fail++;
+                    sb.AppendLine("ImageMotion '_' first-event defaults failed");
+                }
 
                 catalog.AddTimelineDiagnostics(VsmTimeline.Parse(
                     "0,0,linear,0,0,imgskewx_a,-1\n" +
@@ -1442,7 +1458,8 @@ namespace InfinityCreating.EditorTools
                 if (!badFramesRejected) { fail++; sb.AppendLine("VSP strip divisibility was not checked"); }
 
                 sb.AppendLine($"VSP images schema={schemaOk} defaults={defaultsOk} "
-                              + $"motion={motionOk} diagnostics={diagnosticsOk} fallback={fallbackOk}");
+                              + $"motion={motionOk} sentinels={imageSentinelDefaultsOk} "
+                              + $"diagnostics={diagnosticsOk} fallback={fallbackOk}");
                 sb.AppendLine("vsp image checks failed=" + fail);
             }
             finally
