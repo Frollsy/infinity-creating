@@ -117,7 +117,7 @@ namespace InfinityCreating.View
                 var go = new GameObject("n" + i);
                 go.transform.SetParent(root, false);
                 var sr = go.AddComponent<SpriteRenderer>();
-                sr.sortingOrder = 10;
+                sr.sortingOrder = RenderPriority.Note;
                 go.SetActive(false);
                 pool.Add(sr);
             }
@@ -140,7 +140,7 @@ namespace InfinityCreating.View
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = laneOverlaySprite;
                 sr.color = Color.white;
-                sr.sortingOrder = -20;
+                sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3(160f, 90f, 0);
             }
 
@@ -153,7 +153,7 @@ namespace InfinityCreating.View
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = holdOverlaySprite;
                 sr.color = Color.white;
-                sr.sortingOrder = 2;
+                sr.sortingOrder = RenderPriority.HoldOverlay;
                 sr.transform.position = new Vector3(160.5f, holdOverlaySprite.rect.height * 0.5f, 0);
             }
 
@@ -166,7 +166,7 @@ namespace InfinityCreating.View
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = whiteSprite;
                 sr.color = line;
-                sr.sortingOrder = 1;
+                sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3(x, midY, 0);
                 sr.transform.localScale = new Vector3(1f, height, 1f);
             }
@@ -179,7 +179,7 @@ namespace InfinityCreating.View
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = whiteSprite;
                 sr.color = new Color(0.14f, 0.14f, 0.14f, 1f);
-                sr.sortingOrder = 2;
+                sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3((float)XOf(4 + b), midY, 0);
                 sr.transform.localScale = new Vector3(1.5f, height, 1f);
             }
@@ -193,7 +193,7 @@ namespace InfinityCreating.View
                 var jlSr = jl.AddComponent<SpriteRenderer>();
                 jlSr.sprite = whiteSprite;
                 jlSr.color = new Color(0.95f, 0.95f, 0.95f, 1f);
-                jlSr.sortingOrder = 8;
+                jlSr.sortingOrder = RenderPriority.HoldOverlay;
                 jl.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
                 jl.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2), 1f, 1f);
             }
@@ -205,7 +205,7 @@ namespace InfinityCreating.View
             drivenLine = driven.AddComponent<SpriteRenderer>();
             drivenLine.sprite = whiteSprite;
             drivenLine.color = Color.white;
-            drivenLine.sortingOrder = 9;
+            drivenLine.sortingOrder = RenderPriority.Track;
             drivenLine.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
             drivenLine.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2 - 11), 1f, 1f);
             driven.gameObject.SetActive(false);
@@ -326,6 +326,7 @@ namespace InfinityCreating.View
                     bool headConsumed = session != null &&
                                         !session.IsNotePending(n.Lane, n.IndexInLane);
                     bool activeHold = session != null && session.IsHoldTracked(n.Source);
+                    int holdOrder = RenderPriority.Hold(activeHold);
 
                     float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane));
                     float tailGm = (float)(NoteAlignmentOffset + 6.0
@@ -344,17 +345,17 @@ namespace InfinityCreating.View
                         float h = bodyTop - bodyBottom;
                         float mid = (bodyTop + bodyBottom) * 0.5f;
                         if (holdArt != null)
-                            DrawArt(holdArt, x, mid, 1f, h, 5, holdTint);
+                            DrawArt(holdArt, x, mid, 1f, h, holdOrder, holdTint);
                         else
                             DrawQuad(x, mid, (float)HoldBodyWidth, h,
-                                new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), 5);
+                                new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), holdOrder);
                     }
 
                     if (!activeHold && !headConsumed &&
                         IsHoldEndCapAboveJudgeLine(180f - headGm, judgeLineY))
-                        DrawHeadTail(x, 180f - headGm, 12, side, alpha);
+                        DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, alpha);
                     if (IsHoldEndCapAboveJudgeLine(tailAnchorY, judgeLineY))
-                        DrawHeadTail(x, tailAnchorY, 12, side, alpha);
+                        DrawHeadTail(x, tailAnchorY, holdOrder, side, alpha);
                     continue;
                 }
 
@@ -362,30 +363,36 @@ namespace InfinityCreating.View
                 {
                     case Play.NoteKind.Chip:
                         if (chipArt != null)
-                            DrawArt(chipArt, x, y - rotOffsetY, 1f, 1f, 14,
+                            DrawArt(chipArt, x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
                             DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
-                                new Color(0.93f, 0.93f, 0.93f, noteAlpha), 14, rotation);
+                                new Color(0.93f, 0.93f, 0.93f, noteAlpha),
+                                RenderPriority.Note, rotation);
                         break;
                     case Play.NoteKind.BumperWide:
-                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
                     case Play.NoteKind.BumperChip:
-                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 8 = bumper timing
                         break;
                     case Play.NoteKind.MineKey:
                         if (mineSprite != null)
-                            DrawArt(mineSprite, x, y - rotOffsetY, 1f, 1f, 14,
+                            DrawArt(mineSprite, x, y - rotOffsetY, 1f, 1f,
+                                RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
                             DrawQuad(x, y - rotOffsetY, (float)NoteHeight, (float)NoteHeight,
-                                new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha), 14, rotation);
+                                new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha),
+                                RenderPriority.Note, rotation);
                         break;
                     case Play.NoteKind.MineBumper:
-                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY, 15,
+                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 7 = bumper mine
                         break;
                 }

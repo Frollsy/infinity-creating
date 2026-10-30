@@ -47,7 +47,7 @@ namespace InfinityCreating.View
                     var sr = new GameObject("b" + i + "_" + e).AddComponent<SpriteRenderer>();
                     sr.transform.SetParent(root, false);
                     sr.sprite = pixel;
-                    sr.sortingOrder = 40;
+                    sr.sortingOrder = RenderPriority.PressIndicator;
                     sr.enabled = false;
                     b.Edges[e] = sr;
                 }

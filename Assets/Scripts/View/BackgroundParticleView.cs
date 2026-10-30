@@ -163,7 +163,7 @@ namespace InfinityCreating.View
             {
                 var sr = new GameObject("bgp" + pool.Count).AddComponent<SpriteRenderer>();
                 sr.transform.SetParent(root, false);
-                sr.sortingOrder = -30; // behind PlayfieldView's -20 lane overlay
+                sr.sortingOrder = RenderPriority.BackgroundParticle;
                 if (jacketMaterial != null) sr.sharedMaterial = jacketMaterial;
                 sr.enabled = false;
                 pool.Add(sr);

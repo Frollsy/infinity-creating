@@ -61,6 +61,7 @@
 | note motion mods | ✅ 基础滚动、`xoffset(+ind) / beat / noterot / notealp(+ind) / freeze / drawuntil` 已接 |
 | 动态背景粒子 | ✅ `particlexpower / particleypower` 的 60Hz 累计位移，以及 `pburstleft/right + pburstspeed` 已接 |
 | `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
+| GMK 全局图层 | ✅ 轨道、按住 Hold、note、打击特效、背景粒子和 VSP 图片共用一套绘制优先级 |
 | 其它 VSM 演出 | 🟡 plaudite 专项粒子、legacy proxy、`imgskew*` 仍未接；`.vsv` 使用恒等映射并告警 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
@@ -87,6 +88,7 @@ Assets/
     App/AppSettings.cs      输入 offset / note speed（纯数据）
     View/PlayfieldView.cs   对象池渲染、轨道/判定区、note/hold/bumper sprite
     View/GimmickImageView.cs `.vsp` 图片 SpriteRenderer 图层
+    View/RenderPriority.cs   GMK/VSP 共用的全局绘制优先级
     View/HudView.cs         游戏中 HUD（读 HudState 快照）
     View/PauseView.cs       暂停面板
     View/ResultsView.cs     结算页

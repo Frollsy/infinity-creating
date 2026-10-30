@@ -76,7 +76,7 @@ namespace InfinityCreating.View
                 var sr = new GameObject("hp" + i).AddComponent<SpriteRenderer>();
                 sr.transform.SetParent(root, false);
                 sr.enabled = false;
-                sr.sortingOrder = 30;
+                sr.sortingOrder = RenderPriority.HitParticles;
                 pool.Add(new Particle { Renderer = sr });
             }
         }

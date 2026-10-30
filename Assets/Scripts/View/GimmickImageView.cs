@@ -72,7 +72,7 @@ namespace InfinityCreating.View
                 go.transform.SetParent(root, false);
                 var renderer = go.AddComponent<SpriteRenderer>();
                 renderer.sprite = frames[0];
-                renderer.sortingOrder = ClampSortingOrder(image.LayerPriority);
+                renderer.sortingOrder = RenderPriority.ClampVsp(image.LayerPriority);
                 renderer.enabled = false;
                 entries.Add(image, new Entry { Renderer = renderer, Frames = frames });
                 ownedObjects.Add(go);
@@ -139,11 +139,5 @@ namespace InfinityCreating.View
             ownedObjects.Clear();
         }
 
-        static int ClampSortingOrder(double priority)
-        {
-            if (priority <= short.MinValue) return short.MinValue;
-            if (priority >= short.MaxValue) return short.MaxValue;
-            return (int)Math.Round(priority, MidpointRounding.AwayFromZero);
-        }
     }
 }

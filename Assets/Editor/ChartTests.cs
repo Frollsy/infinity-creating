@@ -106,6 +106,7 @@ namespace InfinityCreating.EditorTools
             }
 
             CheckGimmickCrop(sb);
+            CheckRenderPriority(sb);
             CheckMineJudgement(sb);
             CheckHoldJudgement(sb);
             CheckMissEffectFlags(sb);
@@ -1819,6 +1820,57 @@ namespace InfinityCreating.EditorTools
             if (slice.IncludesUi) { fail++; sb.AppendLine("CROP 24px slice must not include UI"); }
 
             sb.AppendLine("gimmick crop checks failed=" + fail);
+        }
+
+        static void CheckRenderPriority(StringBuilder sb)
+        {
+            int fail = 0;
+            int[] ascending =
+            {
+                View.RenderPriority.ParticleMask,
+                View.RenderPriority.MaskedStars,
+                View.RenderPriority.AngelstarMode0,
+                View.RenderPriority.BackgroundParticle,
+                View.RenderPriority.GlowBack,
+                View.RenderPriority.GlowFront,
+                View.RenderPriority.AngelstarMode1,
+                View.RenderPriority.Track,
+                View.RenderPriority.PressedHold,
+                View.RenderPriority.GradientStars,
+                View.RenderPriority.HoldOverlay,
+                View.RenderPriority.AngelstarMode2,
+                View.RenderPriority.BloodBar,
+                View.RenderPriority.Note,
+                View.RenderPriority.PressIndicator,
+                View.RenderPriority.HitParticles,
+                View.RenderPriority.JudgmentDisplay,
+                View.RenderPriority.ImageUi,
+                View.RenderPriority.FixedHud,
+            };
+            bool ordered = true;
+            for (int i = 1; i < ascending.Length; i++)
+                ordered &= ascending[i - 1] < ascending[i];
+
+            bool vspLayers = View.RenderPriority.Track < 0
+                && 0 < View.RenderPriority.AngelstarMode2
+                && View.RenderPriority.AngelstarMode2 < View.RenderPriority.BloodBar
+                && View.RenderPriority.BloodBar < View.RenderPriority.Note
+                && View.RenderPriority.Note == 350
+                && 500 > View.RenderPriority.HitParticles
+                && View.RenderPriority.ImageUi > View.RenderPriority.JudgmentDisplay
+                && View.RenderPriority.FixedHud > View.RenderPriority.ImageUi;
+            bool holds = View.RenderPriority.Hold(false) == View.RenderPriority.Note
+                && View.RenderPriority.Hold(true) == View.RenderPriority.PressedHold;
+            bool clamps = View.RenderPriority.ClampVsp(-40000) == short.MinValue
+                && View.RenderPriority.ClampVsp(40000) == short.MaxValue
+                && View.RenderPriority.ClampVsp(-15999) == -15999
+                && View.RenderPriority.ClampVsp(15999) == 15999
+                && View.RenderPriority.ClampVsp(50.4) == 50;
+            if (!ordered || !vspLayers || !holds || !clamps) fail++;
+
+            sb.AppendLine($"RENDER PRIORITY ordered={ordered} vsp={vspLayers} "
+                          + $"holds={holds} clamp={clamps}");
+            sb.AppendLine("render priority checks failed=" + fail);
         }
 
         struct Expect
