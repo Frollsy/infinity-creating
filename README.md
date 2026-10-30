@@ -60,7 +60,8 @@
 | 选曲 UI | ✅ 列表式选曲、搜索、难度过滤、曲名/BPM 排序、曲绘缓存和键盘/鼠标导航 |
 | note motion mods | ✅ 基础滚动、`xoffset(+ind) / beat / noterot / notealp(+ind) / freeze / drawuntil` 已接 |
 | 动态背景粒子 | ✅ `particlexpower / particleypower` 的 60Hz 累计位移，以及 `pburstleft/right + pburstspeed` 已接 |
-| 其它 VSM 演出 | 🟡 plaudite 专项粒子、proxy 和 `.vsp` 图片仍未接；`.vsv` 使用恒等映射并告警 |
+| `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
+| 其它 VSM 演出 | 🟡 plaudite 专项粒子、legacy proxy、`imgskew*` 仍未接；`.vsv` 使用恒等映射并告警 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
 
@@ -76,13 +77,16 @@ Assets/
   Scripts/
     Chart/VscChart.cs       .vsc 解析（返回事件流 + 警告）
     Chart/VsmTimeline.cs    .vsm 解析、BPM 正反查和确定性 mod 轨道
+    Chart/VspCatalog.cs     .vsp 图层/图片声明、资源预检和稳定排序
     Chart/ChartLibrary.cs   扫描 Custom Songs、读 info.json 元数据
     Play/PlaySession.cs     判定 + 计分（纯 C#，无 Unity 依赖，可单测/headless）
     Play/NoteMotion.cs      逐帧 NoteMotion 快照和 7 轨滚动公式
+    Play/ImageMotion.cs     `.vsp` 图片逐帧姿态快照和 img* 公式
     App/AppController.cs    状态机（Boot/SongSelect/Play/Results）+ 歌单/谱面/时钟
     App/AudioClock.cs       音频时基（dspTime），可退回手动累加
     App/AppSettings.cs      输入 offset / note speed（纯数据）
     View/PlayfieldView.cs   对象池渲染、轨道/判定区、note/hold/bumper sprite
+    View/GimmickImageView.cs `.vsp` 图片 SpriteRenderer 图层
     View/HudView.cs         游戏中 HUD（读 HudState 快照）
     View/PauseView.cs       暂停面板
     View/ResultsView.cs     结算页
@@ -92,6 +96,7 @@ Assets/
     SetupScene.cs           生成 Assets/Scenes/Main.unity
     ChartTests.cs           批量对拍 + 自动播放断言 → TestReport.txt
     NoteMotionOracle.cs     导出 GML 数值对拍样本
+    ImageMotionOracle.cs    导出 VSP/img* 数值对拍样本
     BuildScript.cs          构建 Build/InfinityCreating.exe
   StreamingAssets/oracle.tsv Python 参考实现导出的期望值（137 行）
 tools/
@@ -99,6 +104,7 @@ tools/
   export_object_sprites.csx UMT CLI：按对象名查 sprite 再导出
   compare_shots.py          原版/我们 的截图数值对比
   vsm_note_motion_oracle.py 独立 GML NoteMotion 数值对拍
+  vsp_image_motion_oracle.py 独立 GML .vsp/img* 数值对拍
 ```
 
 ## 验证
@@ -126,6 +132,17 @@ tools/
 python tools\vsm_note_motion_oracle.py
 ```
 
+`.vsp / img*` 使用同一套事件、100ms 网格和独立 GML Oracle：
+
+```powershell
+& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+    -executeMethod InfinityCreating.EditorTools.ImageMotionOracle.Export `
+    -vspImageOracleOutput 'E:\infinity-creating\TestArtifacts\vsp_image_samples.tsv' `
+    -logFile 'E:\vs-vsp-oracle-export.log'
+python tools\vsp_image_motion_oracle.py
+```
+
 ## 下一步
 
-通用 NoteMotion 和动态背景粒子已经完成。下一步是 `.vsp` 图片与 proxy，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+通用 NoteMotion、动态背景粒子和独立 `.vsp/img*` 图片层已经完成。下一步是 legacy proxy：
+RenderTexture 捕获、`prcl/prcr` 裁切、透明背景和 UI/粒子层级，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。

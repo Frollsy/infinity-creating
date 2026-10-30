@@ -44,6 +44,7 @@ namespace InfinityCreating.View
 
         const long DefaultJacketBudget = 128L * 1024 * 1024;
         const long DefaultThumbnailBudget = 32L * 1024 * 1024;
+        const long DefaultChartImageBudget = 128L * 1024 * 1024;
         readonly Dictionary<string, JacketCacheEntry> chartJackets =
             new Dictionary<string, JacketCacheEntry>(StringComparer.OrdinalIgnoreCase);
         readonly LinkedList<string> jacketLru = new LinkedList<string>();
@@ -51,6 +52,11 @@ namespace InfinityCreating.View
             new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
         readonly LinkedList<string> thumbnailLru = new LinkedList<string>();
         readonly HashSet<string> failedJackets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, Texture2D> chartImages =
+            new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+        readonly LinkedList<string> chartImageLru = new LinkedList<string>();
+        readonly HashSet<string> failedChartImages =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Texture2D> textureCache =
             new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Sprite> spriteCache =
@@ -58,6 +64,7 @@ namespace InfinityCreating.View
 
         long jacketBytes;
         long thumbnailBytes;
+        long chartImageBytes;
 
         public SkinProvider(Mode mode, string contentRoot = null,
             long jacketBudget = DefaultJacketBudget, long thumbnailBudget = DefaultThumbnailBudget)
@@ -74,6 +81,8 @@ namespace InfinityCreating.View
         public long CachedThumbnailBytes => thumbnailBytes;
         public int CachedJacketCount => chartJackets.Count;
         public int CachedThumbnailCount => chartThumbnails.Count;
+        public long CachedChartImageBytes => chartImageBytes;
+        public int CachedChartImageCount => chartImages.Count;
         bool LoadExternalArt => mode != Mode.Placeholder;
 
         /// <summary>Blue (0) / pink (1) chip frame — the original picks it with <c>subimg = lane >= 2</c>.</summary>
@@ -145,6 +154,60 @@ namespace InfinityCreating.View
         public Texture2D ChartJacket(SongEntry song)
         {
             return Jacket(song == null ? null : song.JacketPath);
+        }
+
+        /// <summary>
+        /// Loads a .vsp image from an absolute chart-local path. These are user chart resources, so
+        /// they remain available in placeholder skin mode. Point sampling matches sprite_add.
+        /// </summary>
+        public Texture2D ChartImage(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            string key = Path.GetFullPath(path);
+            if (chartImages.TryGetValue(key, out var cached))
+            {
+                Touch(chartImageLru, key);
+                return cached;
+            }
+            if (failedChartImages.Contains(key)) return null;
+
+            try
+            {
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false)
+                {
+                    name = "Vsp_" + Path.GetFileNameWithoutExtension(key),
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+                if (!texture.LoadImage(File.ReadAllBytes(key), true))
+                {
+                    DestroyTexture(texture);
+                    failedChartImages.Add(key);
+                    return null;
+                }
+                long bytes = (long)texture.width * texture.height * 4;
+                chartImages[key] = texture;
+                chartImageBytes += bytes;
+                chartImageLru.AddLast(key);
+                TrimChartImageCache(key);
+                return texture;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[Infinity/Creating] VSP image load failed: " + key + " (" + ex.Message + ")");
+                failedChartImages.Add(key);
+                return null;
+            }
+        }
+
+        public void ClearChartImageCache()
+        {
+            foreach (var texture in chartImages.Values)
+                if (texture != null) DestroyTexture(texture);
+            chartImages.Clear();
+            chartImageLru.Clear();
+            failedChartImages.Clear();
+            chartImageBytes = 0;
         }
 
         /// <summary>Small cached cover for song-list rows; avoids retaining many full-resolution jackets.</summary>
@@ -415,6 +478,22 @@ namespace InfinityCreating.View
                 if (!chartThumbnails.TryGetValue(key, out var texture)) continue;
                 thumbnailBytes -= (long)texture.width * texture.height * 4;
                 chartThumbnails.Remove(key);
+                if (texture != null) DestroyTexture(texture);
+            }
+        }
+
+        void TrimChartImageCache(string keep)
+        {
+            while (chartImageBytes > DefaultChartImageBudget && chartImageLru.Count > 1)
+            {
+                var node = chartImageLru.First;
+                if (node != null && node.Value == keep) node = node.Next;
+                if (node == null) break;
+                string key = node.Value;
+                chartImageLru.Remove(node);
+                if (!chartImages.TryGetValue(key, out var texture)) continue;
+                chartImages.Remove(key);
+                chartImageBytes -= (long)texture.width * texture.height * 4;
                 if (texture != null) DestroyTexture(texture);
             }
         }

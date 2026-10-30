@@ -54,6 +54,7 @@ namespace InfinityCreating
         App.AppSettings settings = new App.AppSettings();
         PlayfieldView view;
         BackgroundParticleView backgroundParticles;
+        GimmickImageView gimmickImages;
         SkinProvider skin;
         Camera cam;
         readonly HudView hud = new HudView();
@@ -77,6 +78,10 @@ namespace InfinityCreating
         App.AudioClock audioClock;
         Audio.TrackPlayer track;
         Play.NoteMotionSnapshot noteMotion;
+        IReadOnlyList<Play.ImageMotionSnapshot> imageMotion = Array.Empty<Play.ImageMotionSnapshot>();
+        string debugCapturePath;
+        double debugCaptureAtMs = -1.0;
+        bool debugCaptureStarted;
 
         // ------------------------------------------------------------------ setup
         void Awake()
@@ -118,6 +123,7 @@ namespace InfinityCreating
             if (sparkFrames[0] == null) sparkFrames = ProceduralSkinAssets.SparkFrames();
             view.HitFx = new HitParticles(transform, sparkFrames, dustFrames);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
+            gimmickImages = new GimmickImageView(transform, skin);
 
             string chartsRoot = ResolveChartsRoot(customSongsRoot);
 
@@ -135,8 +141,16 @@ namespace InfinityCreating
             LoadSettings();
             app.Autoplay = settings.Autoplay;
             app.LeadInMs = leadInMs;
+            debugCapturePath = CommandLineValue("-capturePath");
+            if (double.TryParse(CommandLineValue("-captureAt"), out double captureAt))
+                debugCaptureAtMs = captureAt;
+            string forcedSong = CommandLineValue("-song");
+            string forcedDifficulty = CommandLineValue("-difficulty");
             bool hasLast = FindSong(lastPlayedFolder) != null;
-            app.Boot(hasLast ? lastPlayedFolder : startSong, hasLast ? lastPlayedDifficulty : startDifficulty);
+            app.Boot(forcedSong ?? (hasLast ? lastPlayedFolder : startSong),
+                forcedDifficulty ?? (hasLast ? lastPlayedDifficulty : startDifficulty));
+            if (HasCommandLineFlag("-autostart") && app.State == App.AppState.MainMenu)
+                app.StartPlay();
             lastState = app.State;
             UpdateActiveFrameRate();
         }
@@ -282,6 +296,15 @@ namespace InfinityCreating
             return false;
         }
 
+        static string CommandLineValue(string key)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+                if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase))
+                    return args[i + 1];
+            return null;
+        }
+
         /// <summary>
         /// Charts live in a "Charts" folder next to the executable (project root when playing in the
         /// editor): Charts/&lt;song&gt;/*.vsc. The configured Steam path stays as a dev fallback.
@@ -320,6 +343,8 @@ namespace InfinityCreating
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
             noteMotion = Play.NoteMotionSampler.Sample(
                 app.Vsm, app.VisualTimeMs, settings.NoteSpeed);
+            imageMotion = Play.ImageMotionSampler.Sample(
+                app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
 
             if (app.JudgedThisFrame) EmitHitParticles();
 
@@ -330,14 +355,30 @@ namespace InfinityCreating
             bool inPlay = app.State == App.AppState.Play;
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
+            gimmickImages.SetVisible(inPlay);
             if (inPlay)
             {
                 view.HitFx?.Update(app.VisualTimeMs);
                 view.HitBoxes?.Update(app.VisualTimeMs);
                 backgroundParticles.Render(app.VisualTimeMs, app.ChartStartMs);
                 view.Render(app.VisualTimeMs, noteMotion);
+                gimmickImages.Render(imageMotion);
                 view.EndFrame();
+                if (!debugCaptureStarted && debugCaptureAtMs >= 0 &&
+                    app.VisualTimeMs >= debugCaptureAtMs)
+                {
+                    debugCaptureStarted = true;
+                    StartCoroutine(CaptureDebugFrameAndQuit());
+                }
             }
+        }
+
+        System.Collections.IEnumerator CaptureDebugFrameAndQuit()
+        {
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(debugCapturePath);
+            yield return new WaitForSecondsRealtime(0.5f);
+            Application.Quit();
         }
 
         /// <summary>
@@ -500,6 +541,7 @@ namespace InfinityCreating
             view.HitBoxes?.Clear();
             backgroundParticles?.Clear();
             backgroundParticles?.ConfigureJacket(app.JacketCatalog, app.Vsm, app.ChartStartMs);
+            gimmickImages?.SetCatalog(app.Vsp);
             lastPlayedFolder = song.FolderRel;
             lastPlayedDifficulty = difficulty;
             SaveSettings();

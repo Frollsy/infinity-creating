@@ -125,6 +125,8 @@ namespace InfinityCreating.EditorTools
             CheckVsmJacketCompatibility(sb);
             CheckVsmCorpus(sb);
             CheckNoteMotionCorpus(sb);
+            CheckVspCatalogAndImages(sb);
+            CheckVspCorpus(sb);
             CheckChartReloadAndLibrary(sb);
             CheckResultEndTime(sb);
             CheckAppFlow(sb);
@@ -1309,6 +1311,244 @@ namespace InfinityCreating.EditorTools
             }
             sb.AppendLine($"NOTE MOTION CORPUS files={files} source-events={rows} samples={samples} failures={failures}");
             sb.AppendLine("note motion corpus checks failed=" + failures);
+        }
+
+        static void CheckVspCatalogAndImages(StringBuilder sb)
+        {
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "IcVsp_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                WritePngHeader(Path.Combine(root, "a.png"), 40, 20);
+                WritePngHeader(Path.Combine(root, "c.png"), 20, 20);
+                WritePngHeader(Path.Combine(root, "strip.png"), 160, 40);
+
+                var sizes = new Dictionary<string, VspImageSize>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [Path.Combine(root, "a.png")] = new VspImageSize(40, 20),
+                    [Path.Combine(root, "c.png")] = new VspImageSize(20, 20),
+                    [Path.Combine(root, "strip.png")] = new VspImageSize(160, 40),
+                };
+                VspImageSize Size(string path) => sizes[path];
+
+                const string vspText =
+                    "#Layer\r\n" +
+                    "back,10\r\n" +
+                    "front,5\r\n" +
+                    "#Image\r\n" +
+                    "back:\r\n" +
+                    "static,a,a.png,1,20,30,2\r\n" +
+                    "static,b,a.png,2\r\n" +
+                    "static,d,a.png,3\r\n" +
+                    "front:\r\n" +
+                    "static,c,c.png,1\r\n" +
+                    "animated,anim,strip.png,3,4,100,50,3\r\n";
+                var catalog = VspCatalog.Parse(vspText, Path.Combine(root, "ENCORE.vsp"), root, Size);
+                bool schemaOk = catalog.Images.Count == 5
+                                && catalog.Images[0].Id == "c"
+                                && catalog.Images[1].Id == "anim"
+                                && catalog.Images[2].Id == "a"
+                                && catalog.Images[3].Id == "b"
+                                && catalog.Images[4].Id == "d"
+                                && catalog.Find("a").Width == 20
+                                && catalog.Find("a").Height == 30
+                                && catalog.Find("a").Lane == 2
+                                && catalog.Find("anim").Frames == 4
+                                && catalog.Find("anim").FramePixelWidth == 40
+                                && catalog.Find("anim").AssetPixelHeight == 40;
+                if (!schemaOk) { fail++; sb.AppendLine("VSP schema/sort ordering failed"); }
+
+                bool defaultsOk = VspCatalog.Default("imgx") == 160
+                                  && VspCatalog.Default("imgy") == 90
+                                  && VspCatalog.Default("imgxtime") == VsmTimeline.OriginalFrom
+                                  && VspCatalog.Default("imgscalex") == 1
+                                  && VspCatalog.Default("imgcolrgb") == 16777215
+                                  && VspCatalog.Default("imgalp") == 1;
+                if (!defaultsOk) { fail++; sb.AppendLine("VSP defaults failed"); }
+
+                var chart = new VscChart();
+                chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+                var timeline = VsmTimeline.Parse(
+                    "0,0,linear,10,10,imgx_a,-1\n" +
+                    "0,0,linear,20,20,imgy_a,-1\n" +
+                    "0,0,linear,30,30,imgrot_a,-1\n" +
+                    "0,0,linear,2,2,imgscalex_a,-1\n" +
+                    "0,0,linear,0.5,0.5,imgscaley_a,-1\n" +
+                    "0,0,linear,0x00FF00,0x00FF00,imgcolrgb_a,-1\n" +
+                    "0,0,linear,100,100,imgxtime_a,-1\n" +
+                    "0,0,linear,200,200,imgytime_a,-1\n" +
+                    "0,0,linear,100,100,imgscaleytime_a,-1\n" +
+                    "0,0,linear,0,0,imgalp_d,-1\n" +
+                    "0,0,linear,5.5,5.5,imgidx_anim,-1\n", chart, 120);
+                var noteMotion = Play.NoteMotionSampler.Sample(timeline, 0, 1);
+                var images = Play.ImageMotionSampler.Sample(timeline, catalog, noteMotion, 0);
+                Play.ImageMotionSnapshot Find(string id) => images.FirstOrDefault(x => x.Image.Id == id);
+                var a = Find("a");
+                var b = Find("b");
+                var c = Find("c");
+                var anim = Find("anim");
+                var d = Find("d");
+                double expectedX = 10 + noteMotion.X(100, 2);
+                double expectedY = 20 + noteMotion.Y(200, 2);
+                double expectedTimeScale = noteMotion.Y(100, 2) - noteMotion.Y(0, 2) / 30.0;
+                bool motionOk = a != null && b != null && c != null && anim != null && d == null
+                                && Math.Abs(a.X - expectedX) < 1e-6
+                                && Math.Abs(a.Y - expectedY) < 1e-6
+                                && Math.Abs(a.Width - 40) < 1e-6
+                                && Math.Abs(a.Height - 15 * expectedTimeScale) < 1e-6
+                                && a.Rotation == 30 && a.Red == 0 && a.Green == 255 && a.Blue == 0
+                                && Math.Abs(b.X - (160 + noteMotion.X(100, 0))) < 1e-6
+                                && Math.Abs(b.Y - (90 + noteMotion.Y(200, 0))) < 1e-6
+                                && Math.Abs(c.X - 160) < 1e-6 && Math.Abs(c.Y - 90) < 1e-6
+                                && anim.FrameIndex == 2;
+                if (!motionOk) { fail++; sb.AppendLine("ImageMotion values/layer scope/frame failed"); }
+
+                catalog.AddTimelineDiagnostics(VsmTimeline.Parse(
+                    "0,0,linear,0,0,imgskewx_a,-1\n" +
+                    "0,0,linear,0,0,imgx_missing,-1\n", chart, 120));
+                bool diagnosticsOk = catalog.CompatibilityWarnings.Any(w => w.Contains("imgskewx"))
+                                     && catalog.CompatibilityWarnings.Any(w => w.Contains("missing"));
+                if (!diagnosticsOk) { fail++; sb.AppendLine("VSP compatibility diagnostics failed"); }
+
+                string localPath = Path.Combine(root, "ENCORE.vsp");
+                File.WriteAllText(localPath, "#Layer\nfront,5\n#Image\nfront:\nstatic,c,c.png,1\n");
+                File.WriteAllText(Path.Combine(root, "ENCORE.vsc"), "");
+                File.WriteAllText(Path.Combine(root, "GLOBAL.vsp"),
+                    "#Layer\nfront,5\n#Image\nfront:\nstatic,a,a.png,1\n");
+                var local = VspCatalog.LoadForChart(Path.Combine(root, "ENCORE.vsc"));
+                File.Delete(localPath);
+                var global = VspCatalog.LoadForChart(Path.Combine(root, "ENCORE.vsc"));
+                bool fallbackOk = local.Find("c") != null && global.Find("a") != null;
+                if (!fallbackOk) { fail++; sb.AppendLine("VSP difficulty/GLOBAL fallback failed"); }
+
+                bool missingRejected = false;
+                try
+                {
+                    VspCatalog.Parse("#Layer\nmain,0\n#Image\nmain:\nstatic,x,missing.png,1\n",
+                        Path.Combine(root, "bad.vsp"), root, Size);
+                }
+                catch (InvalidDataException) { missingRejected = true; }
+                if (!missingRejected) { fail++; sb.AppendLine("VSP missing asset was not rejected"); }
+
+                bool badFramesRejected = false;
+                try
+                {
+                    VspCatalog.Parse(
+                        "#Layer\nmain,0\n#Image\nmain:\nanimated,x,strip.png,1,3\n",
+                        Path.Combine(root, "bad.vsp"), root, Size);
+                }
+                catch (InvalidDataException) { badFramesRejected = true; }
+                if (!badFramesRejected) { fail++; sb.AppendLine("VSP strip divisibility was not checked"); }
+
+                sb.AppendLine($"VSP images schema={schemaOk} defaults={defaultsOk} "
+                              + $"motion={motionOk} diagnostics={diagnosticsOk} fallback={fallbackOk}");
+                sb.AppendLine("vsp image checks failed=" + fail);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        static bool IsTargetImageMod(string name)
+            => VspCatalog.TryImageMod(name, out _, out _);
+
+        static void WritePngHeader(string path, int width, int height)
+        {
+            var bytes = new byte[24];
+            bytes[0] = 0x89;
+            bytes[1] = 0x50;
+            bytes[2] = 0x4e;
+            bytes[3] = 0x47;
+            bytes[4] = 0x0d;
+            bytes[5] = 0x0a;
+            bytes[6] = 0x1a;
+            bytes[7] = 0x0a;
+            bytes[11] = 0x0d;
+            bytes[12] = (byte)'I';
+            bytes[13] = (byte)'H';
+            bytes[14] = (byte)'D';
+            bytes[15] = (byte)'R';
+            bytes[16] = (byte)(width >> 24);
+            bytes[17] = (byte)(width >> 16);
+            bytes[18] = (byte)(width >> 8);
+            bytes[19] = (byte)width;
+            bytes[20] = (byte)(height >> 24);
+            bytes[21] = (byte)(height >> 16);
+            bytes[22] = (byte)(height >> 8);
+            bytes[23] = (byte)height;
+            File.WriteAllBytes(path, bytes);
+        }
+
+        static void CheckVspCorpus(StringBuilder sb)
+        {
+            int files = 0, images = 0, rows = 0, samples = 0, failures = 0;
+            foreach (var song in ChartLibrary.Scan(ChartLibrary.DefaultRoot))
+            {
+                double initialBpm = ParseBpm(song.BpmDisplay) * 2.0;
+                foreach (string difficulty in song.Difficulties)
+                {
+                    string vscPath = ChartLibrary.DifficultyPath(song, difficulty);
+                    try
+                    {
+                        var catalog = VspCatalog.LoadForChart(vscPath);
+                        if (catalog.Images.Count == 0) continue;
+                        var chart = VscParser.ParseFile(vscPath);
+                        string vsmPath = Path.ChangeExtension(vscPath, ".vsm");
+                        var vsm = VsmTimeline.Load(vsmPath, chart, initialBpm > 1 ? initialBpm : 240);
+                        var targetEvents = vsm.Events.FindAll(e => e.Proxy == -1 && IsTargetImageMod(e.Name));
+                        catalog.AddTimelineDiagnostics(vsm);
+                        files++;
+                        images += catalog.Images.Count;
+                        rows += targetEvents.Count;
+
+                        var times = new List<double>();
+                        foreach (var e in chart.Events)
+                            if (e.Type == 3) times.Add(e.Ms);
+                        foreach (var e in targetEvents)
+                        {
+                            times.Add(e.StartMs);
+                            if (e.DurationMs > 0)
+                            {
+                                times.Add(e.StartMs + e.DurationMs * 0.5);
+                                times.Add(e.StartMs + e.DurationMs);
+                            }
+                        }
+                        double first = chart.Events.Count == 0 ? 0 : chart.Events.Min(e => e.Ms);
+                        double last = chart.Events.Count == 0 ? 0 : chart.Events.Max(e =>
+                            e.Type == 2 ? Math.Max(e.Ms, e.End) : e.Ms);
+                        for (double t = first; t <= last; t += 100.0) times.Add(t);
+                        foreach (double time in times)
+                        {
+                            var note = Play.NoteMotionSampler.Sample(vsm, time, 1);
+                            var imageRows = Play.ImageMotionSampler.Sample(vsm, catalog, note, time);
+                            for (int i = 0; i < imageRows.Count; i++)
+                            {
+                                var row = imageRows[i];
+                                bool ok = double.IsFinite(row.X) && double.IsFinite(row.Y)
+                                    && double.IsFinite(row.Width) && double.IsFinite(row.Height)
+                                    && double.IsFinite(row.Rotation) && double.IsFinite(row.Alpha);
+                                if (!ok)
+                                {
+                                    failures++;
+                                    if (failures <= 8) sb.AppendLine(
+                                        $"VSP ERROR {song.FolderRel}/{difficulty} {row.Image.Id} at {time:F3}ms");
+                                }
+                            }
+                            samples++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failures++;
+                        if (failures <= 8)
+                            sb.AppendLine($"VSP CORPUS ERROR {song.FolderRel}/{difficulty}: {ex.Message}");
+                    }
+                }
+            }
+            sb.AppendLine($"VSP CORPUS files={files} images={images} source-events={rows} samples={samples} failures={failures}");
+            sb.AppendLine("vsp corpus checks failed=" + failures);
         }
 
         static void CheckChartReloadAndLibrary(StringBuilder sb)

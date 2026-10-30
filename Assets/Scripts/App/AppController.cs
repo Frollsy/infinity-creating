@@ -63,6 +63,7 @@ namespace InfinityCreating.App
         // ------------------------------------------------------------------- play
         public VscChart Chart { get; private set; }
         public VsmTimeline Vsm { get; private set; }
+        public VspCatalog Vsp { get; private set; }
         public BackgroundJacketCatalog JacketCatalog { get; private set; }
         public Play.PlaySession Session { get; private set; }
         /// <summary>Effective playback/results end: the later of the chart and loaded music.</summary>
@@ -185,6 +186,8 @@ namespace InfinityCreating.App
                 session.Build(chart, bpm);
                 string vsmPath = Path.ChangeExtension(chartPath, ".vsm");
                 var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
+                var vsp = VspCatalog.LoadForChart(chartPath);
+                vsp.AddTimelineDiagnostics(vsm);
                 var jackets = BackgroundJacketCatalog.Load(song, diff);
 
                 double maxT = 0;
@@ -201,6 +204,7 @@ namespace InfinityCreating.App
 
                 Chart = chart;
                 Vsm = vsm;
+                Vsp = vsp;
                 JacketCatalog = jackets;
                 Session = session;
                 ChartEndMs = maxT;
@@ -219,9 +223,11 @@ namespace InfinityCreating.App
                 JudgedThisFrame = false;
                 State = AppState.Play;
 
-                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} jacketMode={JacketCatalog.Mode}");
+                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} vspImages={Vsp.Images.Count} jacketMode={JacketCatalog.Mode}");
                 foreach (string warning in Vsm.CompatibilityWarnings)
                     Log?.Invoke("[Infinity/Creating] VSM compatibility: " + warning);
+                foreach (string warning in Vsp.CompatibilityWarnings)
+                    Log?.Invoke("[Infinity/Creating] VSP compatibility: " + warning);
                 ChartStarted?.Invoke(song, diff);
                 return true;
             }
