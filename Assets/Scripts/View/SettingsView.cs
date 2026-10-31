@@ -338,6 +338,21 @@ namespace InfinityCreating.View
                 if (Event.current.keyCode == KeyCode.RightArrow) ChangeResolution(result, resolutions, 1, ref current);
             }
             y += 116;
+
+            int frameRateIndex = result.Settings.FrameRateIndex;
+            bool fpsChanged = ChoiceRow(2, ref y, "FPS 调整", "歌曲游玩过程中的目标帧率",
+                ref frameRateIndex, App.AppSettings.FrameRateLabels, out bool fpsCommit);
+            if (fpsChanged) result.Settings.FrameRateIndex = frameRateIndex;
+            result.Changed |= fpsChanged;
+            result.Commit |= fpsCommit;
+
+            bool vsync = result.Settings.VSync;
+            bool vsyncChanged = ToggleRow(3, ref y, "垂直同步", "启用后由显示器刷新率限制画面输出",
+                ref vsync, out bool vsyncCommit);
+            if (vsyncChanged) result.Settings.VSync = vsync;
+            result.Changed |= vsyncChanged;
+            result.Commit |= vsyncCommit;
+
             ui.Label("可用分辨率来自当前显示器。全屏采用 FullScreenWindow。",
                 ui.At(530, y, 1200, 60), 17f, ModernUi.TextDim, false, TextAnchor.UpperLeft, true);
         }

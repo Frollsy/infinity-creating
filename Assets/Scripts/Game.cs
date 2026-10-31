@@ -36,13 +36,14 @@ namespace InfinityCreating
         const string PrefBackgroundParticles = "ic.backgroundParticles";
         const string PrefAutoplay = "ic.autoplay";
         const string PrefFullscreen = "ic.fullscreen";
+        const string PrefVSync = "ic.vsync";
+        const string PrefFrameRateIndex = "ic.frameRateIndex";
         const string PrefResolutionWidth = "ic.resolutionWidth";
         const string PrefResolutionHeight = "ic.resolutionHeight";
         const string PrefLastSong = "ic.lastSong";
         const string PrefLastDifficulty = "ic.lastDifficulty";
         const string SaveDirectoryName = "Save";
         const string SaveFileName = "InfinityCreating.json";
-        const int PlayFrameRate = 120;
         const int MenuFrameRate = 60;
         const int BackgroundFrameRate = 15;
 
@@ -170,6 +171,8 @@ namespace InfinityCreating
                 settings.BackgroundParticleDensity = PlayerPrefs.GetInt(PrefBackgroundParticles, 1);
                 settings.Autoplay = PlayerPrefs.GetInt(PrefAutoplay, autoplay ? 1 : 0) != 0;
                 settings.Fullscreen = PlayerPrefs.GetInt(PrefFullscreen, Screen.fullScreen ? 1 : 0) != 0;
+                settings.VSync = PlayerPrefs.GetInt(PrefVSync, 0) != 0;
+                settings.FrameRateIndex = PlayerPrefs.GetInt(PrefFrameRateIndex, 4);
                 settings.ResolutionWidth = PlayerPrefs.GetInt(PrefResolutionWidth, 1600);
                 settings.ResolutionHeight = PlayerPrefs.GetInt(PrefResolutionHeight, 900);
                 lastPlayedFolder = PlayerPrefs.GetString(PrefLastSong, string.Empty);
@@ -199,6 +202,7 @@ namespace InfinityCreating
             app.Autoplay = settings.Autoplay;
             track.SetVolume(settings.MusicVolume / 100f);
             backgroundParticles.SetDensity(settings.BackgroundParticleDensity);
+            UpdateActiveFrameRate();
             for (int lane = 0; lane < 4; lane++)
                 laneKeyCodes[lane] = KeyBindingUtility.ToKeyCode(
                     App.LaneKeyBindings.LaneKey(settings.LaneKeys, lane), lane);
@@ -279,6 +283,7 @@ namespace InfinityCreating
         {
             var mode = settings.Fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             Screen.SetResolution(settings.ResolutionWidth, settings.ResolutionHeight, mode);
+            UpdateActiveFrameRate();
         }
 
         SongEntry FindSong(string folder)
@@ -529,13 +534,14 @@ namespace InfinityCreating
 
         void UpdateActiveFrameRate()
         {
+            QualitySettings.vSyncCount = settings.VSync ? 1 : 0;
             if (!hasFocus)
             {
                 Application.targetFrameRate = BackgroundFrameRate;
                 return;
             }
             Application.targetFrameRate = app != null && app.State == App.AppState.Play
-                ? PlayFrameRate
+                ? settings.GameplayFrameRate
                 : MenuFrameRate;
         }
 

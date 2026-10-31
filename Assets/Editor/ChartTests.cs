@@ -536,6 +536,8 @@ namespace InfinityCreating.EditorTools
                 NoteSpeed = 40,
                 MusicVolume = -12,
                 BackgroundParticleDensity = 99,
+                FrameRateIndex = 99,
+                VSync = true,
                 LaneKeys = new[] { "D", "D", "Space", "" },
                 ResolutionWidth = 20,
                 ResolutionHeight = 20,
@@ -546,6 +548,9 @@ namespace InfinityCreating.EditorTools
                       && settings.NoteSpeed == 20
                       && settings.MusicVolume == 0
                       && settings.BackgroundParticleDensity == 3
+                      && settings.FrameRateIndex == 4
+                      && settings.VSync
+                      && settings.GameplayFrameRate == 120
                       && settings.LaneKeys.Length == 4
                       && settings.LaneKeys[0] == "D"
                       && settings.LaneKeys[1] == "F"
@@ -556,7 +561,13 @@ namespace InfinityCreating.EditorTools
             var copy = settings.Clone();
             ok &= copy.TimingOffsetMs == settings.TimingOffsetMs
                   && copy.MusicVolume == settings.MusicVolume
-                  && copy.BackgroundParticleDensity == settings.BackgroundParticleDensity;
+                  && copy.BackgroundParticleDensity == settings.BackgroundParticleDensity
+                  && copy.FrameRateIndex == settings.FrameRateIndex
+                  && copy.VSync;
+            ok &= App.AppSettings.FrameRateOptions.Length == 10
+                  && App.AppSettings.FrameRateOptions[0] == 30
+                  && App.AppSettings.FrameRateOptions[4] == 120
+                  && App.AppSettings.FrameRateOptions[9] == 1000;
             var lowDensity = new App.AppSettings { BackgroundParticleDensity = -9 };
             lowDensity.Clamp();
             ok &= lowDensity.BackgroundParticleDensity == 0;
@@ -659,6 +670,8 @@ namespace InfinityCreating.EditorTools
                 LaneKeys = new[] { "A", "S", "L", "Semicolon" },
                 Autoplay = true,
                 Fullscreen = true,
+                VSync = true,
+                FrameRateIndex = 7,
                 ResolutionWidth = 1920,
                 ResolutionHeight = 1080,
             };
@@ -681,6 +694,9 @@ namespace InfinityCreating.EditorTools
                           && loaded.LaneKeys[3] == "Semicolon"
                           && loaded.Autoplay
                           && loaded.Fullscreen
+                          && loaded.VSync
+                          && loaded.FrameRateIndex == 7
+                          && loaded.GameplayFrameRate == 240
                           && loaded.ResolutionWidth == 1920
                           && roundTrip.lastSong == "APO"
                           && roundTrip.lastDifficulty == "ENCORE";
@@ -691,6 +707,8 @@ namespace InfinityCreating.EditorTools
             bool legacyDefaultOk = legacySettings.BackgroundParticleDensity == 1;
             legacySettings.Clamp();
             legacyDefaultOk &= legacySettings.LaneKeys.Length == 4
+                               && !legacySettings.VSync
+                               && legacySettings.FrameRateIndex == 4
                                && legacySettings.LaneKeys[0] == "D"
                                && legacySettings.LaneKeys[1] == "F"
                                && legacySettings.LaneKeys[2] == "J"

@@ -63,6 +63,7 @@
 | `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
 | GMK 全局图层 | ✅ 轨道、按住 Hold、note、打击特效、背景粒子和 VSP 图片共用一套绘制优先级 |
 | Gameplay HUD 图层 | ✅ 分数、曲名、难度、combo 和判定字改为世界空间 SpriteRenderer；VSP `1001` 可覆盖 |
+| 帧率 / 垂直同步 | ✅ 显示设置使用原版 FPS 档位和 VSync 开关，并持久化到存档 |
 | 其它 VSM 演出 | 🟡 plaudite 专项粒子、legacy proxy、`imgskew*` 仍未接；`.vsv` 使用恒等映射并告警 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |

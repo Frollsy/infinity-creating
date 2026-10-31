@@ -9,7 +9,7 @@ namespace InfinityCreating.App
     [Serializable]
     public sealed class SaveData
     {
-        public int version = 1;
+        public int version = 2;
         public float timingOffsetMs;
         public float visualOffsetMs;
         public int noteSpeed = 1;
@@ -18,6 +18,8 @@ namespace InfinityCreating.App
         public string[] laneKeys = App.LaneKeyBindings.CreateDefaults();
         public bool autoplay;
         public bool fullscreen;
+        public bool vsync;
+        public int frameRateIndex = 4;
         public int resolutionWidth = 1600;
         public int resolutionHeight = 900;
         public string lastSong = string.Empty;
@@ -33,6 +35,8 @@ namespace InfinityCreating.App
             laneKeys = (string[])settings.LaneKeys.Clone();
             autoplay = settings.Autoplay;
             fullscreen = settings.Fullscreen;
+            vsync = settings.VSync;
+            frameRateIndex = settings.FrameRateIndex;
             resolutionWidth = settings.ResolutionWidth;
             resolutionHeight = settings.ResolutionHeight;
         }
@@ -49,6 +53,8 @@ namespace InfinityCreating.App
                 : (string[])laneKeys.Clone();
             settings.Autoplay = autoplay;
             settings.Fullscreen = fullscreen;
+            settings.VSync = vsync;
+            settings.FrameRateIndex = frameRateIndex;
             settings.ResolutionWidth = resolutionWidth;
             settings.ResolutionHeight = resolutionHeight;
         }

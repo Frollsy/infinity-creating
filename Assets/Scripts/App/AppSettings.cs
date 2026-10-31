@@ -14,6 +14,10 @@ namespace InfinityCreating.App
     /// </summary>
     public sealed class AppSettings
     {
+        /// <summary>Original define_options.gml fpscap values and default index (120 FPS).</summary>
+        public static readonly int[] FrameRateOptions = { 30, 60, 75, 90, 120, 144, 165, 240, 500, 1000 };
+        public static readonly string[] FrameRateLabels = { "30", "60", "75", "90", "120", "144", "165", "240", "500", "1000" };
+
         /// <summary>
         /// <c>op_timing_offset</c>: shifts judgement and rendering together. Positive = the chart
         /// runs later (compensates audio latency). Judgement uses <c>NowMs - TimingOffsetMs</c>.
@@ -42,8 +46,11 @@ namespace InfinityCreating.App
 
         public bool Autoplay { get; set; }
         public bool Fullscreen { get; set; }
+        public bool VSync { get; set; }
+        public int FrameRateIndex { get; set; } = 4;
         public int ResolutionWidth { get; set; } = 1600;
         public int ResolutionHeight { get; set; } = 900;
+        public int GameplayFrameRate => FrameRateOptions[Math.Clamp(FrameRateIndex, 0, FrameRateOptions.Length - 1)];
 
         public void Clamp()
         {
@@ -57,6 +64,8 @@ namespace InfinityCreating.App
             if (MusicVolume > 100) MusicVolume = 100;
             if (BackgroundParticleDensity < 0) BackgroundParticleDensity = 0;
             if (BackgroundParticleDensity > 3) BackgroundParticleDensity = 3;
+            if (FrameRateIndex < 0) FrameRateIndex = 0;
+            if (FrameRateIndex >= FrameRateOptions.Length) FrameRateIndex = 4;
             if (LaneKeys == null || LaneKeys.Length != App.LaneKeyBindings.Defaults.Length)
                 LaneKeys = App.LaneKeyBindings.CreateDefaults();
             else
@@ -77,6 +86,8 @@ namespace InfinityCreating.App
                 LaneKeys = (string[])LaneKeys.Clone(),
                 Autoplay = Autoplay,
                 Fullscreen = Fullscreen,
+                VSync = VSync,
+                FrameRateIndex = FrameRateIndex,
                 ResolutionWidth = ResolutionWidth,
                 ResolutionHeight = ResolutionHeight,
             };
