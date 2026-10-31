@@ -1854,6 +1854,8 @@ namespace InfinityCreating.EditorTools
                 "0,0,linear,_,113,prcl,0\n" +
                 "0,0,linear,_,208,prcr,0\n" +
                 "0,0,linear,_,90,prrz,0\n" +
+                "0,0,linear,_,180,prrx,0\n" +
+                "0,0,linear,_,180,prry,0\n" +
                 "0,0,linear,1,1,pra,1\n", chart, 120);
             var proxies = Play.GimmickProxySampler.Sample(timeline, 500, true);
             bool tracksOk = timeline.HasProxyEvents && timeline.ProxyCount == 2
@@ -1864,7 +1866,8 @@ namespace InfinityCreating.EditorTools
             var second = proxies.Count == 2 ? proxies[1] : null;
             bool samplingOk = first != null && first.Renderable
                 && Math.Abs(first.Transform.OffsetX - 5) < 1e-4
-                && Math.Abs(first.Transform.ScaleX - 1.25) < 1e-4
+                && Math.Abs(first.Transform.ScaleX + 1.25) < 1e-4
+                && Math.Abs(first.Transform.ScaleY + 1.25) < 1e-4
                 && Math.Abs(first.Transform.RotationDeg - 90) < 1e-4
                 && Math.Abs(first.Transform.Alpha - 0.5) < 1e-4
                 && Math.Abs(first.Crop.Left - 113) < 1e-4

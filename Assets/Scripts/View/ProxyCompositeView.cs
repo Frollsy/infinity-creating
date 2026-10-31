@@ -6,15 +6,16 @@ using UnityEngine;
 namespace InfinityCreating.View
 {
     /// <summary>
-    /// First legacy-proxy compositor. The gameplay camera renders into a 1280x720 texture, then
+    /// First legacy-proxy compositor. The gameplay camera renders into the original 320x180
+    /// application surface, then
     /// this view restores the fixed side margins and draws each cropped proxy from high index to
     /// low index. This milestone covers crop, translation, scale, rotation and alpha; shader wave,
     /// skew, projective transforms and full UI/particle capture remain follow-up work.
     /// </summary>
     public sealed class ProxyCompositeView : IGimmickLayer
     {
-        const int CaptureWidth = 1280;
-        const int CaptureHeight = 720;
+        const int CaptureWidth = 320;
+        const int CaptureHeight = 180;
         const float CenterX = 160f;
         const float CenterY = 82f;
 
@@ -91,13 +92,23 @@ namespace InfinityCreating.View
             var oldMatrix = GUI.matrix;
             GUIUtility.RotateAroundPivot(transform.RotationDeg,
                 new Vector2(originX + pivotX * scale, pivotY * scale));
+            var uv = new Rect(crop.Left / 320f, 1f - crop.Bottom / 180f,
+                crop.Width / 320f, crop.Height / 180f);
+            if (transform.ScaleX < 0f)
+            {
+                uv.x += uv.width;
+                uv.width = -uv.width;
+            }
+            if (transform.ScaleY < 0f)
+            {
+                uv.y += uv.height;
+                uv.height = -uv.height;
+            }
             DrawRegion(destCenterX - destWidth * 0.5f,
                 destCenterY - destHeight * 0.5f,
                 destWidth, destHeight,
                 new Color(1f, 1f, 1f, Mathf.Clamp01(transform.Alpha)),
-                scale, originX,
-                new Rect(crop.Left / 320f, 1f - crop.Bottom / 180f,
-                    crop.Width / 320f, crop.Height / 180f));
+                scale, originX, uv);
             GUI.matrix = oldMatrix;
         }
 

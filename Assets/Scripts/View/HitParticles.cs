@@ -58,8 +58,21 @@ namespace InfinityCreating.View
             public bool Alive;
         }
 
+        sealed class FixedParticle
+        {
+            public double BirthMs;
+            public float Cx, Cy;
+            public float Vx, Vy;
+            public double LifeUnits;
+            public double StartAlpha;
+            public Sprite Sprite;
+            public bool Alive;
+            public float X, Y, Size, Alpha;
+        }
+
         readonly Transform root;
         readonly List<Particle> pool = new List<Particle>();
+        readonly List<FixedParticle> fixedPool = new List<FixedParticle>();
         readonly Sprite[] sparks;    // sp_noteparticle 0..4
         readonly Sprite[] dust;      // pt_diamonddust 0..3
 
@@ -140,15 +153,37 @@ namespace InfinityCreating.View
         }
 
         /// <summary>The four clusters o_combodisplay spits out on every hit (white, y = 16).</summary>
-        public void EmitComboDust(float halfWidth, double timeMs)
+        public void EmitComboDust(float halfWidth, double timeMs, bool screenFixed = false)
         {
+            if (dust == null || dust.Length == 0) return;
             uint seed = unchecked((uint)(long)System.Math.Round(timeMs) * 977u);
             for (int burst = 0; burst < 4; burst++)
             {
                 float vx = burst < 2 ? -1f : 1f;
                 float vy = (burst % 2 == 0 ? -1f : 1f) * 0.4f;
-                Dust(160f + vx * halfWidth, (float)ComboDustY, timeMs, seed + (uint)burst * 64u,
-                    vx, vy, ComboDustLife, Color.white, ComboDustCount, ComboDustAlpha);
+                if (!screenFixed)
+                {
+                    Dust(160f + vx * halfWidth, (float)ComboDustY, timeMs,
+                        seed + (uint)burst * 64u, vx, vy, ComboDustLife, Color.white,
+                        ComboDustCount, ComboDustAlpha);
+                    continue;
+                }
+                uint burstSeed = seed + (uint)burst * 64u;
+                for (int i = 0; i < ComboDustCount; i++)
+                {
+                    var particle = TakeFixed();
+                    if (particle == null) return;
+                    particle.BirthMs = timeMs;
+                    particle.Cx = 160f + vx * halfWidth;
+                    particle.Cy = (float)ComboDustY;
+                    particle.Vx = Hash(burstSeed + (uint)i * 2) * 0.5f * vx;
+                    particle.Vy = Hash(burstSeed + (uint)i * 2 + 1) * 0.5f * vy;
+                    particle.LifeUnits = ComboDustLife;
+                    particle.StartAlpha = ComboDustAlpha;
+                    int frame = (int)(Hash(burstSeed + (uint)i * 2 + 128) * 5f) % dust.Length;
+                    particle.Sprite = dust[frame];
+                    particle.Alive = true;
+                }
             }
         }
 
@@ -266,6 +301,50 @@ namespace InfinityCreating.View
                 float s = size / Mathf.Max(1f, p.NativeSize);
                 p.Renderer.transform.localScale = new Vector3(s, s, 1f);
             }
+            foreach (var p in fixedPool)
+            {
+                if (!p.Alive) continue;
+                double age = (nowMs - p.BirthMs) / 1000.0;
+                if (age < 0)
+                {
+                    p.Alive = false;
+                    continue;
+                }
+                double fade = 240.0 / p.LifeUnits;
+                double alpha = p.StartAlpha - age * fade;
+                if (alpha <= 0)
+                {
+                    p.Alive = false;
+                    continue;
+                }
+                float travel = (float)(240 * (p.StartAlpha * age - fade * age * age / 2));
+                p.X = p.Cx + p.Vx * travel;
+                p.Y = p.Cy + p.Vy * travel;
+                p.Size = 9f;
+                p.Alpha = (float)alpha;
+            }
+        }
+
+        /// <summary>Combo dust belongs to the fixed GUI layer and deliberately bypasses proxy capture.</summary>
+        public void DrawFixedComboDust()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            float grid = Screen.height / 180f;
+            float originX = (Screen.width - 320f * grid) * 0.5f;
+            for (int i = 0; i < fixedPool.Count; i++)
+            {
+                var p = fixedPool[i];
+                if (!p.Alive || p.Sprite == null) continue;
+                var texture = p.Sprite.texture;
+                var rect = p.Sprite.rect;
+                var uv = new Rect(rect.x / texture.width, rect.y / texture.height,
+                    rect.width / texture.width, rect.height / texture.height);
+                var dest = new Rect(originX + (p.X - p.Size * 0.5f) * grid,
+                    (p.Y - p.Size * 0.5f) * grid, p.Size * grid, p.Size * grid);
+                GUI.color = new Color(1f, 1f, 1f, p.Alpha);
+                GUI.DrawTextureWithTexCoords(dest, texture, uv, true);
+            }
+            GUI.color = Color.white;
         }
 
         /// <summary>Drops every live particle (song switch, restart, or any clock jump backwards).</summary>
@@ -277,12 +356,23 @@ namespace InfinityCreating.View
                 p.Alive = false;
                 p.Renderer.enabled = false;
             }
+            foreach (var p in fixedPool)
+                p.Alive = false;
         }
 
         Particle Take()
         {
             foreach (var p in pool) if (!p.Alive) return p;
             return null;
+        }
+
+        FixedParticle TakeFixed()
+        {
+            foreach (var p in fixedPool) if (!p.Alive) return p;
+            if (fixedPool.Count >= 128) return null;
+            var created = new FixedParticle();
+            fixedPool.Add(created);
+            return created;
         }
 
         /// <summary>KG's Timeline.Hash — deterministic, so effects replay identically.</summary>

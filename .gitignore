@@ -40,6 +40,7 @@ sysinfo.txt
 /TestReport.txt
 /combo-capture/
 /TestArtifacts/
+/Save/
 /infinitycreatingremake/
 __pycache__/
 *.pyc

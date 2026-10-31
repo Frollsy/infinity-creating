@@ -65,9 +65,15 @@ namespace InfinityCreating.View
         {
             used = 0;
             if (!visible || overlay == null) return;
+            float uiAlpha = Mathf.Clamp01(state.UiAlpha);
+            if (uiAlpha <= 0f)
+            {
+                HideFrom(0);
+                return;
+            }
 
-            DrawTexture(overlay, 0f, 0f, 320f, 180f, Color.white);
-            DrawTexture(skin.ScoreBox(0), 259f, 2f, 61f, 15f, Color.white);
+            DrawTexture(overlay, 0f, 0f, 320f, 180f, Alpha(Color.white, uiAlpha));
+            DrawTexture(skin.ScoreBox(0), 259f, 2f, 61f, 15f, Alpha(Color.white, uiAlpha));
 
             int score = (int)state.Score;
             if (score != cachedScore)
@@ -78,23 +84,26 @@ namespace InfinityCreating.View
             if (credits.Valid)
             {
                 float width = credits.Measure(scoreText);
-                DrawText(credits, scoreText, 290f - width * 0.5f, 1f, Color.white);
+                DrawText(credits, scoreText, 290f - width * 0.5f, 1f,
+                    Alpha(Color.white, uiAlpha));
             }
 
-            DrawSongLine(state);
+            DrawSongLine(state, uiAlpha);
             DrawTexture(skin.DifficultyBadge(state.DifficultyBadge),
-                274f, 167f, 44f, 11f, Color.white);
-            DrawTexture(skin.LevelLabel(), 277f, 170f, 20f, 5f, Color.white);
+                274f, 167f, 44f, 11f, Alpha(Color.white, uiAlpha));
+            DrawTexture(skin.LevelLabel(), 277f, 170f, 20f, 5f,
+                Alpha(Color.white, uiAlpha));
             DrawTexture(skin.DifficultyNumber(state.DifficultyNumberFrame),
-                300f, 169f, 14f, 6f, Color.white);
+                300f, 169f, 14f, 6f, Alpha(Color.white, uiAlpha));
             if (state.Autoplay)
-                DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f, Color.white);
+                DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f,
+                    Alpha(Color.white, uiAlpha));
 
-            DrawJudgement(state);
+            if (!state.HideCombo) DrawJudgement(state, uiAlpha);
             HideFrom(used);
         }
 
-        void DrawSongLine(in HudState state)
+        void DrawSongLine(in HudState state, float uiAlpha)
         {
             if (!body.Valid) return;
             string name = state.Title ?? string.Empty;
@@ -103,15 +112,16 @@ namespace InfinityCreating.View
             const float y = 166f;
             const float maxWidth = 300f;
             DrawGradient(body, name, 3f, y,
-                new Color32(0xFF, 0x00, 0x6E, 0xFF),
-                new Color32(0xD8, 0x00, 0xFF, 0xFF), maxWidth);
-            DrawGradient(body, "/", 3f + nameWidth + 2f, y, Color.white, Color.white, maxWidth);
+                Alpha(new Color32(0xFF, 0x00, 0x6E, 0xFF), uiAlpha),
+                Alpha(new Color32(0xD8, 0x00, 0xFF, 0xFF), uiAlpha), maxWidth);
+            DrawGradient(body, "/", 3f + nameWidth + 2f, y,
+                Alpha(Color.white, uiAlpha), Alpha(Color.white, uiAlpha), maxWidth);
             DrawGradient(body, artist, 3f + nameWidth + 8f, y,
-                new Color32(0xB2, 0x00, 0xFF, 0xFF),
-                new Color32(0x1F, 0x1F, 0xFF, 0xFF), maxWidth);
+                Alpha(new Color32(0xB2, 0x00, 0xFF, 0xFF), uiAlpha),
+                Alpha(new Color32(0x1F, 0x1F, 0xFF, 0xFF), uiAlpha), maxWidth);
         }
 
-        void DrawJudgement(in HudState state)
+        void DrawJudgement(in HudState state, float uiAlpha)
         {
             if (state.Judge < 0) return;
             float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(state.JudgeAgeMs / 500.0));
@@ -120,7 +130,7 @@ namespace InfinityCreating.View
                 float w = state.JudgeTexture.width * pop;
                 float h = state.JudgeTexture.height * pop;
                 DrawTexture(state.JudgeTexture, 160f - w * 0.5f, 28f - h * 0.5f,
-                    w, h, Color.white);
+                    w, h, Alpha(Color.white, uiAlpha));
             }
 
             if (state.Combo <= 0 || skin == null) return;
@@ -139,8 +149,14 @@ namespace InfinityCreating.View
                 Texture2D texture = skin.ComboGlyph(comboText[i]);
                 if (texture == null) continue;
                 DrawTexture(texture, x + i * ComboAdvance - 10f, inkTop - 8f,
-                    32f, 32f, Color.white);
+                    32f, 32f, Alpha(Color.white, uiAlpha));
             }
+        }
+
+        static Color Alpha(Color color, float alpha)
+        {
+            color.a *= alpha;
+            return color;
         }
 
         void DrawText(BitmapFont font, string text, float x, float top, Color tint)

@@ -24,6 +24,8 @@ namespace InfinityCreating.View
         public double TimingOffsetMs;
         public double VisualOffsetMs;
         public int Acrit, Crit, Great, Good, Miss, NoteCount;
+        public float UiAlpha;
+        public bool HideCombo;
 
         /// <summary>Judgement index 0..4 (-1 = none), how long ago it happened, and its art (may be null).</summary>
         public int Judge;
@@ -90,8 +92,9 @@ namespace InfinityCreating.View
 
         public void Draw(in HudState s)
         {
+            if (s.UiAlpha <= 0f) return;
             DrawChrome(in s);      // 2024 HUD frame: score window, song line, difficulty badge
-            DrawJudgement(in s);   // combo + judgement word
+            if (!s.HideCombo) DrawJudgement(in s);
         }
 
         /// <summary>
@@ -103,8 +106,9 @@ namespace InfinityCreating.View
         {
             float g = Screen.height / 180f;
             float ox = (Screen.width - 320f * g) * 0.5f;
+            float ui = Mathf.Clamp01(s.UiAlpha);
 
-            GUI.color = Color.white;
+            GUI.color = new Color(1f, 1f, 1f, ui);
 
             var overlay = Skin != null ? Skin.HudOverlay() : null;
             if (overlay != null)
@@ -115,7 +119,7 @@ namespace InfinityCreating.View
             if (scoreBox != null)
                 GUI.DrawTexture(Grid(259f, 2f, 61f, 15f, g, ox), scoreBox, ScaleMode.StretchToFill, true);
 
-            GUI.color = Color.white;
+            GUI.color = new Color(1f, 1f, 1f, ui);
             EnsureFonts();
             int scoreValue = (int)s.Score;
             if (scoreValue != cachedScore)
@@ -125,7 +129,8 @@ namespace InfinityCreating.View
             }
             if (credits.Valid)
             {
-                credits.Draw(scoreText, 290f - credits.Measure(scoreText) * 0.5f, 1f, g, Color.white, ox);
+                credits.Draw(scoreText, 290f - credits.Measure(scoreText) * 0.5f, 1f, g,
+                    new Color(1f, 1f, 1f, ui), ox);
             }
             else
             {
@@ -151,11 +156,14 @@ namespace InfinityCreating.View
                 float nameW = body.Measure(name);
                 float maxW = 300f;
                 const float songY = 166f;   // glyph box top; the ink lands on the info bar
-                body.DrawGradient(name, 3f, songY, g, new Color32(0xFF, 0x00, 0x6E, 0xFF),
-                    new Color32(0xD8, 0x00, 0xFF, 0xFF), ox, maxW);
-                body.DrawGradient("/", 3f + nameW + 2f, songY, g, Color.white, Color.white, ox, maxW);
-                body.DrawGradient(artist, 3f + nameW + 8f, songY, g, new Color32(0xB2, 0x00, 0xFF, 0xFF),
-                    new Color32(0x1F, 0x1F, 0xFF, 0xFF), ox, maxW);
+                body.DrawGradient(name, 3f, songY, g,
+                    new Color(1f, 0f, 0x6E / 255f, ui),
+                    new Color(0xD8 / 255f, 0f, 1f, ui), ox, maxW);
+                body.DrawGradient("/", 3f + nameW + 2f, songY, g,
+                    new Color(1f, 1f, 1f, ui), new Color(1f, 1f, 1f, ui), ox, maxW);
+                body.DrawGradient(artist, 3f + nameW + 8f, songY, g,
+                    new Color(0xB2 / 255f, 0f, 1f, ui),
+                    new Color(0x1F / 255f, 0x1F / 255f, 1f, ui), ox, maxW);
             }
             else
             {
@@ -163,10 +171,10 @@ namespace InfinityCreating.View
                     TextAnchor.MiddleLeft, FontStyle.Bold);
                 GUI.Label(Grid(3f, 165f, 264f, 13f, g, ox), bottomInfoText, st);
             }
-            GUI.color = Color.white;
+            GUI.color = new Color(1f, 1f, 1f, ui);
 
             // ---- bottom right: difficulty ribbon + "Level" + numerals
-            GUI.color = Color.white;
+            GUI.color = new Color(1f, 1f, 1f, ui);
             var badge = Skin != null ? Skin.DifficultyBadge(s.DifficultyBadge) : null;
             if (badge != null)
                 GUI.DrawTexture(Grid(274f, 167f, 44f, 11f, g, ox), badge, ScaleMode.StretchToFill, true);
@@ -187,7 +195,7 @@ namespace InfinityCreating.View
                     GUI.DrawTexture(Grid(311f, 32f, 7f, 13f, g, ox), fc, ScaleMode.StretchToFill, true);
             }
 
-            GUI.color = Color.white;
+            GUI.color = new Color(1f, 1f, 1f, ui);
         }
 
         /// <summary>
@@ -203,6 +211,7 @@ namespace InfinityCreating.View
             // everything below is expressed in the game's 320x180 GUI units and converted once here
             float g = Screen.height / 180f;                       // one original pixel in screen px
             float ox = (Screen.width - 320f * g) * 0.5f;          // playfield origin (letterboxed)
+            float ui = Mathf.Clamp01(s.UiAlpha);
 
             // ---- judgement art, centred at (160, 28); pops 1.125 -> 1 over 0.5s
             float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(s.JudgeAgeMs / 500.0));
@@ -210,13 +219,13 @@ namespace InfinityCreating.View
             {
                 float w = s.JudgeTexture.width * pop;
                 float h = s.JudgeTexture.height * pop;
-                GUI.color = Color.white;
+                GUI.color = new Color(1f, 1f, 1f, ui);
                 GUI.DrawTexture(Grid(160f - w * 0.5f, 28f - h * 0.5f, w, h, g, ox), s.JudgeTexture,
                     ScaleMode.StretchToFill, true);
             }
             else
             {
-                GUI.color = JudgeColor(s.Judge, 1f);
+                GUI.color = JudgeColor(s.Judge, ui);
                 var style = FallbackStyle(ref judgeFallback, Mathf.RoundToInt(9f * g),
                     TextAnchor.MiddleCenter, FontStyle.Bold);
                 GUI.Label(Grid(0f, 20f, 320f, 16f, g, ox), JudgeText(s.Judge), style);
@@ -243,7 +252,7 @@ namespace InfinityCreating.View
                 float x0 = 160f - total * 0.5f;
                 float y0 = 6f + bounce;                            // ink top (4 = 8 - 4, tuned against the original)
 
-                GUI.color = Color.white;
+                GUI.color = new Color(1f, 1f, 1f, ui);
                 for (int i = 0; i < text.Length; i++)
                 {
                     var tex = Skin.ComboGlyph(text[i]);

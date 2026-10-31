@@ -445,7 +445,10 @@ namespace InfinityCreating
             if (judge >= 0 && judge < 4)
             {
                 float halfWidth = hud.ComboHalfWidth(hit.ComboAfter);
-                if (halfWidth > 0f) view.HitFx?.EmitComboDust(halfWidth, t);
+                bool hideCombo = app.Vsm != null &&
+                    app.Vsm.ValueAt("hide_combo", t, 0.0) != 0.0;
+                if (halfWidth > 0f && !hideCombo)
+                    view.HitFx?.EmitComboDust(halfWidth, t, app.Vsm != null && app.Vsm.HasProxyEvents);
             }
         }
 
@@ -553,6 +556,7 @@ namespace InfinityCreating
         void UpdateActiveFrameRate()
         {
             QualitySettings.vSyncCount = settings.VSync ? 1 : 0;
+            QualitySettings.maxQueuedFrames = settings.VSync ? 2 : 1;
             if (!hasFocus)
             {
                 Application.targetFrameRate = BackgroundFrameRate;
@@ -671,12 +675,17 @@ namespace InfinityCreating
                     {
                         if (proxyComposite.Active)
                         {
-                            proxyComposite.Draw();
-                            hud.Draw(BuildHud());
+                            if (Event.current.type == EventType.Repaint)
+                            {
+                                proxyComposite.Draw();
+                                view.HitFx?.DrawFixedComboDust();
+                                hud.Draw(BuildHud());
+                            }
                         }
                         else if (!hudWorld.HasArt)
                         {
-                            hud.Draw(BuildHud());
+                            if (Event.current.type == EventType.Repaint)
+                                hud.Draw(BuildHud());
                         }
                     }
                     else
@@ -768,6 +777,11 @@ namespace InfinityCreating
                 NoteSpeed = (int)view.NoteSpeed,
                 TimingOffsetMs = settings.TimingOffsetMs,
                 VisualOffsetMs = settings.VisualOffsetMs,
+                UiAlpha = app.Vsm != null
+                    ? (float)Math.Clamp(app.Vsm.ValueAt("uialpha", app.VisualTimeMs, 1.0), 0.0, 1.0)
+                    : 1f,
+                HideCombo = app.Vsm != null &&
+                    app.Vsm.ValueAt("hide_combo", app.VisualTimeMs, 0.0) != 0.0,
             };
 
             if (app.Session != null && app.Chart != null)
