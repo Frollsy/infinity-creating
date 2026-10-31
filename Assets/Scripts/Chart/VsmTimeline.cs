@@ -43,6 +43,8 @@ namespace InfinityCreating
         readonly List<BpmPoint> bpm = new List<BpmPoint>();
         readonly Dictionary<string, List<VsmEvent>> tracks =
             new Dictionary<string, List<VsmEvent>>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<int, Dictionary<string, List<VsmEvent>>> proxyTracks =
+            new Dictionary<int, Dictionary<string, List<VsmEvent>>>();
         double scrollSpeedDefault = 1.2;
 
         public readonly List<VsmEvent> Events = new List<VsmEvent>();
@@ -54,6 +56,7 @@ namespace InfinityCreating
         public readonly List<string> CompatibilityWarnings = new List<string>();
         public string ObjectName { get; private set; } = string.Empty;
         public int ProxyCount { get; private set; }
+        public bool HasProxyEvents { get; private set; }
         public string Path { get; private set; }
 
         public static VsmTimeline Empty(VscChart chart, double initialBpm, double noteSpeed = 1.0)
@@ -200,6 +203,22 @@ namespace InfinityCreating
             return low == 0 ? fallback : Evaluate(list[low - 1], timeMs);
         }
 
+        /// <summary>Evaluates one proxy instance field. Proxy 0 is drawn last and is therefore in front.</summary>
+        public double ProxyValueAt(string name, double timeMs, double fallback, int proxy)
+        {
+            if (!proxyTracks.TryGetValue(proxy, out var byName) ||
+                !byName.TryGetValue(name, out var list) || list.Count == 0)
+                return fallback;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (list[mid].StartMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            return low == 0 ? fallback : Evaluate(list[low - 1], timeMs);
+        }
+
         public double TimeAtBeat(double beat)
         {
             if (bpm.Count == 0) return beat * 500.0;
@@ -249,6 +268,23 @@ namespace InfinityCreating
                 e.StartMs = TimeAtBeat(e.Beat);
                 double bpmAtStart = BpmAtBeat(e.Beat);
                 e.DurationMs = e.DurationBeats * 60000.0 / bpmAtStart;
+                if (e.Proxy >= 0)
+                {
+                    HasProxyEvents = true;
+                    if (e.Proxy + 1 > ProxyCount) ProxyCount = e.Proxy + 1;
+                    if (!proxyTracks.TryGetValue(e.Proxy, out var byName))
+                    {
+                        byName = new Dictionary<string, List<VsmEvent>>(StringComparer.OrdinalIgnoreCase);
+                        proxyTracks.Add(e.Proxy, byName);
+                    }
+                    if (!byName.TryGetValue(e.Name, out var proxyList))
+                    {
+                        proxyList = new List<VsmEvent>();
+                        byName.Add(e.Name, proxyList);
+                    }
+                    proxyList.Add(e);
+                    continue;
+                }
                 if (e.Proxy != -1) continue;
                 if (e.Name.Equals("freeze", StringComparison.OrdinalIgnoreCase))
                 {
@@ -282,6 +318,25 @@ namespace InfinityCreating
                     double current = EvaluateList(list, i, e.StartMs, DefaultValue(e.Name));
                     e.ResolvedFrom = e.From == OriginalFrom ? current : e.From;
                     e.ResolvedTo = e.To == OriginalFrom ? current : e.To;
+                }
+            }
+            foreach (var proxy in proxyTracks.Values)
+            {
+                foreach (var pair in proxy)
+                {
+                    var list = pair.Value;
+                    list.Sort((a, b) =>
+                    {
+                        int byTime = a.StartMs.CompareTo(b.StartMs);
+                        return byTime != 0 ? byTime : a.Order.CompareTo(b.Order);
+                    });
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var e = list[i];
+                        double current = EvaluateList(list, i, e.StartMs, DefaultProxyValue(e.Name));
+                        e.ResolvedFrom = e.From == OriginalFrom ? current : e.From;
+                        e.ResolvedTo = e.To == OriginalFrom ? current : e.To;
+                    }
                 }
             }
 
@@ -364,6 +419,9 @@ namespace InfinityCreating
             if (name.Equals("plaudite_jacket", StringComparison.OrdinalIgnoreCase)) return 11.0;
             return 0.0;
         }
+
+        static double DefaultProxyValue(string name)
+            => Play.VsmProxyDefaults.Value(name);
 
         static VsmEvent InstantFreeze(VsmEvent source, double timeMs, double endpoint, int order)
         {

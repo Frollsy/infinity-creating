@@ -4,14 +4,9 @@ namespace InfinityCreating.View
     /// Seam for the gimmick layer (docs/GIMMICK.md, docs/ARCHITECTURE.md A5).
     ///
     /// The original renders the playfield into a frame, then re-draws crops of that frame with a
-    /// matrix + sine/clip shader (the "proxy" system). Implementing that needs a capture step, so
-    /// for now this is an interface only: <see cref="NullGimmickLayer"/> reports "inactive" and the
-    /// playfield draws straight to the screen exactly as before.
-    ///
-    /// When the gmk milestone starts, the implementation will:
-    ///   1. bind a RenderTexture of the 320x180 playfield,
-    ///   2. after the playfield pass, clear the layer to black and restore the margins,
-    ///   3. draw one quad per proxy using <c>Crop(i)</c> + <c>Transform(i)</c>.
+    /// matrix + sine/clip shader. <see cref="ProxyCompositeView"/> now provides the capture/crop/
+    /// affine/alpha implementation. Shader wave, skew/projective transforms and full UI capture
+    /// remain later proxy milestones.
     /// </summary>
     public interface IGimmickLayer
     {

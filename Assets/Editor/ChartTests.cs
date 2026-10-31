@@ -106,6 +106,7 @@ namespace InfinityCreating.EditorTools
             }
 
             CheckGimmickCrop(sb);
+            CheckGimmickProxySampling(sb);
             CheckRenderPriority(sb);
             CheckMineJudgement(sb);
             CheckHoldJudgement(sb);
@@ -1838,6 +1839,41 @@ namespace InfinityCreating.EditorTools
             if (slice.IncludesUi) { fail++; sb.AppendLine("CROP 24px slice must not include UI"); }
 
             sb.AppendLine("gimmick crop checks failed=" + fail);
+        }
+
+        static void CheckGimmickProxySampling(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!proxies:2\n" +
+                "0,2,linear,_,10,prx,0\n" +
+                "0,2,linear,_,1.5,przm,0\n" +
+                "0,0,linear,_,0.5,pra,0\n" +
+                "0,0,linear,_,113,prcl,0\n" +
+                "0,0,linear,_,208,prcr,0\n" +
+                "0,0,linear,_,90,prrz,0\n" +
+                "0,0,linear,1,1,pra,1\n", chart, 120);
+            var proxies = Play.GimmickProxySampler.Sample(timeline, 500, true);
+            bool tracksOk = timeline.HasProxyEvents && timeline.ProxyCount == 2
+                && Math.Abs(timeline.ProxyValueAt("prx", 500, 0, 0) - 5) < 1e-6
+                && Math.Abs(timeline.ProxyValueAt("przm", 500, 1, 0) - 1.25) < 1e-6
+                && Math.Abs(timeline.ProxyValueAt("przm", 0, 1, 1) - 1) < 1e-6;
+            var first = proxies.Count == 2 ? proxies[0] : null;
+            var second = proxies.Count == 2 ? proxies[1] : null;
+            bool samplingOk = first != null && first.Renderable
+                && Math.Abs(first.Transform.OffsetX - 5) < 1e-4
+                && Math.Abs(first.Transform.ScaleX - 1.25) < 1e-4
+                && Math.Abs(first.Transform.RotationDeg - 90) < 1e-4
+                && Math.Abs(first.Transform.Alpha - 0.5) < 1e-4
+                && Math.Abs(first.Crop.Left - 113) < 1e-4
+                && Math.Abs(first.Crop.Right - 208) < 1e-4
+                && second != null && second.Renderable
+                && Math.Abs(second.Transform.Alpha - 1) < 1e-4;
+            if (!tracksOk || !samplingOk) fail++;
+            sb.AppendLine($"GIMMICK PROXY tracks={tracksOk} sampling={samplingOk} count={proxies.Count}");
+            sb.AppendLine("gimmick proxy checks failed=" + fail);
         }
 
         static void CheckRenderPriority(StringBuilder sb)

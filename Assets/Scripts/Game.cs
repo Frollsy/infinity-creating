@@ -56,6 +56,7 @@ namespace InfinityCreating
         PlayfieldView view;
         BackgroundParticleView backgroundParticles;
         GimmickImageView gimmickImages;
+        ProxyCompositeView proxyComposite;
         SkinProvider skin;
         Camera cam;
         readonly HudView hud = new HudView();
@@ -127,6 +128,8 @@ namespace InfinityCreating
             view.HitFx = new HitParticles(transform, sparkFrames, dustFrames);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
             gimmickImages = new GimmickImageView(transform, skin);
+            proxyComposite = new ProxyCompositeView();
+            view.Gimmicks = proxyComposite;
 
             string chartsRoot = ResolveChartsRoot(customSongsRoot);
 
@@ -360,10 +363,15 @@ namespace InfinityCreating
 
             // the playfield only exists while a chart is on screen
             bool inPlay = app.State == App.AppState.Play;
+            bool proxyAllowed = inPlay && !audioLoading && app.IsRunning;
+            bool proxyActive = proxyComposite.BeginFrame(app.Vsm, app.VisualTimeMs,
+                string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
+                    StringComparison.OrdinalIgnoreCase), proxyAllowed);
+            cam.targetTexture = proxyActive ? proxyComposite.CaptureTexture : null;
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
             gimmickImages.SetVisible(inPlay);
-            bool showHud = inPlay && !audioLoading && app.IsRunning;
+            bool showHud = inPlay && !audioLoading && app.IsRunning && !proxyActive;
             hudWorld.SetVisible(showHud);
             if (showHud) hudWorld.Render(BuildHud());
             if (inPlay)
@@ -518,6 +526,16 @@ namespace InfinityCreating
             Application.targetFrameRate = BackgroundFrameRate;
         }
 
+        void OnDisable()
+        {
+            if (cam != null) cam.targetTexture = null;
+        }
+
+        void OnDestroy()
+        {
+            proxyComposite?.Dispose();
+        }
+
         void OnApplicationPause(bool paused)
         {
             if (paused)
@@ -553,6 +571,7 @@ namespace InfinityCreating
             backgroundParticles?.Clear();
             backgroundParticles?.ConfigureJacket(app.JacketCatalog, app.Vsm, app.ChartStartMs);
             gimmickImages?.SetCatalog(app.Vsp);
+            proxyComposite?.Clear();
             lastPlayedFolder = song.FolderRel;
             lastPlayedDifficulty = difficulty;
             SaveSettings();
@@ -650,7 +669,15 @@ namespace InfinityCreating
                     // only as the no-art/placeholder fallback. Pause always replaces it.
                     if (app.IsRunning)
                     {
-                        if (!hudWorld.HasArt) hud.Draw(BuildHud());
+                        if (proxyComposite.Active)
+                        {
+                            proxyComposite.Draw();
+                            hud.Draw(BuildHud());
+                        }
+                        else if (!hudWorld.HasArt)
+                        {
+                            hud.Draw(BuildHud());
+                        }
                     }
                     else
                     {
