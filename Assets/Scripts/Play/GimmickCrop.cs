@@ -82,6 +82,7 @@ namespace InfinityCreating.Play
         public float ScaleY;
         public float RotationDeg;
         public float SkewX;
+        public float SkewY;
         public float Alpha;
 
         /// <summary>Sine shader: amplitude in pixels, period in pixels of the source quad.</summary>

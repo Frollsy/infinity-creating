@@ -78,36 +78,29 @@ namespace InfinityCreating.View
         {
             var crop = proxy.Crop;
             var transform = proxy.Transform;
-            float sourceCenterX = (crop.Left + crop.Right) * 0.5f;
-            float sourceCenterY = (crop.Top + crop.Bottom) * 0.5f;
-            float pivotX = CenterX + transform.OffsetX;
-            float pivotY = CenterY + transform.OffsetY;
-            float destCenterX = pivotX + (sourceCenterX - CenterX) * transform.ScaleX;
-            float destCenterY = pivotY + (sourceCenterY - CenterY) * transform.ScaleY;
-            float destWidth = crop.Width * Math.Abs(transform.ScaleX);
-            float destHeight = crop.Height * Math.Abs(transform.ScaleY);
-            if (destWidth <= 0.0001f || destHeight <= 0.0001f) return;
+            if (crop.Width <= 0.0001f || crop.Height <= 0.0001f) return;
 
+            float baseLeft = 113f - transform.WaveAmpX;
+            float destinationLeft = crop.Left - baseLeft;
+            var screen = Matrix4x4.Translate(new Vector3(originX, 0f, 0f))
+                * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            var translation = Matrix4x4.Translate(new Vector3(
+                CenterX + transform.OffsetX, CenterY + transform.OffsetY, 0f));
+            var skew = Matrix4x4.identity;
+            skew.m01 = -transform.SkewX;
+            skew.m10 = -transform.SkewY;
+            var rotation = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f,
+                -transform.RotationDeg));
+            var scaleMatrix = Matrix4x4.Scale(new Vector3(
+                transform.ScaleX, transform.ScaleY, 1f));
+            var origin = Matrix4x4.Translate(new Vector3(-47f, -82f, 0f));
             var oldMatrix = GUI.matrix;
-            GUIUtility.RotateAroundPivot(transform.RotationDeg,
-                new Vector2(originX + pivotX * scale, pivotY * scale));
+            GUI.matrix = screen * translation * skew * rotation * scaleMatrix * origin;
             var uv = new Rect(crop.Left / 320f, 1f - crop.Bottom / 180f,
                 crop.Width / 320f, crop.Height / 180f);
-            if (transform.ScaleX < 0f)
-            {
-                uv.x += uv.width;
-                uv.width = -uv.width;
-            }
-            if (transform.ScaleY < 0f)
-            {
-                uv.y += uv.height;
-                uv.height = -uv.height;
-            }
-            DrawRegion(destCenterX - destWidth * 0.5f,
-                destCenterY - destHeight * 0.5f,
-                destWidth, destHeight,
+            DrawLogicalRegion(destinationLeft, crop.Top, crop.Width, crop.Height,
                 new Color(1f, 1f, 1f, Mathf.Clamp01(transform.Alpha)),
-                scale, originX, uv);
+                uv);
             GUI.matrix = oldMatrix;
         }
 
@@ -119,6 +112,13 @@ namespace InfinityCreating.View
             Rect texCoords = uv ?? new Rect(x / 320f, 1f - (y + height) / 180f,
                 width / 320f, height / 180f);
             GUI.DrawTextureWithTexCoords(dest, capture, texCoords, true);
+        }
+
+        void DrawLogicalRegion(float x, float y, float width, float height, Color tint,
+            Rect uv)
+        {
+            GUI.color = tint;
+            GUI.DrawTextureWithTexCoords(new Rect(x, y, width, height), capture, uv, true);
         }
 
         void EnsureCaptureTexture()

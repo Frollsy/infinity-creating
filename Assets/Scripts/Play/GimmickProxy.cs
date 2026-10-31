@@ -48,6 +48,7 @@ namespace InfinityCreating.Play
                     ScaleY = (float)sy,
                     RotationDeg = (float)angle,
                     SkewX = (float)M("prsx"),
+                    SkewY = custom ? (float)M("prsy") : 0f,
                     Alpha = (float)alpha,
                     WaveAmpX = (float)M("shxa"),
                     WaveAmpY = (float)M("shya"),
