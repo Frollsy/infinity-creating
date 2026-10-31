@@ -780,6 +780,7 @@ namespace InfinityCreating
                 UiAlpha = app.Vsm != null
                     ? (float)Math.Clamp(app.Vsm.ValueAt("uialpha", app.VisualTimeMs, 1.0), 0.0, 1.0)
                     : 1f,
+                ComboAlpha = 1f,
                 HideCombo = app.Vsm != null &&
                     app.Vsm.ValueAt("hide_combo", app.VisualTimeMs, 0.0) != 0.0,
             };

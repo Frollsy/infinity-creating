@@ -25,6 +25,7 @@ namespace InfinityCreating.View
         public double VisualOffsetMs;
         public int Acrit, Crit, Great, Good, Miss, NoteCount;
         public float UiAlpha;
+        public float ComboAlpha;
         public bool HideCombo;
 
         /// <summary>Judgement index 0..4 (-1 = none), how long ago it happened, and its art (may be null).</summary>
@@ -92,8 +93,7 @@ namespace InfinityCreating.View
 
         public void Draw(in HudState s)
         {
-            if (s.UiAlpha <= 0f) return;
-            DrawChrome(in s);      // 2024 HUD frame: score window, song line, difficulty badge
+            if (s.UiAlpha > 0f) DrawChrome(in s);
             if (!s.HideCombo) DrawJudgement(in s);
         }
 
@@ -211,7 +211,7 @@ namespace InfinityCreating.View
             // everything below is expressed in the game's 320x180 GUI units and converted once here
             float g = Screen.height / 180f;                       // one original pixel in screen px
             float ox = (Screen.width - 320f * g) * 0.5f;          // playfield origin (letterboxed)
-            float ui = Mathf.Clamp01(s.UiAlpha);
+            float ui = Mathf.Clamp01(s.ComboAlpha);
 
             // ---- judgement art, centred at (160, 28); pops 1.125 -> 1 over 0.5s
             float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(s.JudgeAgeMs / 500.0));

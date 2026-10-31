@@ -66,12 +66,18 @@ namespace InfinityCreating.View
             used = 0;
             if (!visible || overlay == null) return;
             float uiAlpha = Mathf.Clamp01(state.UiAlpha);
-            if (uiAlpha <= 0f)
+            if (uiAlpha > 0f)
             {
-                HideFrom(0);
-                return;
+                DrawChrome(state, uiAlpha);
             }
 
+            if (!state.HideCombo)
+                DrawJudgement(state, Mathf.Clamp01(state.ComboAlpha));
+            HideFrom(used);
+        }
+
+        void DrawChrome(in HudState state, float uiAlpha)
+        {
             DrawTexture(overlay, 0f, 0f, 320f, 180f, Alpha(Color.white, uiAlpha));
             DrawTexture(skin.ScoreBox(0), 259f, 2f, 61f, 15f, Alpha(Color.white, uiAlpha));
 
@@ -99,8 +105,6 @@ namespace InfinityCreating.View
                 DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f,
                     Alpha(Color.white, uiAlpha));
 
-            if (!state.HideCombo) DrawJudgement(state, uiAlpha);
-            HideFrom(used);
         }
 
         void DrawSongLine(in HudState state, float uiAlpha)
