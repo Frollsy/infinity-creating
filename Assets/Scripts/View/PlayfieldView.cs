@@ -10,7 +10,8 @@ namespace InfinityCreating.View
     ///
     /// Layout (matches the GML lane table):
     ///   key lanes   x = 126, 149, 172, 195   (spacing 23)
-    ///   bumpers     x = 137.5, 160.5, 183.5  (on the seams; L is hit by lane 1 or 2, R by 3 or 4)
+    ///   bumpers     x = 137, 160, 183  (original integer centers; L is hit by lane 1 or 2,
+    ///                                     R by lane 3 or 4)
     ///   judge line  y = 144
     /// </summary>
     public sealed class PlayfieldView
@@ -84,6 +85,9 @@ namespace InfinityCreating.View
         readonly List<RenderNote> notes = new List<RenderNote>();
         Play.PlaySession session;
         int firstVisibleNote;
+        int stableLane;
+        int stableNoteIndex;
+        int stablePart;
 
         // ------------------------------------------------------------------ init
         public void Init(Transform parent, SkinProvider skinProvider)
@@ -245,12 +249,17 @@ namespace InfinityCreating.View
             notes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
         }
 
-        /// <summary>Key lanes at 126 + 23*lane; bumpers on the seams between them.</summary>
-        double XOf(int lane)
+        /// <summary>
+        /// Original cc_Create_0 lane positions: keys 126/149/172/195 and bumpers 137/160/183.
+        /// Bumper positions are integer pixels, not half-pixel seam coordinates.
+        /// </summary>
+        public static double BaseLaneX(int lane)
         {
             if (lane < 4) return 126 + LaneWidth * lane;
-            return 126 + LaneWidth * ((lane - 4) + 0.5);
+            return 137 + LaneWidth * (lane - 4);
         }
+
+        double XOf(int lane) => BaseLaneX(lane);
 
         /// <summary>Lane centre in playfield x, for callers that emit effects (e.g. hit particles).</summary>
         public float LaneX(int lane) => (float)XOf(lane);
@@ -296,6 +305,9 @@ namespace InfinityCreating.View
                 var n = notes[i];
                 if (!IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) continue;
                 if (n.Ms > motion.DrawUntilMs) break;
+                stableLane = n.Lane;
+                stableNoteIndex = n.IndexInLane;
+                stablePart = 0;
 
                 double distance = n.Ms - scrollTimeMs;
                 if (distance > futureDistance) break;
@@ -518,7 +530,7 @@ namespace InfinityCreating.View
             if (sr == null) return;
             sr.sprite = whiteSprite;
             sr.color = color;
-            sr.transform.position = new Vector3(x, y, 0);
+            sr.transform.position = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(w, h, 1f);
             sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
             sr.sortingOrder = order;
@@ -532,7 +544,7 @@ namespace InfinityCreating.View
             if (sr == null) return;
             sr.sprite = sp;
             sr.color = tint ?? Color.white;
-            sr.transform.position = new Vector3(x, y, 0);
+            sr.transform.position = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
             sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
             sr.sortingOrder = order;
@@ -555,6 +567,9 @@ namespace InfinityCreating.View
             sr.transform.localRotation = Quaternion.identity;
             return sr;
         }
+
+        float NextStableDepth()
+            => RenderPriority.StableNoteDepth(stableLane, stableNoteIndex, stablePart++);
 
         /// <summary>Hides sprites that were not used this frame.</summary>
         public void EndFrame()

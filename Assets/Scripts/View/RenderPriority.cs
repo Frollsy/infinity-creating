@@ -33,6 +33,17 @@ namespace InfinityCreating.View
 
         public static int Hold(bool pressed) => pressed ? PressedHold : Note;
 
+        /// <summary>
+        /// Stable order inside one global priority band. The original loops lanes 0..6 and notes
+        /// from nextNote upward, then draws Hold body/head/tail in that order. Unity needs distinct
+        /// z values for equal sortingOrder or overlapping renderers can flicker.
+        /// </summary>
+        public static float StableNoteDepth(int lane, int noteIndex, int part)
+        {
+            return -lane * 0.001f - (noteIndex % 100000) * 0.0000001f
+                - (part % 8) * 0.00000001f;
+        }
+
         public static int ClampVsp(double priority)
         {
             if (priority <= short.MinValue) return short.MinValue;

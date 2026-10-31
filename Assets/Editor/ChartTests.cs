@@ -1884,10 +1884,21 @@ namespace InfinityCreating.EditorTools
                 && View.RenderPriority.ClampVsp(-15999) == -15999
                 && View.RenderPriority.ClampVsp(15999) == 15999
                 && View.RenderPriority.ClampVsp(50.4) == 50;
-            if (!ordered || !vspLayers || !holds || !clamps) fail++;
+            bool lanes = Math.Abs(View.PlayfieldView.BaseLaneX(0) - 126) < 1e-9
+                && Math.Abs(View.PlayfieldView.BaseLaneX(3) - 195) < 1e-9
+                && Math.Abs(View.PlayfieldView.BaseLaneX(4) - 137) < 1e-9
+                && Math.Abs(View.PlayfieldView.BaseLaneX(5) - 160) < 1e-9
+                && Math.Abs(View.PlayfieldView.BaseLaneX(6) - 183) < 1e-9;
+            bool stableDepth = View.RenderPriority.StableNoteDepth(0, 1, 0)
+                                   < View.RenderPriority.StableNoteDepth(0, 0, 0)
+                && View.RenderPriority.StableNoteDepth(1, 0, 0)
+                                   < View.RenderPriority.StableNoteDepth(0, 0, 0)
+                && View.RenderPriority.StableNoteDepth(0, 0, 2)
+                                   < View.RenderPriority.StableNoteDepth(0, 0, 0);
+            if (!ordered || !vspLayers || !holds || !clamps || !lanes || !stableDepth) fail++;
 
             sb.AppendLine($"RENDER PRIORITY ordered={ordered} vsp={vspLayers} "
-                          + $"holds={holds} clamp={clamps}");
+                          + $"holds={holds} clamp={clamps} lanes={lanes} stable={stableDepth}");
             sb.AppendLine("render priority checks failed=" + fail);
         }
 
