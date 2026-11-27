@@ -5,8 +5,8 @@ namespace InfinityCreating.View
     ///
     /// The original renders the playfield into a frame, then re-draws crops of that frame with a
     /// matrix + sine/clip shader. <see cref="ProxyCompositeView"/> now provides the capture/crop/
-    /// affine/alpha implementation. Shader wave, skew/projective transforms and full UI capture
-    /// remain later proxy milestones.
+    /// affine/alpha and full-surface mask implementation. Shader wave, projective transforms and
+    /// full UI capture remain later proxy milestones.
     /// </summary>
     public interface IGimmickLayer
     {

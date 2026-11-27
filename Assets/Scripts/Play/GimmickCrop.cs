@@ -19,11 +19,25 @@ namespace InfinityCreating.Play
         public float Right;
         public float Bottom;
 
+        /// <summary>Signed source width exactly as written by prcl/prcr.</summary>
         public float Width => Right - Left;
+        public float AbsWidth => Math.Abs(Width);
         public float Height => Bottom - Top;
+        public float SourceLeft => Math.Min(Left, Right);
+        public float SourceRight => Math.Max(Left, Right);
 
         /// <summary>True when the window reaches past the lane strip, i.e. it will carry the side UI.</summary>
-        public bool IncludesUi => Left < 113f || Right > 208f;
+        public bool IncludesUi => SourceLeft < 113f || SourceRight > 208f;
+
+        /// <summary>
+        /// Destination start after normalizing a signed source rectangle. The original surface
+        /// draw presents the sampled region upright, so no extra mirror is applied.
+        /// </summary>
+        public float DestinationLeft(float originLeft)
+        {
+            float anchor = Left - originLeft;
+            return Math.Min(anchor, anchor + Width);
+        }
 
         /// <summary>The lane strip: 4 lanes plus the wave margin, 0..165 vertically.</summary>
         public static GimmickCrop LaneStrip(double waveAmpX)
@@ -40,8 +54,8 @@ namespace InfinityCreating.Play
 
         /// <summary>
         /// Reproduces <c>obj_base_gimmick_Draw_64</c>: start from the lane strip, then — if either
-        /// prcl or prcr was written — use both values as-is (the unset one keeps its 0.35 sentinel),
-        /// and normalise a negative width by swapping the edges.
+        /// prcl or prcr was written — use both values as-is. The unset edge keeps its 0.35
+        /// sentinel, so setting only prcl intentionally produces a negative source width.
         /// </summary>
         public static GimmickCrop FromMods(double prcl, double prcr, double waveAmpX = 0.0,
             double clipTop = 0.08, double clipBottom = 0.0)
@@ -52,7 +66,6 @@ namespace InfinityCreating.Play
             {
                 crop.Left = (float)prcl;
                 crop.Right = (float)prcr;
-                if (crop.Right < crop.Left) (crop.Left, crop.Right) = (crop.Right, crop.Left);
             }
 
             // prct / prcb are 0..1 fractions of the screen height, and are only applied when changed
@@ -83,11 +96,17 @@ namespace InfinityCreating.Play
         public float RotationDeg;
         public float SkewX;
         public float SkewY;
+        public float TrapezoidX;
+        public float TrapezoidY;
+        public float TrapezoidDistance;
+        public bool TrapezoidUsesAngles;
         public float Alpha;
 
         /// <summary>Sine shader: amplitude in pixels, period in pixels of the source quad.</summary>
         public float WaveAmpX;
         public float WaveAmpY;
+        public float WaveSpeedX;
+        public float WaveSpeedY;
         public float WavePeriodX;
         public float WavePeriodY;
 
@@ -100,6 +119,8 @@ namespace InfinityCreating.Play
             ScaleX = 1f,
             ScaleY = 1f,
             Alpha = 1f,
+            WaveSpeedX = 0.2f,
+            WaveSpeedY = 0.2f,
             WavePeriodX = 10f,
             WavePeriodY = 10f,
         };

@@ -9,6 +9,7 @@ namespace InfinityCreating.Play
         public int Index;
         public GimmickCrop Crop;
         public GimmickTransform Transform;
+        public GimmickMask Mask;
         public bool Renderable;
     }
 
@@ -19,14 +20,28 @@ namespace InfinityCreating.Play
     public static class GimmickProxySampler
     {
         public static IReadOnlyList<GimmickProxySnapshot> Sample(VsmTimeline timeline,
-            double timeMs, bool custom)
+            double timeMs, bool custom, bool newTrapezoidCalculation = false)
         {
             if (timeline == null || timeline.ProxyCount <= 0)
                 return Array.Empty<GimmickProxySnapshot>();
-
             var result = new GimmickProxySnapshot[timeline.ProxyCount];
+            SampleInto(timeline, timeMs, custom, result, newTrapezoidCalculation);
+            return result;
+        }
+
+        /// <summary>
+        /// Refills a per-chart proxy pool. Returns the number of valid entries at the start of
+        /// <paramref name="result"/>.
+        /// </summary>
+        public static int SampleInto(VsmTimeline timeline, double timeMs, bool custom,
+            GimmickProxySnapshot[] result, bool newTrapezoidCalculation = false)
+        {
+            if (timeline == null || timeline.ProxyCount <= 0 ||
+                result == null || result.Length == 0)
+                return 0;
+            int count = Math.Min(timeline.ProxyCount, result.Length);
             double rotationDirection = timeline.ValueAt("rotdir", timeMs, 1.0);
-            for (int proxy = 0; proxy < result.Length; proxy++)
+            for (int proxy = 0; proxy < count; proxy++)
             {
                 double M(string name) => timeline.ProxyValueAt(name, timeMs,
                     VsmProxyDefaults.Value(name), proxy);
@@ -49,9 +64,15 @@ namespace InfinityCreating.Play
                     RotationDeg = (float)angle,
                     SkewX = (float)M("prsx"),
                     SkewY = custom ? (float)M("prsy") : 0f,
+                    TrapezoidX = custom ? (float)M("prtrX") : 0f,
+                    TrapezoidY = custom ? (float)M("prtrY") : 0f,
+                    TrapezoidUsesAngles = custom && newTrapezoidCalculation,
+                    TrapezoidDistance = custom && newTrapezoidCalculation ? (float)M("prtrD") : 320f,
                     Alpha = (float)alpha,
                     WaveAmpX = (float)M("shxa"),
                     WaveAmpY = (float)M("shya"),
+                    WaveSpeedX = (float)M("shxs"),
+                    WaveSpeedY = (float)M("shys"),
                     WavePeriodX = (float)M("shxp"),
                     WavePeriodY = (float)M("shyp"),
                     ClipTop = (float)M("shct"),
@@ -66,15 +87,21 @@ namespace InfinityCreating.Play
                 bool finite = Finite(x) && Finite(y) && Finite(sx) && Finite(sy)
                     && Finite(angle) && Finite(alpha) && Finite(crop.Left) && Finite(crop.Right)
                     && Finite(crop.Top) && Finite(crop.Bottom);
-                result[proxy] = new GimmickProxySnapshot
-                {
-                    Index = proxy,
-                    Crop = crop,
-                    Transform = transform,
-                    Renderable = finite && alpha > 0.0 && crop.Width > 0f && crop.Height > 0f,
-                };
+                var snapshot = result[proxy] ??= new GimmickProxySnapshot();
+                snapshot.Index = proxy;
+                snapshot.Crop = crop;
+                snapshot.Transform = transform;
+                snapshot.Mask = new GimmickMask(
+                    transform.ClipLeft, transform.ClipRight,
+                    transform.ClipTop, transform.ClipBottom,
+                    transform.FeatherLeft, transform.FeatherRight,
+                    transform.FeatherTop, transform.FeatherBottom);
+                snapshot.Renderable = finite && alpha > 0.0
+                    && Math.Abs(sx) > 0.0001 && Math.Abs(sy) > 0.0001
+                    && crop.AbsWidth > 0f && crop.Height > 0f;
             }
-            return result;
+            GimmickMpfSampler.Apply(timeline, timeMs, result, count);
+            return count;
         }
 
         static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
@@ -85,7 +112,9 @@ namespace InfinityCreating.Play
     {
         public static double Value(string name)
         {
-            switch ((name ?? string.Empty).ToLowerInvariant())
+            if (string.Equals(name, "prtrD", StringComparison.OrdinalIgnoreCase))
+                return 320.0;
+            switch (name ?? string.Empty)
             {
                 case "przm":
                 case "przmb":

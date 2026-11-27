@@ -16,7 +16,10 @@ namespace InfinityCreating.View
         readonly SkinProvider skin;
         readonly Dictionary<VspImage, Entry> entries = new Dictionary<VspImage, Entry>();
         readonly List<UnityEngine.Object> ownedObjects = new List<UnityEngine.Object>();
+        ImageMotionSnapshot[] motionBuffer = Array.Empty<ImageMotionSnapshot>();
+        int motionCount;
         bool visible = true;
+        bool backgroundOnly;
 
         sealed class Entry
         {
@@ -39,6 +42,7 @@ namespace InfinityCreating.View
             Clear();
             skin?.ClearChartImageCache();
             if (catalog == null) return;
+            EnsureMotionBuffer(catalog.Images.Count);
 
             foreach (var image in catalog.Images)
             {
@@ -80,37 +84,67 @@ namespace InfinityCreating.View
             SetVisible(visible);
         }
 
+        /// <summary>Gameplay path: samples into a per-chart snapshot pool with no frame allocations.</summary>
+        public void Render(VsmTimeline timeline, VspCatalog catalog,
+            NoteMotionSnapshot noteMotion, double visualTimeMs)
+        {
+            motionCount = ImageMotionSampler.SampleInto(
+                timeline, catalog, noteMotion, visualTimeMs, motionBuffer);
+            ClearRenderers();
+            if (!visible) return;
+            for (int i = 0; i < motionCount; i++)
+                RenderSnapshot(motionBuffer[i], i);
+        }
+
         public void Render(IReadOnlyList<ImageMotionSnapshot> snapshots)
         {
-            foreach (var entry in entries.Values)
-                if (entry.Renderer != null) entry.Renderer.enabled = false;
+            ClearRenderers();
             if (!visible || snapshots == null) return;
 
             for (int i = 0; i < snapshots.Count; i++)
-            {
-                var image = snapshots[i];
-                if (!entries.TryGetValue(image.Image, out var entry) ||
-                    entry.Renderer == null || entry.Frames == null || entry.Frames.Length == 0)
-                    continue;
+                RenderSnapshot(snapshots[i], i);
+        }
 
-                float alpha = Mathf.Clamp01((float)image.Alpha);
-                if (alpha <= 0f) continue;
-                int frame = Mathf.Clamp(image.FrameIndex, 0, entry.Frames.Length - 1);
-                var transform = entry.Renderer.transform;
-                entry.Renderer.sprite = entry.Frames[frame];
-                entry.Renderer.color = new Color(image.Red / 255f, image.Green / 255f,
-                    image.Blue / 255f, alpha);
-                transform.localPosition = new Vector3(
-                    (float)image.X,
-                    (float)(180.0 - image.Y),
-                    -i * 0.0001f);
-                transform.localRotation = Quaternion.Euler(0f, 0f, (float)-image.Rotation);
-                transform.localScale = new Vector3(
-                    (float)(image.Width / Math.Max(1.0, image.FramePixelWidth)),
-                    (float)(image.Height / Math.Max(1.0, image.FramePixelHeight)),
-                    1f);
-                entry.Renderer.enabled = true;
-            }
+        void RenderSnapshot(ImageMotionSnapshot image, int order)
+        {
+            if (image == null ||
+                !entries.TryGetValue(image.Image, out var entry) ||
+                entry.Renderer == null || entry.Frames == null || entry.Frames.Length == 0)
+                return;
+            if (backgroundOnly && entry.Renderer.sortingOrder >= RenderPriority.Track)
+                return;
+
+            float alpha = Mathf.Clamp01((float)image.Alpha);
+            if (alpha <= 0f) return;
+            int frame = Mathf.Clamp(image.FrameIndex, 0, entry.Frames.Length - 1);
+            var transform = entry.Renderer.transform;
+            entry.Renderer.sprite = entry.Frames[frame];
+            entry.Renderer.color = new Color(image.Red / 255f, image.Green / 255f,
+                image.Blue / 255f, alpha);
+            transform.localPosition = new Vector3(
+                (float)image.X,
+                (float)(180.0 - image.Y),
+                -order * 0.0001f);
+            transform.localRotation = Quaternion.Euler(0f, 0f, (float)-image.Rotation);
+            transform.localScale = new Vector3(
+                (float)(image.Width / Math.Max(1.0, image.FramePixelWidth)),
+                (float)(image.Height / Math.Max(1.0, image.FramePixelHeight)),
+                1f);
+            entry.Renderer.enabled = true;
+        }
+
+        void ClearRenderers()
+        {
+            foreach (var entry in entries.Values)
+                if (entry.Renderer != null) entry.Renderer.enabled = false;
+        }
+
+        void EnsureMotionBuffer(int required)
+        {
+            if (motionBuffer.Length < required)
+                Array.Resize(ref motionBuffer, required);
+            for (int i = 0; i < required; i++)
+                motionBuffer[i] ??= new ImageMotionSnapshot();
         }
 
         public void SetVisible(bool value)
@@ -125,8 +159,23 @@ namespace InfinityCreating.View
             }
         }
 
+        /// <summary>
+        /// Filters the background-only camera pass. Images at or above the track priority are
+        /// gameplay content and must come from the proxy capture instead.
+        /// </summary>
+        public void SetBackgroundOnly(bool value)
+        {
+            backgroundOnly = value;
+            if (!value) return;
+            foreach (var entry in entries.Values)
+                if (entry.Renderer != null &&
+                    entry.Renderer.sortingOrder >= RenderPriority.Track)
+                    entry.Renderer.enabled = false;
+        }
+
         public void Clear()
         {
+            motionCount = 0;
             entries.Clear();
             for (int i = 0; i < ownedObjects.Count; i++)
             {
