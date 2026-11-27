@@ -1,8 +1,11 @@
 # Infinity/Creating — Vivid Stasis 自定义谱模拟器（Unity）
 
+Windows 1.0.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RELEASE-README.md)。
+
 读取 `Custom Songs` 里的 `.vsc` 自定义谱面并游玩：4 条主轨 + 左/中/右 bumper 轨，
 判定/连击/分数按原版规则实现（依据见 `../vividstasis-sim/JUDGEMENT.md`），
 渲染尽量 1:1 还原原版的 320×180 画面。
+目前的打算是使用1280x720画面
 
 ![gameplay](docs/hold-connected.jpg)
 
@@ -36,8 +39,6 @@
 | `A` | 切换自动播放（默认开） |
 | `Space` / `Esc` | 暂停 / 继续（暂停时显示 PAUSE 面板） |
 | `R` | 重开当前谱面（结算页也可直接再来一局） |
-| `←` `→` | 切歌（选曲页/游戏中都可用） |
-| `↑` `↓` | 切难度 |
 | `Q` | 退出对局回到选曲页 |
 | `Enter` | 选曲页开始游戏 |
 | `End` | 开发用：直接跳到结算页 |
@@ -63,15 +64,16 @@
 | `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
 | GMK 全局图层 | ✅ 轨道、按住 Hold、note、打击特效、背景粒子和 VSP 图片共用一套绘制优先级 |
 | Gameplay HUD 图层 | ✅ 分数、曲名、难度、combo 和判定字改为世界空间 SpriteRenderer；VSP `1001` 可覆盖 |
+| 谱面文本 | ✅ `<diff>_text_<id>.txt` 与旧版 `<diff>_text.txt`；beat 切换、特殊字符、每 ID 的位置/旋转/颜色/alpha/缩放/间距/宽度/对齐已接；文本进入 proxy capture，公共包无原版字体时使用系统字体 fallback |
 | 帧率 / 垂直同步 | ✅ 显示设置使用原版 FPS 档位和 VSync 开关，并持久化到存档 |
-| Legacy proxy | 🟡 已完成基础 RenderTexture 捕获、裁切、平移、缩放、旋转、alpha 和倒序合成；波形、斜切、投影与完整 UI 捕获待接 |
+| Legacy proxy | 🟡 已完成 RenderTexture 捕获、裁切、平移、缩放、旋转、alpha、mask/feather、sine、梯形投影、最终合成与后处理；后续继续补专项 native UI/粒子 |
 | 其它 VSM 演出 | 🟡 plaudite 专项粒子、`imgskew*` 仍未接；`.vsv` 使用恒等映射并告警 |
 | 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
 
 > 完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)；
 > 从 KuroakiGimmick 能移植什么见 [docs/PORT-KG.md](docs/PORT-KG.md)；
-> **接手开发请先读 [docs/HANDOFF-CODEX.md](docs/HANDOFF-CODEX.md)**；
+> **接手开发请先读 [docs/HANDOFF-2026-11-13.md](docs/HANDOFF-2026-11-13.md)**；
 > 分层、硬规则与重构计划见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（提交前请过一遍）。
 
 ## 结构
@@ -150,5 +152,6 @@ python tools\vsp_image_motion_oracle.py
 
 ## 下一步
 
-通用 NoteMotion、动态背景粒子和独立 `.vsp/img*` 图片层已经完成。下一步是 legacy proxy：
-RenderTexture 捕获、`prcl/prcr` 裁切、透明背景和 UI/粒子层级，详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+通用 NoteMotion、动态背景粒子、`.vsp/img*`、文本层和 legacy proxy 主链已经完成。
+下一步是当前语料实际使用的 checker/star/slash/distorted-fate 等专项 native UI/粒子，
+详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
