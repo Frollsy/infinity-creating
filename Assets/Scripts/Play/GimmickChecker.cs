@@ -17,9 +17,10 @@ namespace InfinityCreating.Play
         public const int InitialFrame = 2;
         public const int RandomFrameCount = 3;
 
-        public static float Alpha(VsmTimeline timeline, double timeMs)
-            => Mathf.Clamp01((float)(timeline?.ValueAt(
-                "angelstar_checker_alpha", timeMs, 0.0) ?? 0.0));
+        public static float Alpha(VsmTimeline timeline, double timeMs,
+            ModValueStore store = null)
+            => Mathf.Clamp01((float)ModRead.At(store, timeline,
+                "angelstar_checker_alpha", timeMs, 0.0));
 
         /// <summary>
         /// The original compares the mode variable with exact integer literals. During a tween it

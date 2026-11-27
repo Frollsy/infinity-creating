@@ -111,10 +111,11 @@ namespace InfinityCreating.View
 
         /// <summary>Gameplay path: samples into a per-chart snapshot pool with no frame allocations.</summary>
         public void Render(VsmTimeline timeline, VspCatalog catalog,
-            NoteMotionSnapshot noteMotion, double visualTimeMs)
+            NoteMotionSnapshot noteMotion, double visualTimeMs,
+            Play.ModValueStore store = null)
         {
             motionCount = ImageMotionSampler.SampleInto(
-                timeline, catalog, noteMotion, visualTimeMs, motionBuffer);
+                timeline, catalog, noteMotion, visualTimeMs, motionBuffer, store);
             ClearRenderers();
             if (!visible) return;
             for (int i = 0; i < motionCount; i++)

@@ -38,12 +38,13 @@ namespace InfinityCreating.Play
             => new ProxyCompositionState(0f, 1f, false, false, true);
 
         public static ProxyCompositionState Sample(VsmTimeline timeline, double timeMs,
-            string objectName)
+            string objectName, ModValueStore store = null)
         {
             if (timeline == null) return Identity;
-            float hom = (float)timeline.ValueAt("hom", timeMs, 0.0);
-            float uiAlpha = (float)timeline.ValueAt("uialpha", timeMs, 1.0);
-            double blackBackgroundValue = timeline.ValueAt("proxyblackbg", timeMs, 1.0);
+            float hom = (float)ModRead.At(store, timeline, "hom", timeMs, 0.0);
+            float uiAlpha = (float)ModRead.At(store, timeline, "uialpha", timeMs, 1.0);
+            double blackBackgroundValue =
+                ModRead.At(store, timeline, "proxyblackbg", timeMs, 1.0);
             bool blackBackground = blackBackgroundValue != 0.0;
             bool mode00 = IsMode00Object(objectName);
             bool baseOrCustom = string.Equals(objectName, "obj_base_gimmick",

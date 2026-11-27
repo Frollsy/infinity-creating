@@ -11,6 +11,8 @@ namespace InfinityCreating.View
     /// </summary>
     public sealed class BackgroundParticleView
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         const int MaxCapacity = 12000;
 
         readonly Transform root;
@@ -49,7 +51,9 @@ namespace InfinityCreating.View
         {
             jacketCatalog = catalog;
             timeline = modTimeline;
-            powerTrack = timeline == null ? null : new BackgroundParticlePowerTrack(timeline, chartStartMs);
+            powerTrack = timeline == null
+                ? null
+                : new BackgroundParticlePowerTrack(timeline, chartStartMs) { Mods = Mods };
             bursts.Clear();
             if (timeline != null)
             {
@@ -94,8 +98,8 @@ namespace InfinityCreating.View
             long first = BackgroundParticleField.FirstLiveEmission(chartStartMs, nowMs);
             long last = BackgroundParticleField.LastStartedEmission(chartStartMs, nowMs);
             int perEmission = BackgroundParticleField.ParticlesPerEmission(density);
-            double particleAlpha = timeline == null ? 1.0 : timeline.ValueAt("particle_alpha", nowMs, 1.0);
-            double rainbow = timeline == null ? 0.0 : timeline.ValueAt("rainbow", nowMs, 0.0);
+            double particleAlpha = timeline == null ? 1.0 : Play.ModRead.At(Mods, timeline, "particle_alpha", nowMs, 1.0);
+            double rainbow = timeline == null ? 0.0 : Play.ModRead.At(Mods, timeline, "rainbow", nowMs, 0.0);
             float alphaScale = (float)Math.Clamp(particleAlpha, 0.0, 1.0);
             float saturation = (float)Math.Clamp(rainbow, 0.0, 1.0);
             powerTrack?.EnsureThrough(nowMs);
@@ -177,7 +181,7 @@ namespace InfinityCreating.View
             Texture2D next = null;
             if (jacketCatalog != null)
             {
-                var choice = jacketCatalog.Resolve(timeline, nowMs);
+                var choice = jacketCatalog.Resolve(timeline, nowMs, Mods);
                 if (choice.Kind == BackgroundJacketKind.Builtin)
                     next = skin != null ? skin.BuiltinJacket(choice.Builtin) : null;
                 else

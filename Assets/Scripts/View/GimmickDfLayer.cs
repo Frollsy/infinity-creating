@@ -109,15 +109,16 @@ namespace InfinityCreating.View
             if (!value) HideGuis();
         }
 
-        public void Render(VsmTimeline value, double timeMs)
+        public void Render(VsmTimeline value, double timeMs,
+            Play.ModValueStore store = null)
         {
             if (!ReferenceEquals(timeline, value)) SetChart(value);
             if (timeline == null || gridRenderer == null || !visible ||
                 !double.IsFinite(timeMs))
                 return;
 
-            double side = Math.Clamp(timeline.ValueAt("df_sideline", timeMs, 0.0), 0.0, 1.0);
-            float sideAlpha = Mathf.Clamp01((float)timeline.ValueAt(
+            double side = Math.Clamp(Play.ModRead.At(store, timeline, "df_sideline", timeMs, 0.0), 0.0, 1.0);
+            float sideAlpha = Mathf.Clamp01((float)Play.ModRead.At(store, timeline, 
                 "df_sideline_alpha", timeMs, 1.0));
             leftLine.transform.localPosition = new Vector3(
                 DistortedFateGimmick.SideLineX(side, false), 180f, 0f);
@@ -128,15 +129,15 @@ namespace InfinityCreating.View
             leftLine.enabled = sideSprite != null && sideAlpha > 0.001f;
             rightLine.enabled = sideSprite != null && sideAlpha > 0.001f;
 
-            float whiteAlpha = Mathf.Clamp01((float)timeline.ValueAt(
+            float whiteAlpha = Mathf.Clamp01((float)Play.ModRead.At(store, timeline, 
                 "df_whitebg", timeMs, 0.0));
             whiteBackground.color = new Color(1f, 1f, 1f, whiteAlpha);
             whiteBackground.enabled = whiteAlpha > 0.001f;
 
-            float gridAlpha = Mathf.Clamp01((float)timeline.ValueAt(
+            float gridAlpha = Mathf.Clamp01((float)Play.ModRead.At(store, timeline, 
                 "df_grid_alpha", timeMs, 0.0));
-            float topValue = (float)timeline.ValueAt("df_grid_top", timeMs, 0.0);
-            float bottomValue = (float)timeline.ValueAt("df_grid_bottom", timeMs, 0.0);
+            float topValue = (float)Play.ModRead.At(store, timeline, "df_grid_top", timeMs, 0.0);
+            float bottomValue = (float)Play.ModRead.At(store, timeline, "df_grid_bottom", timeMs, 0.0);
             float top = 0f;
             float bottom = 0f;
             bool hasGrid = gridAlpha > 0.001f &&
@@ -146,7 +147,7 @@ namespace InfinityCreating.View
             if (hasGrid)
             {
                 UpdateGridMesh(top, bottom);
-                int rgb = (int)Math.Round(timeline.ValueAt(
+                int rgb = (int)Math.Round(Play.ModRead.At(store, timeline, 
                     "df_grid_col", timeMs, DistortedFateGimmick.DefaultColor));
                 Color32 c = SlashGimmick.Color(rgb, false);
                 gridMaterial.color = new Color(c.r / 255f, c.g / 255f, c.b / 255f, gridAlpha);
@@ -253,6 +254,14 @@ namespace InfinityCreating.View
             gridMesh.RecalculateBounds();
         }
 
+        /// <summary>call_callback_mod("df_sideline2") — spawns the outward moving pair of lines.</summary>
+        public bool TriggerSideLine2(double startMs)
+        {
+            if (timeline == null || !double.IsFinite(startMs)) return false;
+            SpawnGui(false, startMs);
+            SpawnGui(true, startMs);
+            return true;
+        }
         void SpawnGui(bool right, double startMs)
         {
             GuiLine line = null;

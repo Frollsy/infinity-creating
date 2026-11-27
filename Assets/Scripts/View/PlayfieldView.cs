@@ -72,6 +72,21 @@ namespace InfinityCreating.View
         SpriteRenderer laneOverlayRenderer;
         SpriteRenderer greenLaneOverlay;
         readonly NoteSkinView noteSkins = new NoteSkinView();
+
+        /// <summary>
+        /// Values written outside the .vsm timeline (custom mpf scripts). Forwards to the note
+        /// skin sampler, which reads the chorus overlay mod.
+        /// </summary>
+        public Play.ModValueStore Mods
+        {
+            get => mods;
+            set
+            {
+                mods = value;
+                noteSkins.Mods = value;
+            }
+        }
+        Play.ModValueStore mods;
         readonly MaterialPropertyBlock skinProperties = new MaterialPropertyBlock();
         Material skinBlendMaterial;
         Material defaultNoteMaterial;
@@ -621,6 +636,12 @@ namespace InfinityCreating.View
             return sr;
         }
 
+        /// <summary>call_callback_mod("changeskin") — forwards to the note skin sampler.</summary>
+        public bool TriggerSkinChange(double skinId, double timeMs, bool enabled)
+            => noteSkins.TriggerSkinChange(skinId, timeMs, enabled);
+
+        /// <summary>Drops script-side skin state on chart load.</summary>
+        public void ResetScriptSkin() => noteSkins.ResetScriptTriggers();
         public void SetSkinFrame(VsmTimeline timeline, double timeMs, bool enabled)
             => noteSkins.Sample(timeline, timeMs, enabled);
 

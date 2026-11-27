@@ -45,6 +45,8 @@ namespace InfinityCreating.Play
     /// </summary>
     public sealed class BackgroundParticlePowerTrack
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public ModValueStore Mods { get; set; }
         readonly VsmTimeline timeline;
         readonly double startMs;
         readonly List<float> offsetX = new List<float> { 0f };
@@ -94,7 +96,7 @@ namespace InfinityCreating.Play
         }
 
         public double ValueAt(string name, double timeMs, double fallback)
-            => timeline == null ? fallback : timeline.ValueAt(name, timeMs, fallback);
+            => ModRead.At(Mods, timeline, name, timeMs, fallback);
 
         float Power(string name, double timeMs)
         {

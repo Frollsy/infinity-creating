@@ -316,6 +316,20 @@ namespace InfinityCreating
             }
         }
 
+        /// <summary>
+        /// True when <paramref name="name"/> is one of the script-visible tracks of a declared
+        /// image. Scripts read these through get_mod_val before anything has written them, and the
+        /// reference initialises every declared image with exactly these defaults.
+        /// </summary>
+        public bool TryResolveImageTrack(string name, out double defaultValue)
+        {
+            defaultValue = 0.0;
+            if (!TryImageMod(name, out string kind, out string id)) return false;
+            if (Find(id) == null) return false;
+            defaultValue = Default(kind);
+            return true;
+        }
+
         public static bool TryImageMod(string name, out string kind, out string id)
         {
             kind = string.Empty;

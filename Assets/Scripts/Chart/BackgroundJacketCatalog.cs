@@ -103,11 +103,12 @@ namespace InfinityCreating
             return catalog;
         }
 
-        public BackgroundJacketSelection Resolve(VsmTimeline timeline, double timeMs)
+        public BackgroundJacketSelection Resolve(VsmTimeline timeline, double timeMs,
+            Play.ModValueStore store = null)
         {
             if (Mode == "custom")
             {
-                double raw = timeline == null ? 0 : timeline.ValueAt("custom_jacket", timeMs, 0);
+                double raw = Play.ModRead.At(store, timeline, "custom_jacket", timeMs, 0);
                 int id = Normalize(raw, CustomArrayLength);
                 if (id == 0) return Default(0);
                 return custom.TryGetValue(id, out string path)
@@ -115,7 +116,7 @@ namespace InfinityCreating
                     : Default(id);
             }
 
-            double plaudite = timeline == null ? 11 : timeline.ValueAt("plaudite_jacket", timeMs, 11);
+            double plaudite = Play.ModRead.At(store, timeline, "plaudite_jacket", timeMs, 11);
             int slot = Normalize(plaudite, 12);
             if (slot == 11) return Default(11);
             return new BackgroundJacketSelection(BackgroundJacketKind.Builtin, slot, null, PlauditeNames[slot]);

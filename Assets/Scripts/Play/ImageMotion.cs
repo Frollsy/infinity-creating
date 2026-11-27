@@ -68,13 +68,14 @@ namespace InfinityCreating.Play
     public static class ImageMotionSampler
     {
         public static IReadOnlyList<ImageMotionSnapshot> Sample(VsmTimeline timeline,
-            VspCatalog catalog, NoteMotionSnapshot noteMotion, double visualTimeMs)
+            VspCatalog catalog, NoteMotionSnapshot noteMotion, double visualTimeMs,
+            ModValueStore store = null)
         {
             if (catalog == null || catalog.Images.Count == 0 || noteMotion == null ||
                 !double.IsFinite(visualTimeMs))
                 return Array.Empty<ImageMotionSnapshot>();
             var buffer = new ImageMotionSnapshot[catalog.Images.Count];
-            int count = SampleInto(timeline, catalog, noteMotion, visualTimeMs, buffer);
+            int count = SampleInto(timeline, catalog, noteMotion, visualTimeMs, buffer, store);
             var result = new List<ImageMotionSnapshot>(count);
             for (int i = 0; i < count; i++)
                 result.Add(buffer[i]);
@@ -86,7 +87,8 @@ namespace InfinityCreating.Play
         /// <paramref name="result"/>; unused entries remain owned by the caller for reuse.
         /// </summary>
         public static int SampleInto(VsmTimeline timeline, VspCatalog catalog,
-            NoteMotionSnapshot noteMotion, double visualTimeMs, ImageMotionSnapshot[] result)
+            NoteMotionSnapshot noteMotion, double visualTimeMs, ImageMotionSnapshot[] result,
+            ModValueStore store = null)
         {
             if (catalog == null || catalog.Images.Count == 0 || noteMotion == null ||
                 !double.IsFinite(visualTimeMs) || result == null || result.Length == 0)
@@ -109,9 +111,8 @@ namespace InfinityCreating.Play
                     timeScaled = 1.0;
                 }
 
-                double Value(string track, double fallback) => timeline == null
-                    ? fallback
-                    : timeline.ValueAt(track, visualTimeMs, fallback);
+                double Value(string track, double fallback)
+                    => ModRead.At(store, timeline, track, visualTimeMs, fallback);
 
                 double alpha = Value(image.ImgAlphaTrack, 1.0);
                 if (!double.IsFinite(alpha) || alpha <= 0.0) continue;

@@ -69,7 +69,8 @@ namespace InfinityCreating.View
             ApplyVisibility();
         }
 
-        public void Render(VsmTimeline value, double timeMs)
+        public void Render(VsmTimeline value, double timeMs,
+            Play.ModValueStore store = null)
         {
             if (!ReferenceEquals(timeline, value)) SetChart(value);
             if (timeline == null || !double.IsFinite(timeMs))
@@ -103,15 +104,23 @@ namespace InfinityCreating.View
                 Rebuild(false);
 
             if (GimmickChecker.TryResolveMode(
-                    timeline.ValueAt("angelstar_checker_mode", timeMs, 0.0), out int nextMode))
+                    Play.ModRead.At(store, timeline, "angelstar_checker_mode", timeMs, 0.0), out int nextMode))
                 mode = nextMode;
             renderer.sortingOrder = GimmickChecker.PriorityForMode(mode);
-            alpha = GimmickChecker.Alpha(timeline, timeMs);
+            alpha = GimmickChecker.Alpha(timeline, timeMs, store);
             renderer.color = new Color(1f, 0f, 0f, alpha);
             previousMs = timeMs;
             ApplyVisibility();
         }
 
+        /// <summary>call_callback_mod("angelstar_checker_set") — reshuffles the checker surface.</summary>
+        public bool TriggerRefresh()
+        {
+            if (timeline == null) return false;
+            Rebuild(false);
+            initialized = true;
+            return true;
+        }
         public void SetVisible(bool value)
         {
             visible = value;

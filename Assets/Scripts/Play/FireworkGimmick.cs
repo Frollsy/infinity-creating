@@ -100,6 +100,33 @@ namespace InfinityCreating.Play
             return new FireworkColors(star, burst);
         }
 
+        /// <summary>
+        /// Builds a plan for a script-driven sc_firework. value1 is the climb in beats (0 or less
+        /// bursts immediately) and value2 the burst height (not positive picks the usual 20..90
+        /// random range).
+        /// </summary>
+        public static FireworkPlan CreateScripted(VsmTimeline timeline, double startMs,
+            double climbBeats, double burstY, uint seed)
+        {
+            double beat = timeline != null ? timeline.BeatAtTime(startMs) : startMs / 500.0;
+            double climb = double.IsFinite(climbBeats) ? Math.Max(0.0, climbBeats) : 1.0;
+            double targetY = double.IsFinite(burstY) && burstY > 0
+                ? burstY
+                : 20.0 + Math.Min(70.0, Math.Floor(Hash(seed + 2u) * 71.0));
+            double flightEnd = timeline != null
+                ? Math.Max(startMs, timeline.TimeAtBeat(beat + climb))
+                : startMs + climb * 500.0;
+            double burst = climb <= 0.0
+                ? startMs
+                : Math.Ceiling(flightEnd / TickMs - 1e-8) * TickMs;
+            return new FireworkPlan(startMs, flightEnd, burst, LaunchX(seed), targetY, seed + 3u);
+        }
+
+        /// <summary>Horizontal launch position derived from the seed, shared by both creators.</summary>
+        public static double LaunchX(uint seed)
+            => 10.0 + Math.Min(94.0, Math.Floor(Hash(seed) * 95.0))
+               + 206.0 * Math.Min(1.0, Math.Floor(Hash(seed + 1u) * 2.0));
+
         public static bool TryCreate(VsmEvent e, VsmTimeline timeline, out FireworkPlan plan)
         {
             plan = default;
@@ -107,8 +134,7 @@ namespace InfinityCreating.Play
                 return false;
 
             uint seed = unchecked((uint)e.Order * 65537u + 1141u);
-            double x = 10.0 + Math.Min(94.0, Math.Floor(Hash(seed) * 95.0))
-                + 206.0 * Math.Min(1.0, Math.Floor(Hash(seed + 1u) * 2.0));
+            double x = LaunchX(seed);
             double targetY = e.To == VsmTimeline.OriginalFrom || !double.IsFinite(e.To)
                 ? 20.0 + Math.Min(70.0, Math.Floor(Hash(seed + 2u) * 71.0))
                 : e.To;

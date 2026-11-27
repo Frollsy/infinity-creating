@@ -27,12 +27,13 @@ namespace InfinityCreating.Play
         public const float DefaultSaturation = 1f;
         public const float Tau = 6.283185f;
 
-        public static GimmickHueState Sample(VsmTimeline timeline, double timeMs)
+        public static GimmickHueState Sample(VsmTimeline timeline, double timeMs,
+            ModValueStore store = null)
         {
             if (timeline == null) return default;
-            float hue = (float)timeline.ValueAt(
+            float hue = (float)ModRead.At(store, timeline,
                 "fx_hue_hue", timeMs, DefaultHueShift);
-            float saturation = (float)timeline.ValueAt(
+            float saturation = (float)ModRead.At(store, timeline,
                 "fx_hue_saturation", timeMs, DefaultSaturation);
             if (!float.IsFinite(hue)) hue = DefaultHueShift;
             if (!float.IsFinite(saturation)) saturation = DefaultSaturation;

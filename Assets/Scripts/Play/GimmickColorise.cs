@@ -28,14 +28,14 @@ namespace InfinityCreating.Play
         public const float DefaultIntensity = 0f;
 
         public static GimmickColoriseState Sample(
-            VsmTimeline timeline, double timeMs)
+            VsmTimeline timeline, double timeMs, ModValueStore store = null)
         {
             if (timeline == null) return default;
-            int rgb = (int)Math.Round(timeline.ValueAt(
+            int rgb = (int)Math.Round(ModRead.At(store, timeline,
                 "fx_colorise_col_rgb", timeMs, DefaultRgb));
-            float alpha = (float)timeline.ValueAt(
+            float alpha = (float)ModRead.At(store, timeline,
                 "fx_colorise_col_alpha", timeMs, DefaultAlpha);
-            float intensity = (float)timeline.ValueAt(
+            float intensity = (float)ModRead.At(store, timeline,
                 "fx_colorise_intensity", timeMs, DefaultIntensity);
             return new GimmickColoriseState(
                 float.IsFinite(intensity) && Math.Abs(intensity) > 0.000001f,

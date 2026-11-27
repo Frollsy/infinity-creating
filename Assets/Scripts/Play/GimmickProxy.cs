@@ -20,12 +20,13 @@ namespace InfinityCreating.Play
     public static class GimmickProxySampler
     {
         public static IReadOnlyList<GimmickProxySnapshot> Sample(VsmTimeline timeline,
-            double timeMs, bool custom, bool newTrapezoidCalculation = false)
+            double timeMs, bool custom, bool newTrapezoidCalculation = false,
+            ModValueStore store = null)
         {
             if (timeline == null || timeline.ProxyCount <= 0)
                 return Array.Empty<GimmickProxySnapshot>();
             var result = new GimmickProxySnapshot[timeline.ProxyCount];
-            SampleInto(timeline, timeMs, custom, result, newTrapezoidCalculation);
+            SampleInto(timeline, timeMs, custom, result, newTrapezoidCalculation, store);
             return result;
         }
 
@@ -34,16 +35,19 @@ namespace InfinityCreating.Play
         /// <paramref name="result"/>.
         /// </summary>
         public static int SampleInto(VsmTimeline timeline, double timeMs, bool custom,
-            GimmickProxySnapshot[] result, bool newTrapezoidCalculation = false)
+            GimmickProxySnapshot[] result, bool newTrapezoidCalculation = false,
+            ModValueStore store = null)
         {
             if (timeline == null || timeline.ProxyCount <= 0 ||
                 result == null || result.Length == 0)
                 return 0;
             int count = Math.Min(timeline.ProxyCount, result.Length);
-            double rotationDirection = timeline.ValueAt("rotdir", timeMs, 1.0);
+            double rotationDirection = ModRead.At(store, timeline, "rotdir", timeMs, 1.0);
             for (int proxy = 0; proxy < count; proxy++)
             {
-                double M(string name) => timeline.ProxyValueAt(name, timeMs,
+                // Every proxy field goes through the store first so a script write with an
+                // explicit proxy index shadows the timeline field of that proxy only.
+                double M(string name) => ModRead.AtProxy(store, timeline, name, timeMs,
                     VsmProxyDefaults.Value(name), proxy);
 
                 double scale = M("przm") * M("przmb") * M("przmc");
@@ -100,7 +104,7 @@ namespace InfinityCreating.Play
                     && Math.Abs(sx) > 0.0001 && Math.Abs(sy) > 0.0001
                     && crop.AbsWidth > 0f && crop.Height > 0f;
             }
-            GimmickMpfSampler.Apply(timeline, timeMs, result, count);
+            GimmickMpfSampler.Apply(timeline, timeMs, result, count, store);
             return count;
         }
 
@@ -110,6 +114,34 @@ namespace InfinityCreating.Play
     /// <summary>Factory defaults from obj_gimmick_proxy_Create_0.gml.</summary>
     static class VsmProxyDefaults
     {
+        /// <summary>
+        /// True for the fields obj_gimmick_proxy create initialises, i.e. the ones a script may
+        /// read through get_mod_val even when the chart never touches them.
+        /// </summary>
+        public static bool Known(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (string.Equals(name, "prtrD", StringComparison.OrdinalIgnoreCase)) return true;
+            switch (name)
+            {
+                case "przm":
+                case "przmb":
+                case "przmc":
+                case "przx":
+                case "przy":
+                case "prct":
+                case "prcl":
+                case "prcr":
+                case "shxs":
+                case "shys":
+                case "shxp":
+                case "shyp":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         public static double Value(string name)
         {
             if (string.Equals(name, "prtrD", StringComparison.OrdinalIgnoreCase))

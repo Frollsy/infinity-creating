@@ -81,6 +81,9 @@ namespace InfinityCreating.View
             }
         }
 
+        // Set by Render: the star spawn helpers read mods outside the render frame body.
+        Play.ModValueStore mods;
+
         public void SetChart(VsmTimeline value)
         {
             timeline = value;
@@ -119,8 +122,10 @@ namespace InfinityCreating.View
             }
         }
 
-        public void Render(VsmTimeline value, double timeMs)
+        public void Render(VsmTimeline value, double timeMs,
+            Play.ModValueStore store = null)
         {
+            if (store != null) mods = store;
             if (!ReferenceEquals(timeline, value)) SetChart(value);
             if (timeline == null || !visible || !double.IsFinite(timeMs))
             {
@@ -139,14 +144,14 @@ namespace InfinityCreating.View
             {
                 double deltaTicks = deltaMs / StarGimmick.TickMs;
                 double deltaSeconds = deltaMs / 1000.0;
-                double multiplier = timeline.ValueAt("starspd_multiplier", timeMs, 1.0);
-                double maskAlphaScale = timeline.ValueAt("startrans_alpha", timeMs, 1.0);
-                double colorAlphaScale = timeline.ValueAt("starchgcol_alpha", timeMs, 1.0);
-                bool maskActive = timeline.ValueAt("active_startrans", timeMs, 0.0) > 0.0;
-                bool colorActive = timeline.ValueAt("active_starchgcol", timeMs, 0.0) > 0.0;
+                double multiplier = Play.ModRead.At(mods, timeline, "starspd_multiplier", timeMs, 1.0);
+                double maskAlphaScale = Play.ModRead.At(mods, timeline, "startrans_alpha", timeMs, 1.0);
+                double colorAlphaScale = Play.ModRead.At(mods, timeline, "starchgcol_alpha", timeMs, 1.0);
+                bool maskActive = Play.ModRead.At(mods, timeline, "active_startrans", timeMs, 0.0) > 0.0;
+                bool colorActive = Play.ModRead.At(mods, timeline, "active_starchgcol", timeMs, 0.0) > 0.0;
                 UpdateStars(deltaTicks, deltaSeconds, multiplier, maskAlphaScale,
                     colorAlphaScale, maskActive);
-                double interval = timeline.ValueAt("starspawner_timer", timeMs, 0.0);
+                double interval = Play.ModRead.At(mods, timeline, "starspawner_timer", timeMs, 0.0);
                 if (interval > 0.0)
                 {
                     if (maskActive)
@@ -221,15 +226,15 @@ namespace InfinityCreating.View
             int side = random.Next(2);
             star.X = Math.Floor(random.NextDouble() * 111.0) + side * 210.0;
             star.Y = StarGimmick.SpawnY(mask, multiplier);
-            double low = timeline.ValueAt("starspd_low", timeMs, 0.0);
-            double high = timeline.ValueAt("starspd_high", timeMs, 0.0);
+            double low = Play.ModRead.At(mods, timeline, "starspd_low", timeMs, 0.0);
+            double high = Play.ModRead.At(mods, timeline, "starspd_high", timeMs, 0.0);
             star.Speed = low + (high - low) * random.NextDouble();
             star.AgeSeconds = 0.0;
             star.Alpha = 1f;
             star.Frame = random.Next(4);
-            star.TopRgb = (int)Math.Round(timeline.ValueAt(
+            star.TopRgb = (int)Math.Round(Play.ModRead.At(mods, timeline, 
                 "starchgcol_up_rgb", timeMs, StarGimmick.DefaultColor));
-            star.BottomRgb = (int)Math.Round(timeline.ValueAt(
+            star.BottomRgb = (int)Math.Round(Play.ModRead.At(mods, timeline, 
                 "starchgcol_down_rgb", timeMs, StarGimmick.DefaultColor));
             star.Renderer.sortingOrder = mask
                 ? RenderPriority.MaskedStars
@@ -285,7 +290,7 @@ namespace InfinityCreating.View
             Texture2D next = null;
             if (jacketCatalog != null)
             {
-                var choice = jacketCatalog.Resolve(timeline, timeMs);
+                var choice = jacketCatalog.Resolve(timeline, timeMs, mods);
                 next = skin != null ? skin.ReadableJacket(choice) : null;
             }
             if (next == jacketTexture) return;

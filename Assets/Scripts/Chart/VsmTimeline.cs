@@ -295,6 +295,54 @@ namespace InfinityCreating
             return low < list.Count && list[low].StartMs <= throughMs;
         }
 
+        /// <summary>
+        /// Proxy-scoped twin of <see cref="HasActiveEventAt"/>: true while the latest event for
+        /// this proxy field is still interpolating.
+        /// </summary>
+        public bool HasActiveProxyEventAt(string name, double timeMs, int proxy)
+        {
+            List<VsmEvent> list = FindProxyTrack(name, proxy);
+            if (list == null || !double.IsFinite(timeMs)) return false;
+            int index = LatestStartedIndex(list, timeMs);
+            if (index < 0) return false;
+            VsmEvent e = list[index];
+            return e.DurationMs > 0 && timeMs < e.StartMs + e.DurationMs;
+        }
+
+        /// <summary>
+        /// Proxy-scoped twin of <see cref="HasEventStartBetween"/>: true when an event for this
+        /// proxy field started inside the frame, including zero-duration set-style writes.
+        /// </summary>
+        public bool HasProxyEventStartBetween(string name, double afterMs, double throughMs,
+            int proxy)
+        {
+            List<VsmEvent> list = FindProxyTrack(name, proxy);
+            if (list == null || !double.IsFinite(throughMs) || throughMs <= afterMs)
+                return false;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (list[mid].StartMs <= afterMs) low = mid + 1;
+                else high = mid;
+            }
+            return low < list.Count && list[low].StartMs <= throughMs;
+        }
+
+        /// <summary>True when the chart declares at least one event for this global mod.</summary>
+        public bool HasTrack(string name)
+            => !string.IsNullOrEmpty(name) && tracks.TryGetValue(name, out var list) &&
+               list.Count > 0;
+
+        /// <summary>True when the chart declares at least one event for this proxy field.</summary>
+        public bool HasProxyTrack(string name, int proxy) => FindProxyTrack(name, proxy) != null;
+
+        List<VsmEvent> FindProxyTrack(string name, int proxy)
+            => !string.IsNullOrEmpty(name) && proxyTracks.TryGetValue(proxy, out var byName) &&
+               byName.TryGetValue(name, out var list) && list.Count > 0
+                ? list
+                : null;
+
         public double TimeAtBeat(double beat)
         {
             if (bpm.Count == 0) return beat * 500.0;
@@ -677,6 +725,32 @@ namespace InfinityCreating
                 if (known.Equals(normalized, StringComparison.OrdinalIgnoreCase))
                     return known;
             return null;
+        }
+
+        /// <summary>
+        /// True for the easing names <see cref="Eval"/> actually understands. Scripts have to report
+        /// an unknown easing as NameError instead of silently falling back to linear, so the list
+        /// below has to stay in sync with the switch in Eval.
+        /// </summary>
+        public static bool Known(string ease)
+        {
+            switch (ease)
+            {
+                case "linear":
+                case "inSine": case "outSine": case "inOutSine":
+                case "inQuad": case "outQuad": case "inOutQuad":
+                case "inCubic": case "outCubic": case "inOutCubic":
+                case "inQuart": case "outQuart": case "inOutQuart":
+                case "inQuint": case "outQuint": case "inOutQuint":
+                case "inExpo": case "outExpo": case "inOutExpo":
+                case "inCirc": case "outCirc": case "inOutCirc":
+                case "inBack": case "outBack": case "inOutBack":
+                case "inElastic": case "outElastic": case "inOutElastic":
+                case "inBounce": case "outBounce": case "inOutBounce":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         public static double Eval(string ease, double t)

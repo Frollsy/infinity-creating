@@ -210,12 +210,13 @@ namespace InfinityCreating.Play
         static readonly string[] LaneSecondaryXOffsetTracks = BuildLaneTracks("xoffsetindb");
         static readonly string[] LaneNoteAlphaTracks = BuildLaneTracks("notealpind");
 
-        public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs, double noteSpeed)
-            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed);
+        public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs,
+            double noteSpeed, ModValueStore store = null)
+            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed, store);
 
         /// <summary>Refills one reusable snapshot; gameplay calls this version once per frame.</summary>
         public static NoteMotionSnapshot SampleInto(NoteMotionSnapshot s, VsmTimeline timeline,
-            double visualTimeMs, double noteSpeed)
+            double visualTimeMs, double noteSpeed, ModValueStore store = null)
         {
             s ??= new NoteMotionSnapshot();
             s.TimeMs = visualTimeMs;
@@ -238,7 +239,11 @@ namespace InfinityCreating.Play
             s.DrawUntilMs = double.MaxValue;
             s.ScrollTimeMs = visualTimeMs;
             s.CustomBoost = string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
-                StringComparison.OrdinalIgnoreCase);
+                StringComparison.OrdinalIgnoreCase);            // Every note-motion mod is read through the store first: a custom mpf script driving
+            // xoffset / scrollspeed / boost must win over the .vsm value for as long as the
+            // timeline is not animating it.
+            double Val(string name, double fallback)
+                => ModRead.At(store, timeline, name, visualTimeMs, fallback);
             if (timeline == null)
             {
                 for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
@@ -254,46 +259,43 @@ namespace InfinityCreating.Play
                 return s;
             }
 
-            s.ScrollSpeed = timeline.ValueAt("scrollspeed", visualTimeMs, s.ScrollSpeed);
-            s.Velocity = timeline.ValueAt("velocity", visualTimeMs, 1.0);
-            s.Driven = timeline.ValueAt("driven", visualTimeMs, 0.0);
-            s.Wave = timeline.ValueAt("wave", visualTimeMs, 0.0);
-            double primaryYOffset = timeline.ValueAt("yoffset", visualTimeMs, 0.0);
-            double secondaryYOffset = timeline.ValueAt("yoffsetb", visualTimeMs, 0.0);
+            s.ScrollSpeed = Val("scrollspeed", s.ScrollSpeed);
+            s.Velocity = Val("velocity", 1.0);
+            s.Driven = Val("driven", 0.0);
+            s.Wave = Val("wave", 0.0);
+            double primaryYOffset = Val("yoffset", 0.0);
+            double secondaryYOffset = Val("yoffsetb", 0.0);
             s.YOffset = primaryYOffset + secondaryYOffset;
-            s.BoostTime = timeline.ValueAt("boost_time", visualTimeMs, DefaultBoostTime);
-            s.BoostDistance = timeline.ValueAt("boost_distance", visualTimeMs, 0.0);
-            s.XOffset = timeline.ValueAt("xoffset", visualTimeMs, 0.0)
-                + timeline.ValueAt("xoffsetb", visualTimeMs, 0.0);
-            s.BeatMotion = timeline.ValueAt("beat", visualTimeMs, 0.0);
-            s.NoteRotation = timeline.ValueAt("noterot", visualTimeMs, 0.0);
-            s.NoteAlpha = timeline.ValueAt("notealp", visualTimeMs, 1.0);
-            s.BackgroundAlpha = timeline.ValueAt("bgalph", visualTimeMs, 1.0);
-            s.HoldOverlayAlpha = timeline.ValueAt("holdoverlayalpha", visualTimeMs, 1.0);
-            s.FreezeTimeMs = timeline.ValueAt("freeze", visualTimeMs, 0.0);
-            s.DrawUntilMs = timeline.ValueAt("drawuntil", visualTimeMs, double.MaxValue);
+            s.BoostTime = Val("boost_time", DefaultBoostTime);
+            s.BoostDistance = Val("boost_distance", 0.0);
+            s.XOffset = Val("xoffset", 0.0)
+                + Val("xoffsetb", 0.0);
+            s.BeatMotion = Val("beat", 0.0);
+            s.NoteRotation = Val("noterot", 0.0);
+            s.NoteAlpha = Val("notealp", 1.0);
+            s.BackgroundAlpha = Val("bgalph", 1.0);
+            s.HoldOverlayAlpha = Val("holdoverlayalpha", 1.0);
+            s.FreezeTimeMs = Val("freeze", 0.0);
+            s.DrawUntilMs = Val("drawuntil", double.MaxValue);
             s.ScrollTimeMs = s.FreezeTimeMs == 0.0 ? visualTimeMs : s.FreezeTimeMs;
 
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
             {
-                s.laneScroll[lane] = timeline.ValueAt(
-                    LaneScrollTracks[lane], visualTimeMs, 1.0);
+                s.laneScroll[lane] = Val(LaneScrollTracks[lane], 1.0);
                 s.laneYOffset[lane] = primaryYOffset
-                    + timeline.ValueAt(LaneYOffsetTracks[lane], visualTimeMs, 0.0);
+                    + Val(LaneYOffsetTracks[lane], 0.0);
                 s.laneSecondaryYOffset[lane] = secondaryYOffset
-                    + timeline.ValueAt(LaneSecondaryYOffsetTracks[lane], visualTimeMs, 0.0);
+                    + Val(LaneSecondaryYOffsetTracks[lane], 0.0);
                 s.laneBoostTime[lane] = s.BoostTime
-                    + timeline.ValueAt(
-                        LaneBoostTimeTracks[lane], visualTimeMs, DefaultBoostTime);
+                    + Val(LaneBoostTimeTracks[lane], DefaultBoostTime);
                 s.laneBoostDistance[lane] = s.BoostDistance == 0
                     ? 0.0
-                    : s.BoostDistance + timeline.ValueAt(
-                        LaneBoostDistanceTracks[lane], visualTimeMs, 0.0);
+                    : s.BoostDistance + Val(LaneBoostDistanceTracks[lane], 0.0);
                 s.laneXOffset[lane] = s.XOffset
-                    + timeline.ValueAt(LaneXOffsetTracks[lane], visualTimeMs, 0.0)
-                    + timeline.ValueAt(LaneSecondaryXOffsetTracks[lane], visualTimeMs, 0.0);
+                    + Val(LaneXOffsetTracks[lane], 0.0)
+                    + Val(LaneSecondaryXOffsetTracks[lane], 0.0);
                 s.laneNoteAlpha[lane] = s.NoteAlpha
-                    * timeline.ValueAt(LaneNoteAlphaTracks[lane], visualTimeMs, 1.0);
+                    * Val(LaneNoteAlphaTracks[lane], 1.0);
             }
             return s;
         }

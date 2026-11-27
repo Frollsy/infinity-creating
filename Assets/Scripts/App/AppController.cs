@@ -19,7 +19,7 @@ namespace InfinityCreating.App
     /// Pure C# on purpose (rule R1): Unity only talks to it through method calls and properties,
     /// and it can be driven from a test without a scene.
     /// </summary>
-    public sealed class AppController
+    public sealed class AppController : Play.Cmpf.ICmpfJudge, Play.Cmpf.ICmpfGameVars
     {
         readonly ITimeSource clock;
         readonly List<SongEntry> songs = new List<SongEntry>();
@@ -41,6 +41,15 @@ namespace InfinityCreating.App
         {
             this.clock = clock ?? new SongClock();
             ChartsRoot = chartsRoot ?? string.Empty;
+            CmpfHost = new Play.Cmpf.CmpfScriptHost(Mods)
+            {
+                GameVars = this,
+                ModDefault = ModDefaultFor,
+            };
+            CmpfScripts = new Play.Cmpf.CmpfRunner(Play.Cmpf.CmpfScriptLibrary.Empty(), CmpfHost)
+            {
+                Log = message => Log?.Invoke(message),
+            };
             foreach (var s in ChartLibrary.Scan(ChartsRoot)) songs.Add(s);
         }
 
@@ -120,6 +129,19 @@ namespace InfinityCreating.App
         /// <summary>Time of the last note event (used to decide when the chart is over).</summary>
         public double LastNoteMs { get; private set; }
         public double LastPlaybackJumpMs { get; private set; } = double.NaN;
+
+        /// <summary>
+        /// Gimmick values written outside the .vsm timeline (custom mpf scripts today). Samplers
+        /// read through this store so a script write shadows the timeline until the timeline
+        /// reclaims the key.
+        /// </summary>
+        public Play.ModValueStore Mods { get; } = new Play.ModValueStore();
+
+        /// <summary>Whitelist functions for the custom mpf scripts, bound to <see cref="Mods"/>.</summary>
+        public Play.Cmpf.CmpfScriptHost CmpfHost { get; }
+
+        /// <summary>Runs the chart's cmpf/ scripts for the .vsm mpf intervals.</summary>
+        public Play.Cmpf.CmpfRunner CmpfScripts { get; }
 
         /// <summary>
         /// Current song speed set by the <c>playspeed</c> gmk. Multiplies chart time and the audio
@@ -220,6 +242,11 @@ namespace InfinityCreating.App
                 var vsp = VspCatalog.LoadForChart(chartPath);
                 vsp.AddTimelineDiagnostics(vsm);
                 var text = TextCatalog.Load(chartPath, diff);
+                var cmpScripts = Play.Cmpf.CmpfScriptLibrary.Load(chartPath, diff);
+                CmpfHost.Reset();
+                CmpfScripts.Reset(cmpScripts);
+                foreach (string warning in cmpScripts.Warnings)
+                    Log?.Invoke("[Infinity/Creating] cmpf: " + warning);
                 var jackets = BackgroundJacketCatalog.Load(song, diff);
                 bool musicControlEnabled = ReadGimmickFlag(chartPath, diff, "ENABLE_MUSIC_CONTROL", true);
                 bool skinChangeEnabled = ReadGimmickFlag(chartPath, diff, "ENABLE_SKIN_CHANGE", false);
@@ -265,6 +292,7 @@ namespace InfinityCreating.App
                 // playspeed is scoped to one chart run; a reload must start from normal speed.
                 MusicSpeed = 1.0;
                 clock.SetSpeed(1.0);
+                Mods.Clear();
                 LastJudge = -1;
                 LastJudgeAt = 0;
                 JudgedThisFrame = false;
@@ -458,6 +486,7 @@ namespace InfinityCreating.App
         public void Update(double deltaMs, bool[] held, bool[] pressed)
         {
             JudgedThisFrame = false;
+            if (double.IsFinite(deltaMs) && deltaMs > 0.0) LastFrameMs = deltaMs;
             if (State != AppState.Play || Session == null) return;
 
             if (clock.IsRunning)
@@ -465,6 +494,20 @@ namespace InfinityCreating.App
                 double previousMs = clock.NowMs;
                 clock.Advance(deltaMs);
                 double currentMs = clock.NowMs;
+
+                // Everything below works on visual time, because that is what the gimmick samplers
+                // evaluate the timeline at; using song time here would make the store and the
+                // renderer disagree about "now".
+                double currentVisualMs = currentMs - TimingOffsetMs - VisualOffsetMs;
+                double previousVisualMs = previousMs - TimingOffsetMs - VisualOffsetMs;
+
+                // The timeline reclaims any stored value it is still animating before the script
+                // layer runs, so a script write stays the last word of the frame.
+                Mods.Refresh(Vsm, previousVisualMs, currentVisualMs);
+                // Script tweens and scheduled writes land before the scripts run, so a script write
+                // stays the last word of the frame.
+                CmpfHost.Update(currentVisualMs);
+                CmpfScripts.Update(Vsm, currentVisualMs);
 
                 // playspeed fires as a callback; every event crossed in this frame composes.
                 if (MusicControlEnabled &&
@@ -480,6 +523,8 @@ namespace InfinityCreating.App
                         Vsm, previousMs, currentMs, out var jump))
                 {
                     clock.Seek(jump.TargetMs);
+                    // Values written before the jump must not follow the playhead across it.
+                    Mods.Clear();
                     Session.SeekForDebug(jump.TargetMs - TimingOffsetMs);
                     LastPlaybackJumpMs = jump.TargetMs;
                     LastJudge = -1;
@@ -527,6 +572,201 @@ namespace InfinityCreating.App
         }
 
         public bool IsComplete => Session != null && JudgedCount >= Session.NoteCount;
+
+        // ------------------------------------------------------------------ cmpf
+
+        /// <summary>
+        /// call_callback_mod("jumpto_beat") — moves the playhead to a beat. Gated by the same
+        /// ENABLE_MUSIC_CONTROL flag as the chart-driven jump.
+        /// </summary>
+        public bool JumpToBeat(double beat)
+        {
+            if (!MusicControlEnabled || Vsm == null || !double.IsFinite(beat)) return false;
+            double targetMs = Vsm.TimeAtBeat(beat);
+            if (!double.IsFinite(targetMs)) return false;
+
+            clock.Seek(targetMs);
+            Mods.Clear();
+            Session?.SeekForDebug(targetMs - TimingOffsetMs);
+            LastPlaybackJumpMs = targetMs;
+            LastJudge = -1;
+            LastJudgeAt = 0.0;
+            JudgedThisFrame = false;
+            PlaybackJumped?.Invoke(targetMs);
+            return true;
+        }
+
+        /// <summary>
+        /// call_callback_mod("jumpto_s") — value1 selects seconds (non-zero) or milliseconds,
+        /// value2 is the target position.
+        /// </summary>
+        public bool JumpToSeconds(double value, bool seconds)
+        {
+            if (!MusicControlEnabled || !double.IsFinite(value)) return false;
+            double targetMs = seconds ? value * 1000.0 : value;
+            clock.Seek(targetMs);
+            Mods.Clear();
+            Session?.SeekForDebug(targetMs - TimingOffsetMs);
+            LastPlaybackJumpMs = targetMs;
+            LastJudge = -1;
+            LastJudgeAt = 0.0;
+            JudgedThisFrame = false;
+            PlaybackJumped?.Invoke(targetMs);
+            return true;
+        }
+        /// <summary>call_callback_mod("playspeed") — multiplies the song speed like the gimmick does.</summary>
+        public bool MultiplyMusicSpeed(double factor)
+        {
+            if (!MusicControlEnabled || !double.IsFinite(factor) || factor <= 0.0) return false;
+            ApplyMusicSpeed(MusicSpeed * Play.PlaySpeedGimmick.Quantize(factor), -1);
+            return true;
+        }
+
+        // --------------------------------------------------- ICmpfGameVars
+
+        /// <summary>
+        /// Default for a gimmick that exists without a timeline event: the tracks of an image the
+        /// .vsp declares, and the subtitle mods. Anything else stays unknown.
+        /// </summary>
+        double? ModDefaultFor(string name)
+        {
+            if (Vsp != null && Vsp.TryResolveImageTrack(name, out double imageDefault))
+                return imageDefault;
+            if (TextCatalog.TryDefaultModValue(name, out double textDefault)) return textDefault;
+
+            // scrollspeed starts at the player note speed, like cc Create does.
+            if (string.Equals(name, "scrollspeed", StringComparison.OrdinalIgnoreCase))
+                return Play.NoteMotion.SpeedToScroll(NoteSpeed);
+
+            if (Play.ModDefaults.TryGet(name, out double standard)) return standard;
+            return null;
+        }
+
+        public bool TryReadGlobal(string name, out Play.Cmpf.CmpfValue value)
+        {
+            value = default;
+            switch ((name ?? string.Empty).ToLowerInvariant())
+            {
+                case "op_autoplay":
+                    value = Play.Cmpf.CmpfValue.FromNumber(Autoplay ? 1 : 0);
+                    return true;
+                case "gamefps":
+                {
+                    double fps = LastFrameMs > 0.0001 ? 1000.0 / LastFrameMs : 60.0;
+                    value = Play.Cmpf.CmpfValue.FromNumber(Math.Round(fps));
+                    return true;
+                }
+                case "name":
+                    value = Play.Cmpf.CmpfValue.FromString(PlayerName);
+                    return true;
+                case "rscore":
+                case "money":
+                case "highest_class":
+                    value = Play.Cmpf.CmpfValue.FromNumber(0.0);
+                    return true;
+                case "battery":
+                    value = Play.Cmpf.CmpfValue.FromNumber(100.0);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public bool TryReadInstance(string objectName, string name, int index,
+            out Play.Cmpf.CmpfValue value)
+        {
+            value = default;
+            if (!string.Equals(objectName, "cc", StringComparison.OrdinalIgnoreCase))
+                return false;
+            switch ((name ?? string.Empty).ToLowerInvariant())
+            {
+                case "song_speed":
+                    value = Play.Cmpf.CmpfValue.FromNumber(MusicSpeed);
+                    return true;
+                case "currentbeataccurate":
+                    value = Play.Cmpf.CmpfValue.FromNumber(
+                        Vsm != null ? Vsm.BeatAtTime(VisualTimeMs) : 0.0);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>Profile name shown by chart scripts; the port has no profile system.</summary>
+        public string PlayerName => string.Empty;
+
+        /// <summary>Last frame duration in milliseconds, used by get_game_var_global("gamefps").</summary>
+        public double LastFrameMs { get; private set; }
+
+        // ------------------------------------------------------- ICmpfJudge
+
+        public double JudgeCount(int type)
+        {
+            if (Session == null) return 0.0;
+            switch (type)
+            {
+                case 0: return Session.Acrit;
+                case 1: return Session.Crit;
+                case 2: return Session.Great;
+                case 3: return Session.Good;
+                case 4: return Session.Miss;
+                default: return 0.0;
+            }
+        }
+
+        public void AddJudgeCount(int type, int count, bool early)
+        {
+            if (Session == null || count == 0) return;
+            Play.PlaySession session = Session;
+            Play.Judge judge;
+            switch (type)
+            {
+                case 0: session.Acrit += count; judge = Play.Judge.Acrit; break;
+                case 1:
+                    if (early) session.EarlyCrit += count; else session.LateCrit += count;
+                    judge = Play.Judge.Crit;
+                    break;
+                case 2:
+                    if (early) session.EarlyGreat += count; else session.LateGreat += count;
+                    judge = Play.Judge.Great;
+                    break;
+                case 3:
+                    if (early) session.EarlyGood += count; else session.LateGood += count;
+                    judge = Play.Judge.Good;
+                    break;
+                case 4:
+                    if (early) session.EarlyMiss += count; else session.LateMiss += count;
+                    judge = Play.Judge.Miss;
+                    break;
+                default:
+                    return;
+            }
+
+            session.AccuracySum += Play.PlaySession.Weight(judge) * count;
+            session.AccuracyCount = Math.Max(0, session.AccuracyCount + count);
+            // Same combo rules as the reference: a miss resets it (and removing misses restores
+            // it), good leaves it alone, everything else adds to it.
+            if (type == 4)
+                session.Combo = count > 0 ? 0 : Math.Max(0, session.Combo - count);
+            else if (type != 3)
+                session.Combo = Math.Max(0, session.Combo + count);
+            if (session.Combo > session.MaxCombo) session.MaxCombo = session.Combo;
+        }
+
+        public double Combo => Session?.Combo ?? 0.0;
+
+        public double MaxCombo => Session?.MaxCombo ?? 0.0;
+
+        public double Score(bool minus)
+            => Session == null ? 0.0 : minus ? Session.MinusScore : Session.Score;
+
+        public double ScoreEx
+            => Session == null ? 0.0 : 3.0 * Session.Acrit + 2.0 * Session.Crit + Session.Great;
+
+        public void SetJudgeWindow(int slot, double milliseconds)
+            => Session?.SetJudgeWindow(slot, milliseconds);
+
+        public void ResetJudgeWindows() => Session?.ResetJudgeWindows();
         public int JudgedCount => Session == null
             ? 0
             : Session.Acrit + Session.Crit + Session.Great + Session.Good + Session.Miss;

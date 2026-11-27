@@ -81,6 +81,13 @@ namespace InfinityCreating.View
         public bool PostProcessEnabled { get; set; } = true;
         public bool TrapezoidEnabled { get; set; } = true;
 
+        /// <summary>
+        /// Values written outside the .vsm timeline (custom mpf scripts). Set once by the game
+        /// shell; null means the post-process chain reads the timeline directly, exactly as
+        /// before the store existed.
+        /// </summary>
+        public Play.ModValueStore Mods { get; set; }
+
         public GimmickCrop Crop(int index)
             => index >= 0 && index < proxyCount
                 ? proxyBuffer[index].Crop
@@ -143,9 +150,9 @@ namespace InfinityCreating.View
             bool captureAllowed, bool newTrapezoidCalculation = false)
         {
             postProcess = timeline != null
-                ? ProxyPostProcessSettings.Sample(timeline, timeMs)
+                ? ProxyPostProcessSettings.Sample(timeline, timeMs, Mods)
                 : ProxyPostProcessSettings.Identity;
-            glowIntensity = GimmickGlow.SampleIntensity(timeline, timeMs);
+            glowIntensity = GimmickGlow.SampleIntensity(timeline, timeMs, Mods);
             bool hasGlow = GimmickGlow.IsVisible(glowIntensity);
             bool hasProxies = timeline != null && timeline.HasProxyEvents;
             FullSurfaceOnly = PostProcessEnabled && !hasProxies
@@ -161,7 +168,7 @@ namespace InfinityCreating.View
                 return false;
             }
             Composition = hasProxies
-                ? ProxyCompositionState.Sample(timeline, timeMs, timeline.ObjectName)
+                ? ProxyCompositionState.Sample(timeline, timeMs, timeline.ObjectName, Mods)
                 : ProxyCompositionState.Identity;
             activeTimeline = timeline;
             activeCustom = custom;
@@ -176,7 +183,7 @@ namespace InfinityCreating.View
                 EnsureMaskMaterial();
                 EnsureProxyBuffer(timeline.ProxyCount);
                 proxyCount = GimmickProxySampler.SampleInto(
-                    timeline, timeMs, custom, proxyBuffer, activeNewTrapezoidCalculation);
+                    timeline, timeMs, custom, proxyBuffer, activeNewTrapezoidCalculation, Mods);
             }
             else
             {
@@ -488,7 +495,7 @@ namespace InfinityCreating.View
             for (int sample = FeedbackSamples - 1; sample >= 0; sample--)
             {
                 double sampleTime = activeTimeMs - sample * FeedbackTickMs;
-                float homAtSample = (float)activeTimeline.ValueAt("hom", sampleTime, 0.0);
+                float homAtSample = (float)Play.ModRead.At(Mods, activeTimeline, "hom", sampleTime, 0.0);
                 if (homAtSample <= 0.0001f) break;
 
                 GimmickProxySnapshot[] snapshot = proxyBuffer;
@@ -499,7 +506,7 @@ namespace InfinityCreating.View
                     EnsureProxyBuffer(ref snapshot, proxyCount);
                     feedbackBuffers[sample] = snapshot;
                     snapshotCount = GimmickProxySampler.SampleInto(
-                        activeTimeline, sampleTime, activeCustom, snapshot, activeNewTrapezoidCalculation);
+                        activeTimeline, sampleTime, activeCustom, snapshot, activeNewTrapezoidCalculation, Mods);
                 }
                 float angle = ProxyCompositionState.FeedbackAngleAt(
                     activeTimeline, activeTimeMs, sample);

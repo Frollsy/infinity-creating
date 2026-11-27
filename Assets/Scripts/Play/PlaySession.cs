@@ -146,6 +146,24 @@ namespace InfinityCreating.Play
 
         public double Accuracy { get { return AccuracyCount == 0 ? 100.0 : AccuracySum / AccuracyCount; } }
 
+        /// <summary>Default judgement windows in milliseconds: acrit / crit / great / good / miss.</summary>
+        static readonly double[] DefaultJudgeWindows = { 35, 70, 110, 150, 200 };
+
+        readonly double[] judgeWindows = (double[])DefaultJudgeWindows.Clone();
+
+        /// <summary>Current window width, index 0..4 = acrit / crit / great / good / miss.</summary>
+        public double JudgeWindow(int index) => judgeWindows[Math.Clamp(index, 0, 4)];
+
+        /// <summary>Shrinks or widens one window. Scripts call this through set_judge_timing.</summary>
+        public void SetJudgeWindow(int index, double milliseconds)
+        {
+            if (!double.IsFinite(milliseconds) || milliseconds <= 0.0) return;
+            judgeWindows[Math.Clamp(index, 0, 4)] = milliseconds;
+        }
+
+        public void ResetJudgeWindows()
+            => Array.Copy(DefaultJudgeWindows, judgeWindows, judgeWindows.Length);
+
         /// <summary>Last judgement for the HUD (0..4), -1 when nothing yet.</summary>
         public int LastJudge = -1;
 
@@ -242,7 +260,7 @@ namespace InfinityCreating.Play
             {
                 List<LaneNote> notes = Lanes[lane];
                 int low = 0, high = notes.Count;
-                double earliest = nowMs - Windows.W4;
+                double earliest = nowMs - JudgeWindow(4);
                 while (low < high)
                 {
                     int mid = (low + high) / 2;
@@ -380,17 +398,17 @@ namespace InfinityCreating.Play
 
                 if (n.Kind == NoteKind.MineKey || n.Kind == NoteKind.MineBumper)
                 {
-                    if (passed < Windows.W0) break;
+                    if (passed < JudgeWindow(0)) break;
                     // obj_note_rendering_Step_0 (mine branch): the dodge counts when the key has NOT
                     // been held inside the W0 window before the mine — holding through it is a miss.
-                    bool dodged = Autoplay || lastHeld[lane] < n.Ms - Windows.W0;
+                    bool dodged = Autoplay || lastHeld[lane] < n.Ms - JudgeWindow(0);
                     JudgeNow(dodged ? Judge.Acrit : Judge.Miss, false, lane, HitKind.Mine,
                         indicator: !dodged, particles: false, dust: false, noteMs: n.Ms);
                     next[lane]++;
                     continue;
                 }
 
-                double window = n.Kind == NoteKind.Hold ? Windows.W3 : Windows.W4;
+                double window = n.Kind == NoteKind.Hold ? JudgeWindow(3) : JudgeWindow(4);
                 if (passed <= window) break;
 
                 JudgeNow(Judge.Miss, false, lane,
@@ -420,11 +438,11 @@ namespace InfinityCreating.Play
                 case NoteKind.BumperChip:
                 {
                     Judge j;
-                    if (abs <= Windows.W0) j = Judge.Acrit;
-                    else if (abs <= Windows.W1) j = Judge.Crit;
-                    else if (abs <= Windows.W2) j = Judge.Great;
-                    else if (abs <= Windows.W3) j = Judge.Good;
-                    else if (abs <= Windows.W4) j = early ? Judge.Miss : Judge.Good; // asymmetric (see doc)
+                    if (abs <= JudgeWindow(0)) j = Judge.Acrit;
+                    else if (abs <= JudgeWindow(1)) j = Judge.Crit;
+                    else if (abs <= JudgeWindow(2)) j = Judge.Great;
+                    else if (abs <= JudgeWindow(3)) j = Judge.Good;
+                    else if (abs <= JudgeWindow(4)) j = early ? Judge.Miss : Judge.Good; // asymmetric (see doc)
                     else return; // > 200ms early: ignored entirely
                     JudgeNow(j, early, lane,
                         n.Kind == NoteKind.BumperWide || n.Kind == NoteKind.BumperChip ? HitKind.Wide : HitKind.Chip,
@@ -435,14 +453,14 @@ namespace InfinityCreating.Play
                 case NoteKind.BumperWide:
                     // The game compares the signed distance: any hit up to 200ms early, or lateness
                     // before the auto-miss, is an acrit.
-                    if (distance <= Windows.W4)
+                    if (distance <= JudgeWindow(4))
                     {
                         JudgeNow(Judge.Acrit, early, lane, HitKind.Wide, noteMs: n.Ms);
                         next[lane]++;
                     }
                     break;
                 case NoteKind.Hold:
-                    if (distance <= Windows.W3)
+                    if (distance <= JudgeWindow(3))
                     {
                         JudgeNow(Judge.Acrit, early, lane, HitKind.HoldHead, noteMs: n.Ms);
                         holds.Add(new HoldRuntime { Note = n, Held = true });
@@ -498,7 +516,7 @@ namespace InfinityCreating.Play
                 else
                 {
                     // pieces miss 200ms (timings[4]) after their own time
-                    while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now < -Windows.W4)
+                    while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now < -JudgeWindow(4))
                     {
                         JudgeNow(Judge.Miss, false, lane, HitKind.HoldTick,
                             indicator: true, particles: false, dust: false, noteMs: note.Ms);
@@ -509,13 +527,13 @@ namespace InfinityCreating.Play
                 if (h.Held && (!pressed || note.End - now <= 0))
                 {
                     h.Held = false;
-                    if (note.End - now <= Windows.W3)
+                    if (note.End - now <= JudgeWindow(3))
                         JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTail, noteMs: note.End);
                     else JudgeGoodEarly(lane, note.End); // released more than 150ms early = early good
                 }
 
                 bool keep = note.End - now > 0 || h.Piece <= note.Parts;
-                if (!keep || note.End - now < -Windows.W4 * 2) holds.RemoveAt(i);
+                if (!keep || note.End - now < -JudgeWindow(4) * 2) holds.RemoveAt(i);
             }
         }
 

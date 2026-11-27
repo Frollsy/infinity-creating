@@ -5,6 +5,8 @@ namespace InfinityCreating.View
 {
     public sealed class DistortedBackgroundView
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         const int WhiteRgb = 0xffffff;
         readonly BackgroundZoomView filter = new BackgroundZoomView(
             "InfinityCreating/BackgroundHeatHaze", "Heat Haze Background");
@@ -16,11 +18,11 @@ namespace InfinityCreating.View
             filter.Hide();
             if (!enabled || !string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase)) return;
-            float alpha = Mathf.Clamp01(Sample(timeline, "ditortedBG_alp", timeMs));
-            float scale = Sample(timeline, "BG_ditortScale", timeMs);
-            float amount = Sample(timeline, "BG_ditortAmount", timeMs);
+            float alpha = Mathf.Clamp01(Sample(Mods, timeline, "ditortedBG_alp", timeMs));
+            float scale = Sample(Mods, timeline, "BG_ditortScale", timeMs);
+            float amount = Sample(Mods, timeline, "BG_ditortAmount", timeMs);
             int rgb = Mathf.RoundToInt(Mathf.Clamp(
-                Sample(timeline, "ditortedBG_col_rgb", timeMs, WhiteRgb), 0, WhiteRgb));
+                Sample(Mods, timeline, "ditortedBG_col_rgb", timeMs, WhiteRgb), 0, WhiteRgb));
             if (scale == 0f) amount = 0f;
             if (alpha == 0f && amount == 0f && rgb == WhiteRgb) return;
 
@@ -43,9 +45,10 @@ namespace InfinityCreating.View
             finally { particles.UseRawParticles(false); }
         }
 
-        static float Sample(VsmTimeline timeline, string name, double timeMs, float fallback = 0f)
+        static float Sample(Play.ModValueStore store, VsmTimeline timeline, string name,
+            double timeMs, float fallback = 0f)
         {
-            float value = (float)timeline.ValueAt(name, timeMs, fallback);
+            float value = (float)Play.ModRead.At(store, timeline, name, timeMs, fallback);
             return float.IsFinite(value) ? value : fallback;
         }
 

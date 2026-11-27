@@ -14,29 +14,55 @@ namespace InfinityCreating.View
         readonly SkinProvider skin;
         Font textFont;
 
+        // Script-driven sg_endblip. NegativeInfinity means "never triggered".
+        double scriptEndBlipSpawnMs = double.NegativeInfinity;
+        double scriptEndBlipDestroyMs = double.NegativeInfinity;
+
+        /// <summary>call_callback_mod("sg_endblip") — starts the closing curtain now.</summary>
+        public void TriggerEndBlip(double timeMs)
+        {
+            if (double.IsFinite(timeMs)) scriptEndBlipSpawnMs = timeMs;
+        }
+
+        /// <summary>call_callback_mod("sg_endblip_destroy") — clears the closing curtain.</summary>
+        public void TriggerEndBlipDestroy(double timeMs)
+        {
+            if (double.IsFinite(timeMs)) scriptEndBlipDestroyMs = timeMs;
+        }
+
+        /// <summary>Drops script state; call when a chart starts or restarts.</summary>
+        public void ResetScriptTriggers()
+        {
+            scriptEndBlipSpawnMs = double.NegativeInfinity;
+            scriptEndBlipDestroyMs = double.NegativeInfinity;
+        }
+
         public GimmickNativeOverlayView(SkinProvider skinProvider)
         {
             skin = skinProvider;
         }
 
-        public void Draw(VsmTimeline timeline, double timeMs, double beat)
+        public void Draw(VsmTimeline timeline, double timeMs, double beat,
+            Play.ModValueStore store = null)
         {
             if (timeline == null || skin == null) return;
             if (string.Equals(timeline.ObjectName, "obj_ram_gimmick",
                     StringComparison.OrdinalIgnoreCase))
-                DrawRam(timeline, timeMs, beat);
+                DrawRam(timeline, timeMs, beat, store);
             else if (string.Equals(timeline.ObjectName, "obj_00_gimmick",
                          StringComparison.OrdinalIgnoreCase))
-                DrawZero(timeline, timeMs);
+                DrawZero(timeline, timeMs, store);
 
             if (string.Equals(timeline.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase))
-                DrawScreenCover(timeline, timeMs, beat);
+                DrawScreenCover(timeline, timeMs, beat, store);
         }
 
         public void DrawEndBlip(VsmTimeline timeline, double timeMs)
         {
-            if (!Play.GimmickEndBlip.TrySample(timeline, timeMs, out float heightScale)) return;
+            if (!Play.GimmickEndBlip.TrySample(timeline, timeMs, out float heightScale,
+                    scriptEndBlipSpawnMs, scriptEndBlipDestroyMs))
+                return;
 
             float grid = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
             var canvas = new Rect((Screen.width - 320f * grid) * 0.5f,
@@ -61,9 +87,10 @@ namespace InfinityCreating.View
             }
         }
 
-        void DrawScreenCover(VsmTimeline timeline, double timeMs, double beat)
+        void DrawScreenCover(VsmTimeline timeline, double timeMs, double beat,
+            Play.ModValueStore store)
         {
-            var state = Play.GimmickScreenCover.Sample(timeline, timeMs, beat);
+            var state = Play.GimmickScreenCover.Sample(timeline, timeMs, beat, store);
             if (!state.HasVisibleEffect) return;
 
             float grid = Screen.height / 180f;
@@ -118,12 +145,13 @@ namespace InfinityCreating.View
             GUI.DrawTexture(rect, texture, ScaleMode.StretchToFill, true);
         }
 
-        void DrawRam(VsmTimeline timeline, double timeMs, double beat)
+        void DrawRam(VsmTimeline timeline, double timeMs, double beat,
+            Play.ModValueStore store)
         {
             float g = Screen.height / 180f;
             float ox = (Screen.width - 320f * g) * 0.5f;
 
-            float planeAlpha = Clamp(timeline.ValueAt("planea", timeMs, 0.0));
+            float planeAlpha = Clamp(Play.ModRead.At(store, timeline, "planea", timeMs, 0.0));
             Texture2D plane = null;
             if (beat > 152.0 && planeAlpha > 0.001f)
             {
@@ -133,7 +161,7 @@ namespace InfinityCreating.View
             }
             DrawCentered(plane, 160f, 90f, 0.75f, 0.75f, 0f, planeAlpha, g, ox);
 
-            float textAlpha = Clamp(timeline.ValueAt("texta", timeMs, 0.0));
+            float textAlpha = Clamp(Play.ModRead.At(store, timeline, "texta", timeMs, 0.0));
             if (textAlpha > 0.001f)
             {
                 DrawText("蓝色  =  左侧", 60f, 80f,
@@ -144,36 +172,36 @@ namespace InfinityCreating.View
 
             for (int i = 1; i <= 7; i++)
             {
-                float alpha = Clamp(timeline.ValueAt("imga" + i, timeMs, 0.0));
+                float alpha = Clamp(Play.ModRead.At(store, timeline, "imga" + i, timeMs, 0.0));
                 if (alpha <= 0.001f) continue;
                 Texture2D texture = skin.RamNativeImage(i);
                 if (texture == null) continue;
-                float x = (float)timeline.ValueAt("imgx" + i, timeMs, 0.0);
-                float y = (float)timeline.ValueAt("imgy" + i, timeMs, 0.0);
-                float scale = (float)(timeline.ValueAt("imgzm" + i, timeMs, 1.0)
-                    * timeline.ValueAt("imgzmb" + i, timeMs, 1.0));
-                float scaleX = scale * (float)timeline.ValueAt("imgzmx" + i, timeMs, 1.0);
-                float scaleY = scale * (float)timeline.ValueAt("imgzmy" + i, timeMs, 1.0);
-                float rotation = (float)timeline.ValueAt("imgrz" + i, timeMs, 0.0);
+                float x = (float)Play.ModRead.At(store, timeline, "imgx" + i, timeMs, 0.0);
+                float y = (float)Play.ModRead.At(store, timeline, "imgy" + i, timeMs, 0.0);
+                float scale = (float)(Play.ModRead.At(store, timeline, "imgzm" + i, timeMs, 1.0)
+                    * Play.ModRead.At(store, timeline, "imgzmb" + i, timeMs, 1.0));
+                float scaleX = scale * (float)Play.ModRead.At(store, timeline, "imgzmx" + i, timeMs, 1.0);
+                float scaleY = scale * (float)Play.ModRead.At(store, timeline, "imgzmy" + i, timeMs, 1.0);
+                float rotation = (float)Play.ModRead.At(store, timeline, "imgrz" + i, timeMs, 0.0);
                 DrawCentered(texture, x, y, scaleX, scaleY, rotation, alpha, g, ox);
             }
         }
 
-        void DrawZero(VsmTimeline timeline, double timeMs)
+        void DrawZero(VsmTimeline timeline, double timeMs, Play.ModValueStore store)
         {
             float g = Screen.height / 180f;
             float ox = (Screen.width - 320f * g) * 0.5f;
-            float blipAlpha = Clamp(timeline.ValueAt("blipalpha", timeMs, 0.0));
-            float blipZoom = (float)timeline.ValueAt("blipzoom", timeMs, 0.0);
+            float blipAlpha = Clamp(Play.ModRead.At(store, timeline, "blipalpha", timeMs, 0.0));
+            float blipZoom = (float)Play.ModRead.At(store, timeline, "blipzoom", timeMs, 0.0);
             if (blipAlpha > 0.001f && Mathf.Abs(blipZoom) > 0.001f)
                 DrawCentered(skin.ZeroBlip(), 160f, 82f,
                     blipZoom * 2f, blipZoom * 2f, 0f, blipAlpha, g, ox);
 
-            float satAlpha = Clamp(timeline.ValueAt("satal", timeMs, 0.0));
+            float satAlpha = Clamp(Play.ModRead.At(store, timeline, "satal", timeMs, 0.0));
             if (satAlpha > 0.001f)
             {
-                float x = (float)timeline.ValueAt("satx", timeMs, 0.0);
-                float y = (float)timeline.ValueAt("saty", timeMs, 0.0);
+                float x = (float)Play.ModRead.At(store, timeline, "satx", timeMs, 0.0);
+                float y = (float)Play.ModRead.At(store, timeline, "saty", timeMs, 0.0);
                 DrawCentered(skin.ZeroSaturday(), x, y, 0.35f, 0.35f, 0f,
                     satAlpha, g, ox);
             }

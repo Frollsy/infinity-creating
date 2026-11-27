@@ -176,6 +176,19 @@ namespace InfinityCreating
             app.ChartStarted += OnChartStarted;
             app.PlaybackJumped += OnPlaybackJumped;
             app.PlaybackSpeedChanged += OnPlaybackSpeedChanged;
+            // The controller owns the script-written value store, so wiring has to wait until it
+            // exists: everything above is constructed first.
+            proxyComposite.Mods = app.Mods;
+            app.CmpfHost.LogLine = AppendCmpfLog;
+            app.CmpfScripts.ErrorLog = AppendCmpfRuntimeLog;
+            app.CmpfHost.Input = new GameCmpfInput(this);
+            app.CmpfHost.Judge = app;
+            slashLayer.Mods = app.Mods;
+            backgroundParticles.Mods = app.Mods;
+            plauditeBurstLayer.Mods = app.Mods;
+            particleGlow.Mods = app.Mods;
+            distortedBackground.Mods = app.Mods;
+            view.Mods = app.Mods;
             Debug.Log($"[Infinity/Creating] charts root = {chartsRoot}  songs = {app.Songs.Count}  skin = {skinMode}");
         }
 
@@ -390,10 +403,12 @@ namespace InfinityCreating
             }
 
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
+            DrainCmpfTriggers();
             Play.NoteMotionSampler.SampleInto(
-                noteMotion, app.Vsm, app.VisualTimeMs, settings.NoteSpeed);
+                noteMotion, app.Vsm, app.VisualTimeMs, settings.NoteSpeed, app.Mods);
             TraceNoteClock();
             long traceGame = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
 
             if (app.JudgedThisFrame) EmitHitParticles();
 
@@ -443,15 +458,15 @@ namespace InfinityCreating
                 view.SetSkinFrame(app.Vsm, app.VisualTimeMs, app.SkinChangeEnabled);
                 view.Render(app.VisualTimeMs, noteMotion);
                 tracePlayfield = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+                gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs, app.Mods);
                 traceImages = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                checkerLayer.Render(app.Vsm, app.VisualTimeMs);
+                checkerLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
                 slashLayer.Render(app.Vsm, app.VisualTimeMs);
                 sideThingLayer.Render(app.Vsm, app.VisualTimeMs);
-                dfLayer.Render(app.Vsm, app.VisualTimeMs);
-                starLayer.Render(app.Vsm, app.VisualTimeMs);
+                dfLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
+                starLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
                 fireworkLayer.Render(app.Vsm, app.VisualTimeMs);
-                textLayer.Render(app.Vsm, app.VisualTimeMs);
+                textLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
                 view.EndFrame();
                 distortedBackground.Render(cam, transform, skin, backgroundParticles, app.Vsm,
                     app.VisualTimeMs, proxyComposite.PostProcessEnabled && app.DistortBackgroundEnabled,
@@ -534,7 +549,7 @@ namespace InfinityCreating
             checkerLayer.SetBackgroundOnly(true);
             starLayer.SetBackgroundOnly(true);
             textLayer.SetVisible(false);
-            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs, app.Mods);
 
             cam.targetTexture = proxyComposite.BackgroundTexture;
             cam.Render();
@@ -545,9 +560,9 @@ namespace InfinityCreating
             gimmickImages.SetBackgroundOnly(false);
             checkerLayer.SetBackgroundOnly(false);
             starLayer.SetBackgroundOnly(false);
-            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs, app.Mods);
             textLayer.SetVisible(true);
-            textLayer.Render(app.Vsm, app.VisualTimeMs);
+            textLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
             hudWorld.SetVisible(showHud);
             if (showHud)
                 hudWorld.Render(BuildHud(), includeFixedJudgement: false);
@@ -609,7 +624,7 @@ namespace InfinityCreating
             {
                 float halfWidth = hud.ComboHalfWidth(hit.ComboAfter);
                 bool hideCombo = app.Vsm != null &&
-                    app.Vsm.ValueAt("hide_combo", t, 0.0) != 0.0;
+                    Play.ModRead.At(app.Mods, app.Vsm, "hide_combo", t, 0.0) != 0.0;
                 if (halfWidth > 0f && !hideCombo)
                     view.HitFx?.EmitComboDust(halfWidth, t, app.Vsm != null && app.Vsm.HasProxyEvents);
             }
@@ -775,6 +790,10 @@ namespace InfinityCreating
             sideThingLayer?.SetChart(app.Vsm);
             dfLayer?.SetChart(app.Vsm);
             starLayer?.SetChart(app.Vsm);
+            fireworkLayer?.ResetScriptTriggers();
+            sideThingLayer?.ResetScriptTriggers();
+            view?.ResetScriptSkin();
+            nativeOverlay?.ResetScriptTriggers();
             textLayer?.SetCatalog(app.Text);
             proxyComposite?.Clear();
             lastPlayedFolder = song.FolderRel;
@@ -886,6 +905,292 @@ namespace InfinityCreating
         }
 
         // --------------------------------------------------------------------- UI
+        readonly System.Random scriptRandom = new System.Random(20261127);
+
+        readonly System.Collections.Generic.HashSet<string> unhandledCmpfCallbacks =
+            new System.Collections.Generic.HashSet<string>(
+                System.StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Unity-backed input for the mpf scripts. Lane reads go through the player key bindings;
+        /// the raw keyboard and mouse reads ignore them, like the reference does.
+        /// </summary>
+        sealed class GameCmpfInput : Play.Cmpf.ICmpfInput
+        {
+            readonly Game game;
+
+            public GameCmpfInput(Game game) { this.game = game; }
+
+            public bool LanePressed(int lane)
+                => lane >= 0 && lane < 4 && Input.GetKeyDown(game.laneKeyCodes[lane]);
+
+            public bool LaneReleased(int lane)
+                => lane >= 0 && lane < 4 && Input.GetKeyUp(game.laneKeyCodes[lane]);
+
+            public bool LaneHeld(int lane)
+                => lane >= 0 && lane < 4 && Input.GetKey(game.laneKeyCodes[lane]);
+
+            /// <summary>
+            /// Scripts pass GameMaker key codes (vk_shift 16, ord("M") 77, ...), so the number has
+            /// to be translated before Unity can answer it. See <see cref="App.CmpfKeyMap"/>.
+            /// </summary>
+            public bool KeyState(int keyCode, int state) => App.CmpfKeyMap.IsDown(keyCode, state);
+
+            public bool MouseButton(int button, int state)
+            {
+                // Script buttons: 0 left, 1 middle, 2 right, 3 any. Unity: 0 left, 1 right, 2 middle.
+                if (button == 3)
+                {
+                    for (int i = 0; i < 3; i++)
+                        if (MouseButton(i, state)) return true;
+                    return false;
+                }
+                int unity = button == 1 ? 2 : button == 2 ? 1 : 0;
+                switch (state)
+                {
+                    case 0: return Input.GetMouseButtonDown(unity);
+                    case 1: return Input.GetMouseButtonUp(unity);
+                    default: return Input.GetMouseButton(unity);
+                }
+            }
+
+            public bool WheelUp() => Input.mouseScrollDelta.y > 0.01f;
+
+            public bool WheelDown() => Input.mouseScrollDelta.y < -0.01f;
+
+            public void MousePosition(out double x, out double y)
+            {
+                float grid = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
+                float originX = (Screen.width - 320f * grid) * 0.5f;
+                float originY = (Screen.height - 180f * grid) * 0.5f;
+                Vector3 pointer = Input.mousePosition;
+                x = (pointer.x - originX) / grid;
+                // Room space grows downward, screen space grows upward.
+                y = 180.0 - (pointer.y - originY) / grid;
+            }
+        }
+        /// <summary>
+        /// Sink for write_log: one line to the player log and to log_mpf.[chart].[difficulty].log
+        /// next to the build, so a chart author can read it without the console.
+        /// </summary>
+        void AppendCmpfLog(string line)
+        {
+            Debug.Log("[Infinity/Creating] cmpf log: " + line);
+            AppendCmpfLogFile("log_mpf", line);
+        }
+
+        /// <summary>
+        /// Runtime errors of the room scripts, written to
+        /// <c>mpfruntime.[chart].[difficulty].log</c> exactly like updateMod.gml does.
+        /// </summary>
+        void AppendCmpfRuntimeLog(string line)
+        {
+            Debug.Log("[Infinity/Creating] cmpf runtime: " + line);
+            AppendCmpfLogFile("mpfruntime", line);
+        }
+
+        /// <summary>
+        /// Both cmpf log files are named after the loaded chart and difficulty: the reference uses
+        /// <c>[chart id].[difficulty]</c>, so a chart's own logs never mix with another chart's.
+        /// </summary>
+        void AppendCmpfLogFile(string prefix, string line)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(CmpfLogPath(prefix), line + "\n");
+            }
+            catch (System.Exception)
+            {
+                // Logging must never take the chart down.
+            }
+        }
+
+        string CmpfLogPath(string prefix)
+        {
+            string directory = System.IO.Path.GetDirectoryName(Application.dataPath);
+            if (string.IsNullOrEmpty(directory)) directory = ".";
+            string chart = app?.CurrentSong != null ? app.CurrentSong.FolderRel : null;
+            string difficulty = app?.CurrentDifficulty;
+            if (string.IsNullOrEmpty(chart)) chart = "chart";
+            if (string.IsNullOrEmpty(difficulty)) difficulty = "diff";
+            return System.IO.Path.Combine(directory,
+                prefix + "." + LogNamePart(chart) + "." + LogNamePart(difficulty) + ".log");
+        }
+
+        /// <summary>Keeps a chart id usable as one file-name segment on every platform.</summary>
+        static string LogNamePart(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "unknown";
+            var builder = new System.Text.StringBuilder(text.Length);
+            foreach (char character in text)
+            {
+                bool illegal = character == '/' || character == '\\' || character == ':' ||
+                               Array.IndexOf(System.IO.Path.GetInvalidFileNameChars(), character) >= 0;
+                builder.Append(illegal ? '_' : character);
+            }
+            return builder.ToString();
+        }
+        /// <summary>
+        /// Hands script-raised callback triggers to the layers that can render them. Anything not
+        /// consumed yet is reported once so a chart author sees which gimmick is still missing.
+        /// </summary>
+        void DrainCmpfTriggers()
+        {
+            var scheduler = app?.CmpfHost?.Scheduler;
+            if (scheduler == null) return;
+            while (scheduler.TryTakeTrigger(out Play.Cmpf.CmpfTrigger trigger))
+            {
+                if (RouteCmpfTrigger(trigger)) continue;
+                if (unhandledCmpfCallbacks.Add(trigger.Name))
+                    Debug.Log("[Infinity/Creating] cmpf callback '" + trigger.Name
+                        + "' has no handler yet; the trigger was dropped");
+            }
+        }
+
+        /// <summary>
+        /// Dispatches one script trigger. Both phases are routed: a gimmick that only has a start
+        /// behaviour consumes its end trigger as a no-op instead of being reported as unhandled.
+        /// </summary>
+        bool RouteCmpfTrigger(in Play.Cmpf.CmpfTrigger trigger)
+        {
+            double now = app.VisualTimeMs;
+            bool isStart = trigger.Phase == Play.Cmpf.CmpfTriggerPhase.Start;
+            switch ((trigger.Name ?? string.Empty).ToLowerInvariant())
+            {
+                case "slash_anycol":
+                case "slash_anycol_new":
+                case "lr_slash":
+                    if (!isStart) return true;
+                    return slashLayer != null &&
+                           slashLayer.TriggerSlash(trigger.Name, now, now, trigger.Val1,
+                               trigger.Val2);
+
+                case "sc_firework":
+                    if (!isStart) return true;
+                    return fireworkLayer != null &&
+                           fireworkLayer.TriggerFirework(app.Vsm, now, trigger.Val1,
+                               trigger.Val2);
+
+                case "sc_firework_color":
+                    if (isStart) fireworkLayer?.SetScriptColors(trigger.Val1, trigger.Val2);
+                    return true;
+
+                case "sg_endblip":
+                    if (isStart) nativeOverlay?.TriggerEndBlip(now);
+                    return true;
+
+                case "sg_endblip_destroy":
+                    if (isStart) nativeOverlay?.TriggerEndBlipDestroy(now);
+                    return true;
+
+                case "unraveling_sidething":
+                case "sides":
+                case "astellion_sidething":
+                case "apocalypse_sidething":
+                case "apocalpyse_sidething":
+                case "lr_sides_blue":
+                case "lr_sides_red":
+                case "lr_sides_rev_blue":
+                case "lr_sides_rev_red":
+                    if (!isStart) return true;
+                    return sideThingLayer != null &&
+                           sideThingLayer.TriggerSideThing(trigger.Name, now);
+
+                case "df_sideline2":
+                    if (!isStart) return true;
+                    return dfLayer != null && dfLayer.TriggerSideLine2(now);
+
+                case "plaudite_pburst":
+                    if (!isStart) return true;
+                    return plauditeBurstLayer != null &&
+                           plauditeBurstLayer.TriggerBurst(now, trigger.Val1, trigger.Val2);
+
+                case "angelstar_checker_set":
+                    if (!isStart) return true;
+                    return checkerLayer != null && checkerLayer.TriggerRefresh();
+
+                case "jumpto_beat":
+                    if (!isStart) return true;
+                    return app.JumpToBeat(trigger.Val2);
+
+                case "playspeed":
+                    if (!isStart) return true;
+                    return app.MultiplyMusicSpeed(trigger.Val2);
+
+                case "jumpto_s":
+                    if (!isStart) return true;
+                    return app.JumpToSeconds(trigger.Val2, trigger.Val1 != 0);
+
+                case "recolor":
+                    if (!isStart) return true;
+                    return Play.GimmickRecolor.Trigger(app.Mods, scriptRandom);
+
+                case "changeskin":
+                    if (!isStart) return true;
+                    return view != null &&
+                           view.TriggerSkinChange(trigger.Val2, now, app.SkinChangeEnabled);
+
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>Draws the short_msg queue: at most four small lines under the HUD.</summary>
+        /// <summary>
+        /// Font for the cmpf message overlay. The built-in label font has no CJK glyphs, so a
+        /// chart's Chinese short_msg text would draw as nothing; take the same OS font the menus
+        /// use.
+        /// </summary>
+        Font CmpfMessageFont()
+        {
+            if (cmpfMessageFont != null) return cmpfMessageFont;
+            try
+            {
+                cmpfMessageFont = Font.CreateDynamicFontFromOSFont(
+                    new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Arial" }, 32);
+            }
+            catch (System.Exception)
+            {
+                cmpfMessageFont = null;
+            }
+            if (cmpfMessageFont == null)
+                cmpfMessageFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            return cmpfMessageFont;
+        }
+
+        Font cmpfMessageFont;
+
+        void DrawCmpfMessages()
+        {
+            var queue = app?.CmpfHost?.Messages;
+            if (queue == null || queue.Count == 0) return;
+
+            float scale = Mathf.Max(1f, Screen.height / 720f);
+            var style = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(13f * scale),
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = true,
+                font = CmpfMessageFont(),
+            };
+            Color oldColor = GUI.color;
+            float width = 520f * scale;
+            float x = (Screen.width - width) * 0.5f;
+            float y = Screen.height * 0.08f;
+            for (int i = 0; i < queue.Count; i++)
+            {
+                string text = queue[i].Text;
+                float height = Mathf.Clamp(style.CalcHeight(new GUIContent(text), width),
+                    20f * scale, 60f * scale);
+                var rect = new Rect(x, y, width, height);
+                GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                GUI.DrawTexture(rect, Texture2D.whiteTexture);
+                GUI.color = new Color(1f, 1f, 1f, 0.92f);
+                GUI.Label(rect, text, style);
+                y += height + 4f * scale;
+            }
+            GUI.color = oldColor;
+        }
         void OnGUI()
         {
             bool menu = app.State == App.AppState.MainMenu ||
@@ -962,7 +1267,7 @@ namespace InfinityCreating
                             {
                                 proxyComposite.Draw();
                                 nativeOverlay.Draw(app.Vsm, app.VisualTimeMs,
-                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0);
+                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0, app.Mods);
                                 dfLayer.DrawFixed(app.Vsm, app.VisualTimeMs);
                                 view.HitFx?.DrawFixedComboDust();
                                 if (hudWorld.HasArt)
@@ -977,12 +1282,13 @@ namespace InfinityCreating
                             {
                                 if (!hudWorld.HasArt) hud.Draw(BuildHud());
                                 nativeOverlay.Draw(app.Vsm, app.VisualTimeMs,
-                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0);
+                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0, app.Mods);
                                 dfLayer.DrawFixed(app.Vsm, app.VisualTimeMs);
                             }
                         }
                         if (Event.current.type == EventType.Repaint)
                             nativeOverlay.DrawEndBlip(app.Vsm, app.VisualTimeMs);
+                        DrawCmpfMessages();
                     }
                     else
                     {
@@ -1074,7 +1380,7 @@ namespace InfinityCreating
                 TimingOffsetMs = settings.TimingOffsetMs,
                 VisualOffsetMs = settings.VisualOffsetMs,
                 UiAlpha = app.Vsm != null
-                    ? (float)Math.Clamp(app.Vsm.ValueAt("uialpha", app.VisualTimeMs, 1.0), 0.0, 1.0)
+                    ? (float)Math.Clamp(Play.ModRead.At(app.Mods, app.Vsm, "uialpha", app.VisualTimeMs, 1.0), 0.0, 1.0)
                     : 1f,
                 ChromeAlpha = proxyComposite != null && proxyComposite.Active
                     && !hudWorld.HasArt
@@ -1082,7 +1388,7 @@ namespace InfinityCreating
                     : 1f,
                 ComboAlpha = 1f,
                 HideCombo = app.Vsm != null &&
-                    app.Vsm.ValueAt("hide_combo", app.VisualTimeMs, 0.0) != 0.0,
+                    Play.ModRead.At(app.Mods, app.Vsm, "hide_combo", app.VisualTimeMs, 0.0) != 0.0,
             };
 
             if (app.Session != null && app.Chart != null)

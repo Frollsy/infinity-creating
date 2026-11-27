@@ -43,10 +43,10 @@ namespace InfinityCreating.Play
             return Math.Clamp((int)Math.Round(e.To), 0, DefaultColor);
         }
 
-        public static double CloseSeconds(VsmTimeline timeline, string track, double timeMs)
+        public static double CloseSeconds(VsmTimeline timeline, string track, double timeMs,
+            ModValueStore store = null)
         {
-            double value = timeline?.ValueAt(track, timeMs, DefaultCloseSeconds)
-                           ?? DefaultCloseSeconds;
+            double value = ModRead.At(store, timeline, track, timeMs, DefaultCloseSeconds);
             return double.IsFinite(value) ? Math.Max(0.01, value) : DefaultCloseSeconds;
         }
 

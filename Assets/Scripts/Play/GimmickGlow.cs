@@ -34,8 +34,9 @@ namespace InfinityCreating.Play
             }
         }
 
-        public static float SampleIntensity(VsmTimeline timeline, double timeMs)
-            => timeline == null ? 0f : (float)timeline.ValueAt("fx_glow", timeMs, 0.0);
+        public static float SampleIntensity(VsmTimeline timeline, double timeMs,
+            ModValueStore store = null)
+            => (float)ModRead.At(store, timeline, "fx_glow", timeMs, 0.0);
 
         public static bool IsVisible(float intensity)
             => Math.Abs(intensity) > IntensityEpsilon;

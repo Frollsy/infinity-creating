@@ -69,7 +69,8 @@ namespace InfinityCreating.View
                 container.gameObject.SetActive(visible);
         }
 
-        public void Render(VsmTimeline timeline, double timeMs)
+        public void Render(VsmTimeline timeline, double timeMs,
+            Play.ModValueStore store = null)
         {
             if (timeline == null || catalog.Tracks.Count == 0)
             {
@@ -81,7 +82,7 @@ namespace InfinityCreating.View
                 pair.Value.SeenThisFrame = false;
 
             double beat = timeline.BeatAtTime(timeMs);
-            int count = catalog.SampleInto(timeline, beat, timeMs, snapshotBuffer);
+            int count = catalog.SampleInto(timeline, beat, timeMs, snapshotBuffer, store);
             for (int i = 0; i < count; i++)
             {
                 var snapshot = snapshotBuffer[i];

@@ -11,6 +11,8 @@ namespace InfinityCreating.View
     /// </summary>
     public sealed class GimmickPlauditeBurstLayer
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         sealed class Particle
         {
             public SpriteRenderer Renderer;
@@ -163,6 +165,23 @@ namespace InfinityCreating.View
             DrawParticles();
         }
 
+        /// <summary>
+        /// call_callback_mod("plaudite_pburst"). value1 &gt; 0 means "spray for value2 milliseconds,
+        /// one particle per frame"; otherwise it is a single burst whose density is value2.
+        /// </summary>
+        public bool TriggerBurst(double startMs, double mode, double amount)
+        {
+            if (timeline == null || !double.IsFinite(startMs)) return false;
+            if (double.IsFinite(mode) && mode > 0)
+            {
+                double duration = double.IsFinite(amount) && amount > 0 ? amount : 100.0;
+                continuousEndMs = Math.Max(continuousEndMs, startMs + duration);
+                return true;
+            }
+            int count = double.IsFinite(amount) && amount >= 1 ? (int)Math.Round(amount) : 1;
+            SpawnMany(startMs, count, unchecked((int)emissionSerial++));
+            return true;
+        }
         void Reset(double timeMs)
         {
             HideAll();
@@ -211,7 +230,7 @@ namespace InfinityCreating.View
 
         void SpawnMany(double timeMs, int count, int eventOrder)
         {
-            double speedMultiplier = timeline.ValueAt(
+            double speedMultiplier = Play.ModRead.At(Mods, timeline, 
                 "pburstspeed", timeMs, 1.0);
             int limit = Math.Min(count, PlauditeBurstGimmick.MaxCount);
             for (int i = 0; i < limit; i++)
@@ -224,7 +243,7 @@ namespace InfinityCreating.View
 
         void SpawnOne(double timeMs)
         {
-            double speedMultiplier = timeline.ValueAt(
+            double speedMultiplier = Play.ModRead.At(Mods, timeline, 
                 "pburstspeed", timeMs, 1.0);
             uint seed = unchecked((uint)emissionSerial++ * 2654435761u
                 + (uint)Math.Floor(timeMs * 16.0));
@@ -315,7 +334,7 @@ namespace InfinityCreating.View
             Texture2D next = null;
             if (jacketCatalog != null)
             {
-                var choice = jacketCatalog.Resolve(timeline, timeMs);
+                var choice = jacketCatalog.Resolve(timeline, timeMs, Mods);
                 next = choice.Kind == BackgroundJacketKind.Builtin
                     ? skin != null ? skin.BuiltinJacket(choice.Builtin) : null
                     : skin != null ? skin.Jacket(choice.Path) : null;

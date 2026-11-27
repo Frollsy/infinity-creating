@@ -302,17 +302,18 @@ namespace InfinityCreating
             return false;
         }
 
-        public IReadOnlyList<TextRenderSnapshot> Sample(VsmTimeline timeline, double timeMs)
+        public IReadOnlyList<TextRenderSnapshot> Sample(VsmTimeline timeline, double timeMs,
+            Play.ModValueStore store = null)
         {
             if (timeline == null) return Array.Empty<TextRenderSnapshot>();
-            return Sample(timeline, timeline.BeatAtTime(timeMs), timeMs);
+            return Sample(timeline, timeline.BeatAtTime(timeMs), timeMs, store);
         }
 
         public IReadOnlyList<TextRenderSnapshot> Sample(VsmTimeline timeline, double beat,
-            double timeMs)
+            double timeMs, Play.ModValueStore store = null)
         {
             var buffer = new TextRenderSnapshot[Tracks.Count];
-            int count = SampleInto(timeline, beat, timeMs, buffer);
+            int count = SampleInto(timeline, beat, timeMs, buffer, store);
             var result = new List<TextRenderSnapshot>(count);
             for (int i = 0; i < count; i++)
                 result.Add(buffer[i]);
@@ -323,7 +324,7 @@ namespace InfinityCreating
         /// Samples into a per-chart struct buffer. Returns the used prefix length.
         /// </summary>
         public int SampleInto(VsmTimeline timeline, double beat, double timeMs,
-            TextRenderSnapshot[] result)
+            TextRenderSnapshot[] result, Play.ModValueStore store = null)
         {
             if (timeline == null || result == null || result.Length == 0) return 0;
             int count = 0;
@@ -336,20 +337,20 @@ namespace InfinityCreating
                 TextRenderSnapshot snapshot;
                 if (track.Legacy)
                 {
-                    double alpha = timeline.ValueAt("textalp", timeMs, 1.0);
+                    double alpha = Play.ModRead.At(store, timeline, "textalp", timeMs, 1.0);
                     if (alpha <= 0.0) continue;
                     snapshot = new TextRenderSnapshot
                     {
                         Id = track.Id,
                         Content = cue.Content,
-                        X = timeline.ValueAt("textX", timeMs, DefaultLegacyX),
-                        Y = timeline.ValueAt("textY", timeMs, DefaultLegacyY),
-                        RotationDeg = timeline.ValueAt("textrot", timeMs, 0.0),
+                        X = Play.ModRead.At(store, timeline, "textX", timeMs, DefaultLegacyX),
+                        Y = Play.ModRead.At(store, timeline, "textY", timeMs, DefaultLegacyY),
+                        RotationDeg = Play.ModRead.At(store, timeline, "textrot", timeMs, 0.0),
                         Alpha = alpha,
-                        Scale = timeline.ValueAt("textscale", timeMs, 1.0),
+                        Scale = Play.ModRead.At(store, timeline, "textscale", timeMs, 1.0),
                         LineSeparation = 1.0,
                         MaxRowChars = double.PositiveInfinity,
-                        ColorRgb = LegacyColor(timeline, timeMs),
+                        ColorRgb = LegacyColor(store, timeline, timeMs),
                         HorizontalAlignment = TextHorizontalAlignment.Center,
                         VerticalAlignment = TextVerticalAlignment.Top,
                         Legacy = true,
@@ -359,25 +360,25 @@ namespace InfinityCreating
                 else
                 {
                     string suffix = track.ModSuffix ?? string.Empty;
-                    double alpha = timeline.ValueAt("textalp" + suffix, timeMs, 1.0);
+                    double alpha = Play.ModRead.At(store, timeline, "textalp" + suffix, timeMs, 1.0);
                     if (alpha <= 0.0) continue;
-                    double alignV = timeline.ValueAt("textalignv" + suffix, timeMs, 0.0);
-                    double alignH = timeline.ValueAt("textalignh" + suffix, timeMs, 1.0);
+                    double alignV = Play.ModRead.At(store, timeline, "textalignv" + suffix, timeMs, 0.0);
+                    double alignH = Play.ModRead.At(store, timeline, "textalignh" + suffix, timeMs, 1.0);
                     snapshot = new TextRenderSnapshot
                     {
                         Id = track.Id,
                         Content = cue.Content,
-                        X = timeline.ValueAt("textX" + suffix, timeMs, 0.0)
-                            + timeline.ValueAt("textX" + suffix + "b", timeMs, 0.0),
-                        Y = timeline.ValueAt("textY" + suffix, timeMs, 0.0)
-                            + timeline.ValueAt("textY" + suffix + "b", timeMs, 0.0),
-                        RotationDeg = timeline.ValueAt("textrot" + suffix, timeMs, 0.0),
+                        X = Play.ModRead.At(store, timeline, "textX" + suffix, timeMs, 0.0)
+                            + Play.ModRead.At(store, timeline, "textX" + suffix + "b", timeMs, 0.0),
+                        Y = Play.ModRead.At(store, timeline, "textY" + suffix, timeMs, 0.0)
+                            + Play.ModRead.At(store, timeline, "textY" + suffix + "b", timeMs, 0.0),
+                        RotationDeg = Play.ModRead.At(store, timeline, "textrot" + suffix, timeMs, 0.0),
                         Alpha = alpha,
-                        Scale = timeline.ValueAt("textscale" + suffix, timeMs, 1.0),
-                        LineSeparation = timeline.ValueAt("textsep" + suffix, timeMs, 1.0),
-                        MaxRowChars = timeline.ValueAt("textmaxwidth" + suffix, timeMs,
+                        Scale = Play.ModRead.At(store, timeline, "textscale" + suffix, timeMs, 1.0),
+                        LineSeparation = Play.ModRead.At(store, timeline, "textsep" + suffix, timeMs, 1.0),
+                        MaxRowChars = Play.ModRead.At(store, timeline, "textmaxwidth" + suffix, timeMs,
                             DefaultMaxRowChars),
-                        ColorRgb = Rgb24(timeline.ValueAt("textcolrgb" + suffix, timeMs,
+                        ColorRgb = Rgb24(Play.ModRead.At(store, timeline, "textcolrgb" + suffix, timeMs,
                             16777215.0)),
                         HorizontalAlignment = (TextHorizontalAlignment)NormalizeAlignment(alignH),
                         VerticalAlignment = (TextVerticalAlignment)NormalizeAlignment(alignV),
@@ -391,10 +392,10 @@ namespace InfinityCreating
             return count;
         }
 
-        static uint LegacyColor(VsmTimeline timeline, double timeMs)
+        static uint LegacyColor(Play.ModValueStore store, VsmTimeline timeline, double timeMs)
         {
-            uint value = Rgb24(timeline.ValueAt("textcolhex", timeMs, 16777215.0));
-            bool rgbInput = timeline.ValueAt("col_convertion", timeMs, 0.0) != 0.0;
+            uint value = Rgb24(Play.ModRead.At(store, timeline, "textcolhex", timeMs, 16777215.0));
+            bool rgbInput = Play.ModRead.At(store, timeline, "col_convertion", timeMs, 0.0) != 0.0;
             if (rgbInput) return value;
 
             uint r = value & 0xFFu;

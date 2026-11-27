@@ -5,6 +5,8 @@ namespace InfinityCreating.View
     /// <summary>Blurs the ambient particle layer before the playfield is drawn.</summary>
     public sealed class ParticleGlowView
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         public const int SourceLayer = 29;
         static readonly float[] Radii = { 3.031433f, -9.189587f, 27.857618f, -84.44851f, 256f };
 
@@ -18,7 +20,7 @@ namespace InfinityCreating.View
         public void Render(Camera gameplayCamera, Transform gameplayRoot, VsmTimeline timeline,
             double timeMs, bool enabled)
         {
-            float intensity = (float)(timeline?.ValueAt("fx_particleglow", timeMs, 0.5) ?? 0.5);
+            float intensity = (float)Play.ModRead.At(Mods, timeline, "fx_particleglow", timeMs, 0.5);
             if (!enabled || !float.IsFinite(intensity) || intensity <= 0f)
             {
                 Hide();

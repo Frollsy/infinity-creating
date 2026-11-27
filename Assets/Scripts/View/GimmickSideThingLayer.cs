@@ -99,10 +99,61 @@ namespace InfinityCreating.View
                 if (used >= MaxRenderers) break;
             }
 
+            if (!ReferenceEquals(scriptedTimeline, timeline))
+            {
+                scripted.Clear();
+                scriptedTimeline = timeline;
+            }
+            for (int i = scripted.Count - 1; i >= 0; i--)
+                if (timeMs - scripted[i].StartMs > SideThingGimmick.CallbackLifetimeMs)
+                    scripted.RemoveAt(i);
+            for (int i = 0; i < scripted.Count; i++)
+            {
+                ScriptedSideThing entry = scripted[i];
+                double age = (timeMs - entry.StartMs) / 1000.0;
+                if (age < 0.0 || age >= SideThingGimmick.CallbackLifetimeMs / 1000.0)
+                    continue;
+                if (used >= MaxRenderers) break;
+                DrawCallback(entry.Kind, entry.Order, age);
+            }
+
             HideFrom(used);
             root.gameObject.SetActive(used > 0);
         }
 
+        struct ScriptedSideThing
+        {
+            public SideThingKind Kind;
+            public int Order;
+            public double StartMs;
+        }
+
+        readonly List<ScriptedSideThing> scripted = new List<ScriptedSideThing>();
+        VsmTimeline scriptedTimeline;
+        int scriptedCounter;
+
+        /// <summary>
+        /// call_callback_mod for the sidething family: unraveling / astellion / apocalypse and the
+        /// four lr_sides variants. Returns false when the name is not a sidething gimmick.
+        /// </summary>
+        public bool TriggerSideThing(string name, double startMs)
+        {
+            if (!SideThingGimmick.TryResolve(name, out SideThingKind kind)) return false;
+            if (!double.IsFinite(startMs)) return false;
+            scripted.Add(new ScriptedSideThing
+            {
+                Kind = kind, Order = scriptedCounter++, StartMs = startMs,
+            });
+            return true;
+        }
+
+        /// <summary>Drops script state; call when a chart starts or restarts.</summary>
+        public void ResetScriptTriggers()
+        {
+            scripted.Clear();
+            scriptedTimeline = null;
+            scriptedCounter = 0;
+        }
         void DrawCallback(SideThingKind kind, int eventOrder, double age)
         {
             if (SideThingGimmick.IsLorelei(kind))

@@ -53,16 +53,16 @@ namespace InfinityCreating.Play
         public const string WhiteFlashAsset = "Play/sp_opt_bgwhite_0";
 
         public static GimmickScreenCoverState Sample(
-            VsmTimeline timeline, double timeMs, double beat)
+            VsmTimeline timeline, double timeMs, double beat, ModValueStore store = null)
         {
             if (timeline == null)
                 return default;
             return new GimmickScreenCoverState(
-                (float)timeline.ValueAt("wflash", timeMs, 0.0),
-                (float)timeline.ValueAt("static", timeMs, 0.0),
-                (float)timeline.ValueAt("cover2", timeMs, 0.0),
-                (float)timeline.ValueAt("cover3", timeMs, 0.0),
-                (float)timeline.ValueAt("cover1", timeMs, 0.0),
+                (float)ModRead.At(store, timeline, "wflash", timeMs, 0.0),
+                (float)ModRead.At(store, timeline, "static", timeMs, 0.0),
+                (float)ModRead.At(store, timeline, "cover2", timeMs, 0.0),
+                (float)ModRead.At(store, timeline, "cover3", timeMs, 0.0),
+                (float)ModRead.At(store, timeline, "cover1", timeMs, 0.0),
                 StaticFrameAt(beat));
         }
 

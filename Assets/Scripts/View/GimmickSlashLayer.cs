@@ -11,6 +11,8 @@ namespace InfinityCreating.View
     /// </summary>
     public sealed class GimmickSlashLayer
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         sealed class Instance
         {
             public LineRenderer Line;
@@ -146,15 +148,15 @@ namespace InfinityCreating.View
             bool active = timeline.HasActiveEventAt("slash_anycol", current);
             bool crossed = timeline.HasEventStartBetween("slash_anycol", previous, current);
             if (!active && !crossed) return;
-            if (timeline.ValueAt("slash_anycol", current, 0.0) <= 0.0) return;
+            if (Play.ModRead.At(Mods, timeline, "slash_anycol", current, 0.0) <= 0.0) return;
             SpawnAnyColor(current, 1, CurrentAnyColor(current));
         }
 
         int CurrentAnyColor(double timeMs)
         {
-            int rgb = (int)Math.Round(timeline.ValueAt(
+            int rgb = (int)Math.Round(Play.ModRead.At(Mods, timeline, 
                 "set_slash_col", timeMs, SlashGimmick.DefaultColor));
-            bool swap = Math.Abs(timeline.ValueAt(
+            bool swap = Math.Abs(Play.ModRead.At(Mods, timeline, 
                 "col_convertion", timeMs, 0.0)) > 0.0001;
             Color32 color = SlashGimmick.Color(rgb, swap);
             return (color.r << 16) | (color.g << 8) | color.b;
@@ -183,8 +185,7 @@ namespace InfinityCreating.View
                 var instance = Take();
                 instance.Kind = SlashKind.AnyColor;
                 instance.StartMs = startMs;
-                instance.CloseSeconds = SlashGimmick.CloseSeconds(
-                    timeline, "slash_anycol_close_time", startMs);
+                instance.CloseSeconds = SlashGimmick.CloseSeconds(timeline, "slash_anycol_close_time", startMs, Mods);
                 instance.A = new Vector2(-6f, (float)(random.NextDouble() * 180.0));
                 instance.B = new Vector2(326f, (float)(random.NextDouble() * 180.0));
                 Configure(instance, rgb);
@@ -198,8 +199,7 @@ namespace InfinityCreating.View
                 var instance = Take();
                 instance.Kind = SlashKind.LeftRight;
                 instance.StartMs = startMs;
-                instance.CloseSeconds = SlashGimmick.CloseSeconds(
-                    timeline, "lr_slash_close_time", startMs);
+                instance.CloseSeconds = SlashGimmick.CloseSeconds(timeline, "lr_slash_close_time", startMs, Mods);
                 float side = random.Next(2) == 0 ? 0f : 207f;
                 instance.A = new Vector2(side + (float)(random.NextDouble() * 110.0), -10f);
                 instance.B = new Vector2(side + (float)(random.NextDouble() * 110.0), 190f);
@@ -207,6 +207,42 @@ namespace InfinityCreating.View
             }
         }
 
+        /// <summary>
+        /// Script-driven slash (call_callback_mod). Maps the trigger's value1/value2 the way the
+        /// reference does: value1 is the count for the "_new" and lr variants, value2 is the colour
+        /// and falls back to the current set_slash_col when it is not positive.
+        /// </summary>
+        public bool TriggerSlash(string name, double startMs, double timeMs, double val1,
+            double val2)
+        {
+            if (timeline == null || !double.IsFinite(startMs)) return false;
+            switch ((name ?? string.Empty).ToLowerInvariant())
+            {
+                case "slash_anycol":
+                    SpawnAnyColor(startMs, 1, TriggerColor(val2, CurrentAnyColor(timeMs)));
+                    return true;
+
+                case "slash_anycol_new":
+                    SpawnAnyColor(startMs, TriggerCount(val1),
+                        TriggerColor(val2, CurrentAnyColor(timeMs)));
+                    return true;
+
+                case "lr_slash":
+                    SpawnLeftRight(startMs, TriggerCount(val1), TriggerColor(val2, lrColor));
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        static int TriggerCount(double val1)
+            => double.IsFinite(val1) && val1 >= 1 ? (int)Math.Round(val1) : 1;
+
+        static int TriggerColor(double val2, int fallback)
+            => double.IsFinite(val2) && val2 > 0
+                ? (int)Math.Clamp(Math.Round(val2), 0, 16777215)
+                : fallback;
         Instance Take()
         {
             for (int i = 0; i < pool.Count; i++)

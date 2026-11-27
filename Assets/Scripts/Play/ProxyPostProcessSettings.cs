@@ -168,63 +168,68 @@ namespace InfinityCreating.Play
             return ProxyPostProcessKind.None;
         }
 
-        public static ProxyPostProcessSettings Sample(VsmTimeline timeline, double timeMs)
+        public static ProxyPostProcessSettings Sample(VsmTimeline timeline, double timeMs,
+            ModValueStore store = null)
         {
             if (timeline == null) return Identity;
+            // Every value read below goes through the store first, so a custom mpf write
+            // shadows the .vsm timeline for exactly as long as nothing is animating it.
+            float Val(string name, double fallback)
+                => (float)ModRead.At(store, timeline, name, timeMs, fallback);
             ProxyPostProcessKind kind = KindFor(timeline?.ObjectName);
             float seconds = (float)(timeMs / 1000.0);
             // Global cc mod, independent of the custom/ram final-screen shader.
             // Custom Songs Mod changes cc's original zero default to .01.
-            float chromaAmount = M(timeline, "fx_chroma_distort", timeMs, 0.01);
-            float contrastMix = 1f - M(timeline, "fx_contrast", timeMs, 1.0);
+            float chromaAmount = Val("fx_chroma_distort", 0.01);
+            float contrastMix = 1f - Val("fx_contrast", 1.0);
             if (kind == ProxyPostProcessKind.None) return RoomOnly(seconds, true, chromaAmount, contrastMix);
             var sin = new Vector3(
-                M(timeline, "sina", timeMs, 0.0),
-                M(timeline, "sinp", timeMs, 1.0),
-                M(timeline, "sino", timeMs, 0.0));
+                Val("sina", 0.0),
+                Val("sinp", 1.0),
+                Val("sino", 0.0));
             var cos = new Vector3(
-                M(timeline, "cosa", timeMs, 0.0),
-                M(timeline, "cosp", timeMs, 1.0),
-                M(timeline, "coso", timeMs, 0.0));
+                Val("cosa", 0.0),
+                Val("cosp", 1.0),
+                Val("coso", 0.0));
             var tan = new Vector3(
-                M(timeline, "tana", timeMs, 0.0),
-                M(timeline, "tanp", timeMs, 1.0),
-                M(timeline, "tano", timeMs, 0.0));
+                Val("tana", 0.0),
+                Val("tanp", 1.0),
+                Val("tano", 0.0));
             var twists = new Vector4[4];
             for (int i = 0; i < twists.Length; i++)
             {
                 int number = i + 1;
                 twists[i] = new Vector4(
-                    M(timeline, "twx" + number, timeMs, 0.0),
-                    M(timeline, "twy" + number, timeMs, 0.0),
-                    M(timeline, "twa" + number, timeMs, 0.0) * 0.6f,
-                    M(timeline, "twr" + number, timeMs, 0.4));
+                    Val("twx" + number, 0.0),
+                    Val("twy" + number, 0.0),
+                    Val("twa" + number, 0.0) * 0.6f,
+                    Val("twr" + number, 0.4));
             }
 
             var move = new Vector2(
-                M(timeline, "posx", timeMs, 0.0),
-                M(timeline, "posy", timeMs, 0.0));
-            bool redEnabled = Mathf.Abs(M(timeline, "fx_red", timeMs, 0.0)) > 0.00001f;
+                Val("posx", 0.0),
+                Val("posy", 0.0));
+            bool redEnabled = Mathf.Abs(Val("fx_red", 0.0)) > 0.00001f;
             float redIntensity = Mathf.Clamp01(
-                M(timeline, "fx_red_intensity", timeMs, 1.0));
+                Val("fx_red_intensity", 1.0));
             Color redTint = GimmickRecolor.TintColor(
-                GimmickRecolor.HueAt(timeline, timeMs));
-            var colorise = GimmickColorise.Sample(timeline, timeMs);
-            var hue = GimmickHue.Sample(timeline, timeMs);
-            bool filmEnabled = Math.Abs(M(timeline, "fx_film", timeMs, 0.0)) > 0.00001f;
+                GimmickRecolor.HueAt(timeline, timeMs, store));
+            var colorise = GimmickColorise.Sample(timeline, timeMs, store);
+            var hue = GimmickHue.Sample(timeline, timeMs, store);
+            bool filmEnabled = Math.Abs(Val("fx_film", 0.0)) > 0.00001f;
             if (kind == ProxyPostProcessKind.RamMain)
             {
                 // obj_ram_gimmick_Create_0.shader___ applies these constants before uploading.
                 tan.x *= 0.6f;
                 return new ProxyPostProcessSettings(kind, seconds,
-                    M(timeline, "gray", timeMs, 0.0) * 0.8f,
+                    Val("gray", 0.0) * 0.8f,
                     0f, 0f, 0f,
-                    M(timeline, "fish", timeMs, 0.0) * 0.8f,
-                    M(timeline, "vig", timeMs, 0.0),
-                    M(timeline, "bloom", timeMs, 0.0),
+                    Val("fish", 0.0) * 0.8f,
+                    Val("vig", 0.0),
+                    Val("bloom", 0.0),
                     0f, 0f, 0f, 0f,
-                    M(timeline, "glitchamp", timeMs, 0.0) * 0.5f,
-                    M(timeline, "glitchoffset", timeMs, 0.0),
+                    Val("glitchamp", 0.0) * 0.5f,
+                    Val("glitchoffset", 0.0),
                     0f, move, sin, cos, tan, twists,
                     false, 0f, Color.white,
                     false, 0f, 1f,
@@ -232,35 +237,32 @@ namespace InfinityCreating.Play
             }
 
             return new ProxyPostProcessSettings(kind, seconds,
-                M(timeline, "gray", timeMs, 0.0),
-                M(timeline, "barrel", timeMs, 0.0) + M(timeline, "barrel2", timeMs, 0.0),
-                M(timeline, "hdistort", timeMs, 0.0),
-                M(timeline, "vdistort", timeMs, 0.0),
-                M(timeline, "fish", timeMs, 0.0),
-                M(timeline, "vig", timeMs, 0.0),
-                M(timeline, "bloom", timeMs, 0.0),
-                M(timeline, "abx", timeMs, 0.0),
-                M(timeline, "aby", timeMs, 0.0),
-                M(timeline, "barrelabx", timeMs, 0.0),
-                M(timeline, "barrelaby", timeMs, 0.0),
-                M(timeline, "glitchamp", timeMs, 0.0),
-                M(timeline, "glitchoffset", timeMs, 0.0),
-                M(timeline, "uhnoise", timeMs, 0.0),
+                Val("gray", 0.0),
+                Val("barrel", 0.0) + Val("barrel2", 0.0),
+                Val("hdistort", 0.0),
+                Val("vdistort", 0.0),
+                Val("fish", 0.0),
+                Val("vig", 0.0),
+                Val("bloom", 0.0),
+                Val("abx", 0.0),
+                Val("aby", 0.0),
+                Val("barrelabx", 0.0),
+                Val("barrelaby", 0.0),
+                Val("glitchamp", 0.0),
+                Val("glitchoffset", 0.0),
+                Val("uhnoise", 0.0),
                 move, sin, cos, tan, twists,
                 colorise.Enabled, colorise.Intensity, colorise.Tint,
                 hue.Enabled, hue.HueShift, hue.Saturation,
                 redEnabled, redIntensity, redTint, filmEnabled,
-                M(timeline, "fx_underwater", timeMs, 0.01), true, chromaAmount, contrastMix,
-                M(timeline, "fx_edge", timeMs, 0.0) >= 1f,
-                M(timeline, "fx_posterize_vis", timeMs, 0.0) >= 1f,
-                M(timeline, "fx_posterize", timeMs, 32.0),
-                M(timeline, "fx_twirl", timeMs, 0.0), M(timeline, "fx_zoom", timeMs, 0.0));
+                Val("fx_underwater", 0.01), true, chromaAmount, contrastMix,
+                Val("fx_edge", 0.0) >= 1f,
+                Val("fx_posterize_vis", 0.0) >= 1f,
+                Val("fx_posterize", 32.0),
+                Val("fx_twirl", 0.0), Val("fx_zoom", 0.0));
         }
 
-        static float M(VsmTimeline timeline, string name, double timeMs, double fallback)
-            => (float)timeline.ValueAt(name, timeMs, fallback);
-
-        static bool HasDisplacement(Vector3 value)
+                static bool HasDisplacement(Vector3 value)
             => Mathf.Abs(value.x) > 0.00001f
                || Mathf.Abs(value.z) > 0.00001f;
 

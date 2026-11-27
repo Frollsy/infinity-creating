@@ -19,6 +19,18 @@ namespace InfinityCreating.View
         {
             public FireworkPlan Plan;
             public bool Burst;
+            public bool HasColor;
+            public int StarRgb;
+            public int BurstRgb;
+        }
+
+        /// <summary>A firework spawned by call_callback_mod rather than by a chart event.</summary>
+        sealed class ScriptedFirework
+        {
+            public FireworkPlan Plan;
+            public bool HasColor;
+            public int StarRgb;
+            public int BurstRgb;
         }
 
         sealed class ColorGroup
@@ -103,6 +115,60 @@ namespace InfinityCreating.View
             }
         }
 
+        readonly List<ScriptedFirework> scripted = new List<ScriptedFirework>();
+        VsmTimeline scriptedTimeline;
+        uint scriptedSeed = 1u;
+        int scriptedStarRgb = -1;
+        int scriptedBurstRgb = -1;
+
+        /// <summary>
+        /// call_callback_mod("sc_firework"). value1 is the climb in beats (0 or less bursts right
+        /// away) and value2 the burst height, with non-positive meaning "pick the random range".
+        /// </summary>
+        public bool TriggerFirework(VsmTimeline timeline, double startMs, double climbBeats,
+            double burstY)
+        {
+            if (timeline == null || !double.IsFinite(startMs)) return false;
+            if (!ReferenceEquals(scriptedTimeline, timeline))
+            {
+                scripted.Clear();
+                scriptedTimeline = timeline;
+            }
+
+            FireworkPlan plan = FireworkGimmick.CreateScripted(timeline, startMs, climbBeats,
+                burstY, scriptedSeed);
+            scriptedSeed = unchecked(scriptedSeed * 1664525u + 1013904223u);
+            scripted.Add(new ScriptedFirework
+            {
+                Plan = plan,
+                HasColor = scriptedStarRgb >= 0 || scriptedBurstRgb >= 0,
+                StarRgb = scriptedStarRgb >= 0 ? scriptedStarRgb : FireworkGimmick.DefaultColor,
+                BurstRgb = scriptedBurstRgb >= 0 ? scriptedBurstRgb : FireworkGimmick.DefaultColor,
+            });
+            return true;
+        }
+
+        /// <summary>
+        /// call_callback_mod("sc_firework_color"). Affects fireworks launched afterwards, matching
+        /// the "adjusts the next firework" wording of the reference.
+        /// </summary>
+        public void SetScriptColors(double starRgb, double burstRgb)
+        {
+            if (double.IsFinite(starRgb) && starRgb >= 0)
+                scriptedStarRgb = (int)Math.Clamp(Math.Round(starRgb), 0, 16777215);
+            if (double.IsFinite(burstRgb) && burstRgb >= 0)
+                scriptedBurstRgb = (int)Math.Clamp(Math.Round(burstRgb), 0, 16777215);
+        }
+
+        /// <summary>Drops script state; call when a chart starts or restarts.</summary>
+        public void ResetScriptTriggers()
+        {
+            scripted.Clear();
+            scriptedTimeline = null;
+            scriptedStarRgb = -1;
+            scriptedBurstRgb = -1;
+            scriptedSeed = 1u;
+        }
         public void Render(VsmTimeline timeline, double timeMs)
         {
             if (!visibleState || timeline == null || !double.IsFinite(timeMs) ||
@@ -137,8 +203,38 @@ namespace InfinityCreating.View
                 itemCount++;
                 item.Plan = plan;
                 item.Burst = timeMs >= plan.BurstMs;
+                item.HasColor = false;
                 visible.Add(item);
             }
+
+            if (!ReferenceEquals(scriptedTimeline, timeline))
+            {
+                scripted.Clear();
+                scriptedTimeline = timeline;
+            }
+            for (int i = scripted.Count - 1; i >= 0; i--)
+                if (timeMs >= scripted[i].Plan.BurstMs + FireworkGimmick.FragmentLifetimeMs)
+                    scripted.RemoveAt(i);
+            for (int i = 0; i < scripted.Count; i++)
+            {
+                ScriptedFirework entry = scripted[i];
+                if (timeMs < entry.Plan.LaunchMs) continue;
+                DrawItem item;
+                if (itemCount < itemPool.Count) item = itemPool[itemCount];
+                else
+                {
+                    item = new DrawItem();
+                    itemPool.Add(item);
+                }
+                itemCount++;
+                item.Plan = entry.Plan;
+                item.Burst = timeMs >= entry.Plan.BurstMs;
+                item.HasColor = entry.HasColor;
+                item.StarRgb = entry.StarRgb;
+                item.BurstRgb = entry.BurstRgb;
+                visible.Add(item);
+            }
+
 
             if (visible.Count == 0)
             {
@@ -155,9 +251,11 @@ namespace InfinityCreating.View
             for (int i = 0; i < visible.Count; i++)
             {
                 DrawItem item = visible[i];
-                int rgb = item.Burst
-                    ? FireworkGimmick.ColorsAt(timeline, item.Plan.BurstMs).BurstRgb
-                    : currentColors.StarRgb;
+                int rgb = item.HasColor
+                    ? (item.Burst ? item.BurstRgb : item.StarRgb)
+                    : item.Burst
+                        ? FireworkGimmick.ColorsAt(timeline, item.Plan.BurstMs).BurstRgb
+                        : currentColors.StarRgb;
                 if (!groupByColor.TryGetValue(rgb, out ColorGroup group))
                 {
                     if (groupCount < groupPool.Count)

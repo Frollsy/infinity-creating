@@ -6,6 +6,8 @@ namespace InfinityCreating.View
 {
     public sealed class NoteSkinView
     {
+        /// <summary>Values written outside the .vsm timeline (custom mpf scripts).</summary>
+        public Play.ModValueStore Mods { get; set; }
         public enum Part { Chip, Head, Body, Tail, Mine, Bumper, Timing, BumperMine }
 
         static readonly string[][] Names =
@@ -26,6 +28,29 @@ namespace InfinityCreating.View
         public int Skin { get; private set; }
         public float Green { get; private set; }
 
+        int scriptSkin = -1;
+        double scriptSkinMs = double.NegativeInfinity;
+
+        /// <summary>
+        /// call_callback_mod("changeskin"). A later chart event still wins, so the override is
+        /// timestamped instead of latching forever. Ignored while ENABLE_SKIN_CHANGE is off.
+        /// </summary>
+        public bool TriggerSkinChange(double skinId, double timeMs, bool enabled)
+        {
+            if (!enabled || !double.IsFinite(timeMs)) return false;
+            double rounded = Math.Round(skinId, MidpointRounding.AwayFromZero);
+            if (rounded < 0 || rounded > 3) return false;
+            scriptSkin = (int)rounded;
+            scriptSkinMs = timeMs;
+            return true;
+        }
+
+        /// <summary>Drops script state; call when a chart starts or restarts.</summary>
+        public void ResetScriptTriggers()
+        {
+            scriptSkin = -1;
+            scriptSkinMs = double.NegativeInfinity;
+        }
         public void Sample(VsmTimeline next, double timeMs, bool enabled)
         {
             if (next != timeline)
@@ -53,9 +78,15 @@ namespace InfinityCreating.View
                     if (skinEvents[mid].StartMs <= timeMs) low = mid + 1;
                     else high = mid;
                 }
-                if (low > 0) Skin = (int)skinEvents[low - 1].To;
+                // The newest write wins: a script trigger only applies until the chart sets the
+                // skin again, which is how the original callback behaves.
+                int chartSkin = low > 0 ? (int)skinEvents[low - 1].To : 0;
+                double chartSkinMs = low > 0
+                    ? skinEvents[low - 1].StartMs
+                    : double.NegativeInfinity;
+                Skin = scriptSkin >= 0 && scriptSkinMs >= chartSkinMs ? scriptSkin : chartSkin;
             }
-            double green = timeline.ValueAt("chorus_greenleft_overlay", timeMs, 0.0);
+            double green = Play.ModRead.At(Mods, timeline, "chorus_greenleft_overlay", timeMs, 0.0);
             if (double.IsFinite(green)) Green = Mathf.Clamp01((float)green);
         }
 
