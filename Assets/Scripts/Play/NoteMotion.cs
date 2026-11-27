@@ -131,6 +131,8 @@ namespace InfinityCreating.Play
         public double BeatMotion;
         public double NoteRotation;
         public double NoteAlpha;
+        public double BackgroundAlpha = 1.0;
+        public double HoldOverlayAlpha = 1.0;
         public double FreezeTimeMs;
         public double DrawUntilMs = double.MaxValue;
         public double ScrollTimeMs;
@@ -138,6 +140,7 @@ namespace InfinityCreating.Play
 
         internal readonly double[] laneScroll = new double[NoteMotion.LaneCount];
         internal readonly double[] laneYOffset = new double[NoteMotion.LaneCount];
+        internal readonly double[] laneSecondaryYOffset = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostTime = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostDistance = new double[NoteMotion.LaneCount];
         internal readonly double[] laneXOffset = new double[NoteMotion.LaneCount];
@@ -150,7 +153,7 @@ namespace InfinityCreating.Play
             144.0 - Driven * BeatsPerSecond * ScrollSpeed * Velocity * 22.0;
 
         public double LaneScroll(int lane) => laneScroll[lane];
-        public double LaneYOffset(int lane) => laneYOffset[lane];
+        public double LaneYOffset(int lane) => laneYOffset[lane] + laneSecondaryYOffset[lane];
         public double LaneBoostTime(int lane) => laneBoostTime[lane];
         public double LaneBoostDistance(int lane) => laneBoostDistance[lane];
         public double LaneXOffset(int lane) => laneXOffset[lane];
@@ -164,9 +167,11 @@ namespace InfinityCreating.Play
         /// <summary>GameMaker-space Y before the Unity y-axis mirroring.</summary>
         public double Y(double distance, int lane)
         {
+            // The B offset shifts the sampled scroll distance before wave and boost.
+            distance -= laneSecondaryYOffset[lane];
             double y = NoteMotion.YFromScroll(
                 distance,
-                LaneYOffset(lane),
+                laneYOffset[lane],
                 Driven,
                 BeatsPerSecond,
                 ScrollForLane(lane),
@@ -179,13 +184,13 @@ namespace InfinityCreating.Play
         {
             return NoteMotion.FutureDistance(
                 0.0,
-                LaneYOffset(lane),
+                laneYOffset[lane],
                 Driven,
                 BeatsPerSecond,
                 ScrollForLane(lane),
                 Wave,
                 LaneBoostTime(lane),
-                LaneBoostDistance(lane));
+                LaneBoostDistance(lane)) + laneSecondaryYOffset[lane];
         }
     }
 
@@ -196,28 +201,54 @@ namespace InfinityCreating.Play
     public static class NoteMotionSampler
     {
         public const double DefaultBoostTime = 300.0;
+        static readonly string[] LaneScrollTracks = BuildLaneTracks("scrollind");
+        static readonly string[] LaneYOffsetTracks = BuildLaneTracks("yoffsetind");
+        static readonly string[] LaneSecondaryYOffsetTracks = BuildLaneTracks("yoffsetindb");
+        static readonly string[] LaneBoostTimeTracks = BuildLaneTracks("boost_timeind");
+        static readonly string[] LaneBoostDistanceTracks = BuildLaneTracks("boost_distanceind");
+        static readonly string[] LaneXOffsetTracks = BuildLaneTracks("xoffsetind");
+        static readonly string[] LaneSecondaryXOffsetTracks = BuildLaneTracks("xoffsetindb");
+        static readonly string[] LaneNoteAlphaTracks = BuildLaneTracks("notealpind");
 
         public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs, double noteSpeed)
+            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed);
+
+        /// <summary>Refills one reusable snapshot; gameplay calls this version once per frame.</summary>
+        public static NoteMotionSnapshot SampleInto(NoteMotionSnapshot s, VsmTimeline timeline,
+            double visualTimeMs, double noteSpeed)
         {
-            var s = new NoteMotionSnapshot
-            {
-                TimeMs = visualTimeMs,
-                Beat = timeline != null ? timeline.BeatAtTime(visualTimeMs) : visualTimeMs / 500.0,
-                Bpm = timeline != null ? timeline.BpmAtTime(visualTimeMs) : 240.0,
-                ScrollSpeed = NoteMotion.SpeedToScroll(noteSpeed),
-                Velocity = 1.0,
-                NoteAlpha = 1.0,
-                BoostTime = DefaultBoostTime,
-                ScrollTimeMs = visualTimeMs,
-                CustomBoost = string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
-                    StringComparison.OrdinalIgnoreCase),
-            };
+            s ??= new NoteMotionSnapshot();
+            s.TimeMs = visualTimeMs;
+            s.Beat = timeline != null ? timeline.BeatAtTime(visualTimeMs) : visualTimeMs / 500.0;
+            s.Bpm = timeline != null ? timeline.BpmAtTime(visualTimeMs) : 240.0;
+            s.ScrollSpeed = NoteMotion.SpeedToScroll(noteSpeed);
+            s.Velocity = 1.0;
+            s.Driven = 0.0;
+            s.Wave = 0.0;
+            s.YOffset = 0.0;
+            s.BoostTime = DefaultBoostTime;
+            s.BoostDistance = 0.0;
+            s.XOffset = 0.0;
+            s.BeatMotion = 0.0;
+            s.NoteRotation = 0.0;
+            s.NoteAlpha = 1.0;
+            s.BackgroundAlpha = 1.0;
+            s.HoldOverlayAlpha = 1.0;
+            s.FreezeTimeMs = 0.0;
+            s.DrawUntilMs = double.MaxValue;
+            s.ScrollTimeMs = visualTimeMs;
+            s.CustomBoost = string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
+                StringComparison.OrdinalIgnoreCase);
             if (timeline == null)
             {
                 for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
                 {
                     s.laneScroll[lane] = 1.0;
+                    s.laneYOffset[lane] = 0.0;
+                    s.laneSecondaryYOffset[lane] = 0.0;
                     s.laneBoostTime[lane] = 2.0 * DefaultBoostTime;
+                    s.laneBoostDistance[lane] = 0.0;
+                    s.laneXOffset[lane] = 0.0;
                     s.laneNoteAlpha[lane] = 1.0;
                 }
                 return s;
@@ -227,33 +258,52 @@ namespace InfinityCreating.Play
             s.Velocity = timeline.ValueAt("velocity", visualTimeMs, 1.0);
             s.Driven = timeline.ValueAt("driven", visualTimeMs, 0.0);
             s.Wave = timeline.ValueAt("wave", visualTimeMs, 0.0);
-            s.YOffset = timeline.ValueAt("yoffset", visualTimeMs, 0.0);
+            double primaryYOffset = timeline.ValueAt("yoffset", visualTimeMs, 0.0);
+            double secondaryYOffset = timeline.ValueAt("yoffsetb", visualTimeMs, 0.0);
+            s.YOffset = primaryYOffset + secondaryYOffset;
             s.BoostTime = timeline.ValueAt("boost_time", visualTimeMs, DefaultBoostTime);
             s.BoostDistance = timeline.ValueAt("boost_distance", visualTimeMs, 0.0);
-            s.XOffset = timeline.ValueAt("xoffset", visualTimeMs, 0.0);
+            s.XOffset = timeline.ValueAt("xoffset", visualTimeMs, 0.0)
+                + timeline.ValueAt("xoffsetb", visualTimeMs, 0.0);
             s.BeatMotion = timeline.ValueAt("beat", visualTimeMs, 0.0);
             s.NoteRotation = timeline.ValueAt("noterot", visualTimeMs, 0.0);
             s.NoteAlpha = timeline.ValueAt("notealp", visualTimeMs, 1.0);
+            s.BackgroundAlpha = timeline.ValueAt("bgalph", visualTimeMs, 1.0);
+            s.HoldOverlayAlpha = timeline.ValueAt("holdoverlayalpha", visualTimeMs, 1.0);
             s.FreezeTimeMs = timeline.ValueAt("freeze", visualTimeMs, 0.0);
             s.DrawUntilMs = timeline.ValueAt("drawuntil", visualTimeMs, double.MaxValue);
             s.ScrollTimeMs = s.FreezeTimeMs == 0.0 ? visualTimeMs : s.FreezeTimeMs;
 
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
             {
-                s.laneScroll[lane] = timeline.ValueAt("scrollind" + lane, visualTimeMs, 1.0);
-                s.laneYOffset[lane] = s.YOffset
-                    + timeline.ValueAt("yoffsetind" + lane, visualTimeMs, 0.0);
+                s.laneScroll[lane] = timeline.ValueAt(
+                    LaneScrollTracks[lane], visualTimeMs, 1.0);
+                s.laneYOffset[lane] = primaryYOffset
+                    + timeline.ValueAt(LaneYOffsetTracks[lane], visualTimeMs, 0.0);
+                s.laneSecondaryYOffset[lane] = secondaryYOffset
+                    + timeline.ValueAt(LaneSecondaryYOffsetTracks[lane], visualTimeMs, 0.0);
                 s.laneBoostTime[lane] = s.BoostTime
-                    + timeline.ValueAt("boost_timeind" + lane, visualTimeMs, DefaultBoostTime);
+                    + timeline.ValueAt(
+                        LaneBoostTimeTracks[lane], visualTimeMs, DefaultBoostTime);
                 s.laneBoostDistance[lane] = s.BoostDistance == 0
                     ? 0.0
-                    : s.BoostDistance + timeline.ValueAt("boost_distanceind" + lane, visualTimeMs, 0.0);
+                    : s.BoostDistance + timeline.ValueAt(
+                        LaneBoostDistanceTracks[lane], visualTimeMs, 0.0);
                 s.laneXOffset[lane] = s.XOffset
-                    + timeline.ValueAt("xoffsetind" + lane, visualTimeMs, 0.0);
+                    + timeline.ValueAt(LaneXOffsetTracks[lane], visualTimeMs, 0.0)
+                    + timeline.ValueAt(LaneSecondaryXOffsetTracks[lane], visualTimeMs, 0.0);
                 s.laneNoteAlpha[lane] = s.NoteAlpha
-                    * timeline.ValueAt("notealpind" + lane, visualTimeMs, 1.0);
+                    * timeline.ValueAt(LaneNoteAlphaTracks[lane], visualTimeMs, 1.0);
             }
             return s;
+        }
+
+        static string[] BuildLaneTracks(string prefix)
+        {
+            var names = new string[NoteMotion.LaneCount];
+            for (int lane = 0; lane < names.Length; lane++)
+                names[lane] = prefix + lane;
+            return names;
         }
 
         /// <summary>

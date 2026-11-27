@@ -24,6 +24,20 @@ namespace InfinityCreating
         internal double ResolvedTo;
     }
 
+    public sealed class VsmPerFrameEvent
+    {
+        public readonly double StartBeat;
+        public readonly double EndBeat;
+        public readonly string Name;
+
+        public VsmPerFrameEvent(double startBeat, double endBeat, string name)
+        {
+            StartBeat = startBeat;
+            EndBeat = endBeat;
+            Name = name ?? string.Empty;
+        }
+    }
+
     /// <summary>
     /// Minimal, deterministic reader for Custom Gimmicks .vsm files. It expands beat ranges and
     /// converts beat time through the chart's BPM list, which is required for jacket/particle
@@ -48,6 +62,8 @@ namespace InfinityCreating
         double scrollSpeedDefault = 1.2;
 
         public readonly List<VsmEvent> Events = new List<VsmEvent>();
+        public readonly List<VsmPerFrameEvent> PerFrameEvents =
+            new List<VsmPerFrameEvent>();
         public readonly List<string> Warnings = new List<string>();
         /// <summary>
         /// Valid syntax that this renderer intentionally does not apply yet. Kept separate from
@@ -125,7 +141,24 @@ namespace InfinityCreating
                     }
                     continue;
                 }
-                if (inPerFrame) continue;
+                if (inPerFrame)
+                {
+                    string[] perFrame = line.Split(',');
+                    if (perFrame.Length < 3 ||
+                        !TryNumber(perFrame[0], out double startBeat) ||
+                        !TryNumber(perFrame[1], out double endBeat) ||
+                        string.IsNullOrWhiteSpace(perFrame[2]))
+                    {
+                        timeline.Warnings.Add("VSM line " + (i + 1)
+                            + ": invalid mpf entry");
+                    }
+                    else
+                    {
+                        timeline.PerFrameEvents.Add(new VsmPerFrameEvent(
+                            startBeat, endBeat, perFrame[2].Trim()));
+                    }
+                    continue;
+                }
 
                 string[] parts = line.Split(',');
                 if (parts.Length < 7)
@@ -203,6 +236,16 @@ namespace InfinityCreating
             return low == 0 ? fallback : Evaluate(list[low - 1], timeMs);
         }
 
+        /// <summary>The latest source event for one global mod, used by callback-state readers.</summary>
+        public VsmEvent LatestEventAt(string name, double timeMs)
+        {
+            if (string.IsNullOrEmpty(name) || !tracks.TryGetValue(name, out var list) ||
+                list.Count == 0 || !double.IsFinite(timeMs))
+                return null;
+            int index = LatestStartedIndex(list, timeMs);
+            return index < 0 ? null : list[index];
+        }
+
         /// <summary>Evaluates one proxy instance field. Proxy 0 is drawn last and is therefore in front.</summary>
         public double ProxyValueAt(string name, double timeMs, double fallback, int proxy)
         {
@@ -217,6 +260,39 @@ namespace InfinityCreating
                 else high = mid;
             }
             return low == 0 ? fallback : Evaluate(list[low - 1], timeMs);
+        }
+
+        /// <summary>
+        /// True while the latest global event for this name still has an unfinished duration.
+        /// Some Custom Gimmicks objects consume their variable every Draw, so a settled endpoint
+        /// must not be mistaken for another active write.
+        /// </summary>
+        public bool HasActiveEventAt(string name, double timeMs)
+        {
+            if (string.IsNullOrEmpty(name) || !tracks.TryGetValue(name, out var list) ||
+                list.Count == 0 || !double.IsFinite(timeMs))
+                return false;
+            int index = LatestStartedIndex(list, timeMs);
+            if (index < 0) return false;
+            VsmEvent e = list[index];
+            return e.DurationMs > 0 && timeMs < e.StartMs + e.DurationMs;
+        }
+
+        /// <summary>Catches zero-duration writes and starts crossed between rendered frames.</summary>
+        public bool HasEventStartBetween(string name, double afterMs, double throughMs)
+        {
+            if (string.IsNullOrEmpty(name) || !tracks.TryGetValue(name, out var list) ||
+                list.Count == 0 || !double.IsFinite(throughMs) ||
+                throughMs <= afterMs)
+                return false;
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (list[mid].StartMs <= afterMs) low = mid + 1;
+                else high = mid;
+            }
+            return low < list.Count && list[low].StartMs <= throughMs;
         }
 
         public double TimeAtBeat(double beat)
@@ -318,6 +394,7 @@ namespace InfinityCreating
                     double current = EvaluateList(list, i, e.StartMs, DefaultValue(e.Name));
                     e.ResolvedFrom = e.From == OriginalFrom ? current : e.From;
                     e.ResolvedTo = e.To == OriginalFrom ? current : e.To;
+                    if (IsInstantGreenOverlay(e)) e.ResolvedTo = e.ResolvedFrom;
                 }
             }
             foreach (var proxy in proxyTracks.Values)
@@ -383,6 +460,18 @@ namespace InfinityCreating
             return bpm[Math.Max(0, low - 1)].Bpm;
         }
 
+        static int LatestStartedIndex(List<VsmEvent> list, double timeMs)
+        {
+            int low = 0, high = list.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (list[mid].StartMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            return low - 1;
+        }
+
         static double EvaluateList(List<VsmEvent> list, int exclusiveEnd, double timeMs, double fallback)
         {
             for (int i = exclusiveEnd - 1; i >= 0; i--)
@@ -393,13 +482,22 @@ namespace InfinityCreating
 
         static double Evaluate(VsmEvent e, double timeMs)
         {
-            if (e.DurationMs <= 0) return e.ResolvedTo;
+            if (e.DurationMs <= 0 || IsInstantGreenOverlay(e) ||
+                e.Name.Equals("active_startrans", StringComparison.OrdinalIgnoreCase) ||
+                e.Name.Equals("active_starchgcol", StringComparison.OrdinalIgnoreCase))
+                return e.ResolvedTo;
             double progress = Math.Clamp((timeMs - e.StartMs) / e.DurationMs, 0, 1);
             return e.ResolvedFrom + (e.ResolvedTo - e.ResolvedFrom) * ModEasing.Eval(e.Ease, progress);
         }
 
+        static bool IsInstantGreenOverlay(VsmEvent e)
+            => e.To == OriginalFrom
+                && e.Name.Equals("chorus_greenleft_overlay", StringComparison.OrdinalIgnoreCase);
+
         double DefaultValue(string name)
         {
+            if (TextCatalog.TryDefaultModValue(name, out double textDefault))
+                return textDefault;
             // Image tracks use their own original defaults. In particular, "_" at the first
             // image event must resolve to 160/90/1/sentinel rather than the generic zero.
             if (VspCatalog.TryImageMod(name, out string imageKind, out _))
@@ -408,6 +506,47 @@ namespace InfinityCreating
             if (name.Equals("velocity", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("notealpind", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("bgalph", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("holdoverlayalpha", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("uialpha", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.Equals("set_slash_col", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("lr_slash_color", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("lr_slash_col", StringComparison.OrdinalIgnoreCase))
+                return 16777215;
+            if (name.Equals("fx_colorise_col_rgb", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("ditortedBG_col_rgb", StringComparison.OrdinalIgnoreCase))
+                return Play.GimmickColorise.DefaultRgb;
+            if (name.Equals("fx_colorise_col_alpha", StringComparison.OrdinalIgnoreCase))
+                return Play.GimmickColorise.DefaultAlpha;
+            if (name.Equals("fx_hue_saturation", StringComparison.OrdinalIgnoreCase))
+                return Play.GimmickHue.DefaultSaturation;
+            if (name.Equals("slash_anycol_close_time", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("lr_slash_close_time", StringComparison.OrdinalIgnoreCase))
+                return 1.0;
+            if (name.Equals("df_sideline_alpha", StringComparison.OrdinalIgnoreCase))
+                return 1.0;
+            if (name.Equals("df_grid_col", StringComparison.OrdinalIgnoreCase))
+                return 16777215;
+            if (name.Equals("df_sideline", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("df_whitebg", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("df_grid_alpha", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("df_grid_top", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("df_grid_bottom", StringComparison.OrdinalIgnoreCase))
+                return 0.0;
+            if (name.Equals("active_startrans", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("active_starchgcol", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("starspawner_timer", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("starspd_low", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("starspd_high", StringComparison.OrdinalIgnoreCase))
+                return 0.0;
+            if (name.Equals("starspd_multiplier", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("startrans_alpha", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("starchgcol_alpha", StringComparison.OrdinalIgnoreCase))
+                return 1.0;
+            if (name.Equals("starchgcol_up_rgb", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("starchgcol_down_rgb", StringComparison.OrdinalIgnoreCase))
+                return 16777215;
+            if (name.Equals("proxyblackbg", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.StartsWith("scrollind", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.Equals("boost_time", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("boost_timeind", StringComparison.OrdinalIgnoreCase)) return 300.0;
@@ -417,6 +556,11 @@ namespace InfinityCreating
             if (name.Equals("particlexpower", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("particleypower", StringComparison.OrdinalIgnoreCase)) return 0.5;
             if (name.Equals("plaudite_jacket", StringComparison.OrdinalIgnoreCase)) return 11.0;
+            if (name.Equals("sinp", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("cosp", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("tanp", StringComparison.OrdinalIgnoreCase)) return 1.0;
+            if (name.StartsWith("twr", StringComparison.OrdinalIgnoreCase) &&
+                name.Length == 4 && name[3] >= '1' && name[3] <= '4') return 0.4;
             return 0.0;
         }
 

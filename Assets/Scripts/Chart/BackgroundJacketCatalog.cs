@@ -46,6 +46,18 @@ namespace InfinityCreating
         public string DefaultJacketPath { get; private set; }
         public int CustomArrayLength { get; private set; } = 1;
 
+        /// <summary>All chart-local jacket images, with the default image first.</summary>
+        public IEnumerable<string> JacketPaths
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(DefaultJacketPath))
+                    yield return DefaultJacketPath;
+                foreach (string path in custom.Values)
+                    yield return path;
+            }
+        }
+
         public static BackgroundJacketCatalog Load(SongEntry song, string difficulty)
         {
             var catalog = new BackgroundJacketCatalog();

@@ -230,6 +230,48 @@ namespace InfinityCreating.Play
             NoteCount++;
         }
 
+        /// <summary>
+        /// Rebuilds the judgement cursor at a jumpto_beat destination without scoring the notes
+        /// that were skipped. Debug jumps therefore do not flood the HUD with misses or keep a
+        /// stale score that mixes both sides of the jump.
+        /// </summary>
+        public void SeekForDebug(double nowMs)
+        {
+            if (!double.IsFinite(nowMs)) return;
+            for (int lane = 0; lane < 7; lane++)
+            {
+                List<LaneNote> notes = Lanes[lane];
+                int low = 0, high = notes.Count;
+                double earliest = nowMs - Windows.W4;
+                while (low < high)
+                {
+                    int mid = (low + high) / 2;
+                    if (notes[mid].Ms < earliest) low = mid + 1;
+                    else high = mid;
+                }
+                next[lane] = low;
+                lastHeld[lane] = double.NegativeInfinity;
+            }
+
+            holds.Clear();
+            judgementsThisUpdate.Clear();
+            Array.Clear(lanesBlocked, 0, lanesBlocked.Length);
+            Array.Clear(pressedNow, 0, pressedNow.Length);
+
+            Acrit = EarlyCrit = LateCrit = 0;
+            EarlyGreat = LateGreat = 0;
+            EarlyGood = LateGood = 0;
+            EarlyMiss = LateMiss = 0;
+            Combo = MaxCombo = 0;
+            AccuracySum = 0.0;
+            AccuracyCount = 0;
+            LastJudge = -1;
+            LastJudgeLane = 0;
+            LastHitKind = HitKind.Chip;
+            LastJudgeAt = -9999.0;
+            LastJudgeEarly = false;
+        }
+
         // ----------------------------------------------------------------- update
         public void Update(double nowMs, bool[] keyHeld, bool[] keyPressed)
         {

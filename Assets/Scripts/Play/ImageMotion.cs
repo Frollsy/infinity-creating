@@ -32,25 +32,32 @@ namespace InfinityCreating.Play
             double rotation, double width, double height, double frameWidth, double frameHeight,
             double skewX, double skewY, int frame, double alpha, int rgb)
         {
+            var snapshot = new ImageMotionSnapshot();
+            snapshot.Set(image, x, y, rotation, width, height, frameWidth, frameHeight,
+                skewX, skewY, frame, alpha, rgb);
+            return snapshot;
+        }
+
+        internal void Set(VspImage image, double x, double y, double rotation,
+            double width, double height, double frameWidth, double frameHeight,
+            double skewX, double skewY, int frame, double alpha, int rgb)
+        {
             int color = Math.Max(0, Math.Min(16777215, (int)Math.Round((double)rgb)));
-            return new ImageMotionSnapshot
-            {
-                Image = image,
-                X = x,
-                Y = y,
-                Rotation = rotation,
-                Width = width,
-                Height = height,
-                FramePixelWidth = frameWidth,
-                FramePixelHeight = frameHeight,
-                SkewX = skewX,
-                SkewY = skewY,
-                Alpha = alpha,
-                Red = (byte)((color >> 16) & 0xff),
-                Green = (byte)((color >> 8) & 0xff),
-                Blue = (byte)(color & 0xff),
-                FrameIndex = frame,
-            };
+            Image = image;
+            X = x;
+            Y = y;
+            Rotation = rotation;
+            Width = width;
+            Height = height;
+            FramePixelWidth = frameWidth;
+            FramePixelHeight = frameHeight;
+            SkewX = skewX;
+            SkewY = skewY;
+            Alpha = alpha;
+            Red = (byte)((color >> 16) & 0xff);
+            Green = (byte)((color >> 8) & 0xff);
+            Blue = (byte)(color & 0xff);
+            FrameIndex = frame;
         }
     }
 
@@ -66,8 +73,26 @@ namespace InfinityCreating.Play
             if (catalog == null || catalog.Images.Count == 0 || noteMotion == null ||
                 !double.IsFinite(visualTimeMs))
                 return Array.Empty<ImageMotionSnapshot>();
+            var buffer = new ImageMotionSnapshot[catalog.Images.Count];
+            int count = SampleInto(timeline, catalog, noteMotion, visualTimeMs, buffer);
+            var result = new List<ImageMotionSnapshot>(count);
+            for (int i = 0; i < count; i++)
+                result.Add(buffer[i]);
+            return result;
+        }
 
-            var result = new List<ImageMotionSnapshot>(catalog.Images.Count);
+        /// <summary>
+        /// Samples into a per-chart snapshot pool. The returned count is the used prefix of
+        /// <paramref name="result"/>; unused entries remain owned by the caller for reuse.
+        /// </summary>
+        public static int SampleInto(VsmTimeline timeline, VspCatalog catalog,
+            NoteMotionSnapshot noteMotion, double visualTimeMs, ImageMotionSnapshot[] result)
+        {
+            if (catalog == null || catalog.Images.Count == 0 || noteMotion == null ||
+                !double.IsFinite(visualTimeMs) || result == null || result.Length == 0)
+                return 0;
+
+            int count = 0;
             string layer = null;
             double xtimeMoved = 0.0;
             double ytimeMoved = 0.0;
@@ -133,10 +158,14 @@ namespace InfinityCreating.Play
                     !Finite(height) || !Finite(skewx) || !Finite(skewy) || !Finite(rgb))
                     continue;
 
-                result.Add(ImageMotionSnapshot.Create(image, x, y, rotation, width, height,
-                    image.FramePixelWidth, image.AssetPixelHeight, skewx, skewy, frame, alpha, (int)rgb));
+                if (count >= result.Length) break;
+                var snapshot = result[count] ??= new ImageMotionSnapshot();
+                snapshot.Set(image, x, y, rotation, width, height,
+                    image.FramePixelWidth, image.AssetPixelHeight,
+                    skewx, skewy, frame, alpha, (int)rgb);
+                count++;
             }
-            return result;
+            return count;
         }
 
         static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

@@ -124,6 +124,25 @@ namespace InfinityCreating.EditorTools
             CheckResourceCachingAndAutoMode(sb);
             CheckBackgroundParticles(sb);
             CheckNoteMotionMods(sb);
+            CheckPlayfieldAlphaMods(sb);
+            CheckGimmickText(sb);
+            CheckTextCorpus(sb);
+            CheckProxyOuterComposition(sb);
+            CheckProxyPostProcess(sb);
+            CheckGimmickGlow(sb);
+            CheckGimmickRecolor(sb);
+            CheckGimmickColorise(sb);
+            CheckGimmickHue(sb);
+            CheckAngelstarChecker(sb);
+            CheckGimmickSlash(sb);
+            CheckGimmickSideThings(sb);
+            CheckDistortedFateGimmick(sb);
+            CheckGimmickStar(sb);
+            CheckGimmickFirework(sb);
+            CheckPlauditeBurst(sb);
+            CheckGimmickScreenCover(sb);
+            CheckJumptoBeat(sb);
+            CheckReusableSamplers(sb);
             CheckVsmJacketCompatibility(sb);
             CheckVsmCorpus(sb);
             CheckNoteMotionCorpus(sb);
@@ -132,10 +151,99 @@ namespace InfinityCreating.EditorTools
             CheckChartReloadAndLibrary(sb);
             CheckResultEndTime(sb);
             CheckAppFlow(sb);
+            CheckCaptureArguments(sb);
+            CheckAudioClockSmoothing(sb);
+            CheckGimmickMask(sb);
+            CheckGimmickSine(sb);
+            CheckGimmickTrapezoid(sb);
+            CheckGimmickMpf(sb);
 
             string outPath = Path.Combine(Directory.GetCurrentDirectory(), "TestReport.txt");
             File.WriteAllText(outPath, sb.ToString(), Encoding.UTF8);
             Debug.Log("[Infinity/Creating] test report written to " + outPath + "\n" + sb);
+        }
+
+        public static void RunProxyPostProcessDiagnostics()
+        {
+            var shader = Shader.Find("InfinityCreating/ProxyPostProcess");
+            Debug.Log($"[Infinity/Creating] proxy shader found={shader != null} "
+                + $"supported={shader != null && shader.isSupported}");
+            if (shader == null) return;
+            foreach (var message in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+            {
+                Debug.Log($"[Infinity/Creating] proxy shader {message.platform} "
+                    + $"{message.severity} {message.file}:{message.line}: {message.message}");
+            }
+        }
+
+        public static void RunGimmickSineDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickSine(sb);
+            Debug.Log("[Infinity/Creating] sine diagnostics\n" + sb);
+        }
+
+        public static void RunGimmickTrapezoidDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickProxySampling(sb);
+            CheckGimmickTrapezoid(sb);
+            Debug.Log("[Infinity/Creating] trapezoid diagnostics\n" + sb);
+        }
+
+        public static void BuildTrapezoidValidated()
+        {
+            var report = new StringBuilder();
+            CheckGimmickProxySampling(report);
+            CheckGimmickTrapezoid(report);
+            string diagnostics = report.ToString();
+            Debug.Log(diagnostics);
+            if (!diagnostics.Contains("proxy trapezoid checks failed=0")
+                || !diagnostics.Contains("angle trapezoid=PASS"))
+                throw new InvalidOperationException("Proxy trapezoid regression.");
+            BuildScript.Build();
+        }
+
+        public static void RunGimmickMpfDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickMpf(sb);
+            Debug.Log("[Infinity/Creating] mpf diagnostics\n" + sb);
+        }
+
+        public static void RunGimmickRecolorDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickRecolor(sb);
+            Debug.Log("[Infinity/Creating] recolor diagnostics\n" + sb);
+        }
+
+        public static void RunGimmickColoriseDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickColorise(sb);
+            Debug.Log("[Infinity/Creating] colorise diagnostics\n" + sb);
+        }
+
+        public static void RunGimmickHueDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickHue(sb);
+            Debug.Log("[Infinity/Creating] hue diagnostics\n" + sb);
+        }
+
+        public static void RunGimmickScreenCoverDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckGimmickScreenCover(sb);
+            Debug.Log("[Infinity/Creating] screen cover diagnostics\n" + sb);
+        }
+
+        public static void RunPlauditeBurstDiagnostics()
+        {
+            var sb = new StringBuilder();
+            CheckPlauditeBurst(sb);
+            Debug.Log("[Infinity/Creating] plaudite burst diagnostics\n" + sb);
         }
 
         /// <summary>
@@ -834,8 +942,8 @@ namespace InfinityCreating.EditorTools
             double later = birth + 6 * Play.BackgroundParticleField.TickMs;
             bool driftOk = Play.BackgroundParticleField.TrySample(start, later, emission, 0, 1,
                 out var moved)
-                           && Math.Abs(moved.X - (first.X + (first.VelocityX + 0.5f) * moved.AgeTicks)) < 0.001f
-                           && Math.Abs(moved.Y - (first.Y + (first.VelocityY + 0.5f) * moved.AgeTicks)) < 0.001f;
+                           && Math.Abs(moved.X - (first.X + first.VelocityX * moved.AgeTicks)) < 0.001f
+                           && Math.Abs(moved.Y - (first.Y + first.VelocityY * moved.AgeTicks)) < 0.001f;
             if (!driftOk) fail++;
 
             bool beforeBirthOk = !Play.BackgroundParticleField.TrySample(start, birth - 1, emission, 0, 1,
@@ -898,19 +1006,93 @@ namespace InfinityCreating.EditorTools
                 && leftMoved.X <= leftBirth.X;
             bool burstCountOk = Play.BackgroundParticleField.BurstParticleCount(leftBurst, 1) == 4
                                 && Play.BackgroundParticleField.BurstParticleCount(leftBurst, 3) == 2;
+            var noForceVsm = VsmTimeline.Parse(
+                "1,0,linear,0,1,pburstleft,-1\n", motionChart, 120);
+            var noForcePower = new Play.BackgroundParticlePowerTrack(noForceVsm, start);
+            var noForceBurst = noForceVsm.Events.Find(e => e.Name == "pburstleft");
+            bool noForceBirth = Play.BackgroundParticleField.TrySampleBurst(
+                noForceBurst, noForceBurst.StartMs, 1, noForcePower, 0, out var noForceStart);
+            bool noForceLater = Play.BackgroundParticleField.TrySampleBurst(
+                noForceBurst, noForceBurst.StartMs + 500, 1, noForcePower, 0,
+                out var noForceEnd);
+            bool burstNoGravity = noForceBirth && noForceLater
+                && Math.Abs(noForceEnd.Y - noForceStart.Y) < 1e-4f;
 
             sb.AppendLine($"BACKGROUND particles density={densityOk} pair={pairOk} deterministic={deterministic} "
                           + $"velocity={velocityOk} cadence={cadenceOk} frames={framesOk} drift={driftOk} "
                           + $"lifetime={beforeBirthOk && atLifetimeOk} "
                           + $"alpha={midAlphaOk} disabled={disabledOk} cull={outOfBoundsOk} "
                           + $"power={powerDeterministicOk && powerIntegrationOk} "
-                          + $"burst={burstAtBirthOk && burstMoveOk && burstCountOk}");
+                          + $"burst={burstAtBirthOk && burstMoveOk && burstCountOk} "
+                          + $"burst-no-gravity={burstNoGravity}");
             if (!powerDeterministicOk || !powerIntegrationOk)
                 sb.AppendLine($"POWER values at=({atOneSecond.X:F6},{atOneSecond.Y:F6}) "
                               + $"manual=({manualX:F6},{manualY:F6}) seek=({seekBack.X:F6},{seekBack.Y:F6})");
             if (!powerDeterministicOk || !powerIntegrationOk) fail++;
-            if (!burstAtBirthOk || !burstMoveOk || !burstCountOk) fail++;
+            if (!burstAtBirthOk || !burstMoveOk || !burstCountOk || !burstNoGravity) fail++;
             sb.AppendLine("background particle checks failed=" + fail);
+        }
+
+        public static void BuildEndBlipValidated()
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            const string events = "1,8,linear,_,_,sg_endblip,-1\n"
+                + "4,0,linear,_,_,sg_endblip_destroy,-1\n"
+                + "6,0,linear,_,_,!sg_endblip,-1\n"
+                + "6,0,linear,_,_,!sg_endblip_destroy,-1\n"
+                + "8,0,linear,_,_,sg_endblip_destroy,-1\n"
+                + "8,0,linear,_,_,sg_endblip,-1\n";
+            var custom = VsmTimeline.Parse("!obj:obj_custom_gimmick\n" + events, chart, 120);
+            var other = VsmTimeline.Parse("!obj:obj_base_gimmick\n" + events, chart, 120);
+            bool valid = !Play.GimmickEndBlip.TrySample(custom, 499, out _)
+                && Play.GimmickEndBlip.TrySample(custom, 500, out float initial) && initial == 10f
+                && Play.GimmickEndBlip.TrySample(custom, 1000, out float middle) && middle == 0.3125f
+                && Play.GimmickEndBlip.TrySample(custom, 1500, out float closed) && closed == 0f
+                && !Play.GimmickEndBlip.TrySample(custom, 2000, out _)
+                && !Play.GimmickEndBlip.TrySample(custom, 3000, out _)
+                && Play.GimmickEndBlip.TrySample(custom, 4000, out float respawn) && respawn == 10f
+                && !Play.GimmickEndBlip.TrySample(custom, 0, out _)
+                && !Play.GimmickEndBlip.TrySample(other, 500, out _);
+            if (!valid) throw new InvalidOperationException("End blip lifecycle or curve regression.");
+            Debug.Log("END BLIP PASS: trigger, outExpo, persistent blackout, destroy, same-beat order, seek, scope");
+            BuildScript.Build();
+        }
+
+        public static void BuildSecondaryOffsetsValidated()
+        {
+            var report = new StringBuilder();
+            CheckNoteMotionMods(report);
+            Debug.Log(report.ToString());
+            if (!report.ToString().Contains("note motion mod checks failed=0"))
+                throw new InvalidOperationException("Note motion regression failed.");
+            BuildScript.Build();
+        }
+
+        static bool CheckSecondaryOffsets(VscChart chart)
+        {
+            bool Close(double actual, double expected) => Math.Abs(actual - expected) < 1e-9;
+            const string common = "0,0,linear,12,12,xoffset,-1\n0,0,linear,4,4,xoffsetind6,-1\n"
+                + "0,0,linear,30,30,yoffset,-1\n0,0,linear,-20,-20,yoffsetind6,-1\n"
+                + "0,0,linear,90,90,wave,-1\n0,0,linear,12,12,boost_distance,-1\n";
+            var baseline = VsmTimeline.Parse(common, chart, 120);
+            var withB = VsmTimeline.Parse(common
+                + "0,0,linear,10,10,xoffsetb,-1\n0,2,linear,_,50,xoffsetb,-1\n"
+                + "0,0,linear,40,40,yoffsetb,-1\n0,2,linear,_,200,yoffsetb,-1\n"
+                + "0,0,linear,-6,-6,xoffsetindb6,-1\n0,0,linear,-100,-100,yoffsetindb6,-1\n"
+                + "0,0,linear,900,900,xoffsetindb6,0\n",
+                chart, 120);
+            var before = Play.NoteMotionSampler.Sample(baseline, 500, 1);
+            var actual = Play.NoteMotionSampler.Sample(withB, 500, 1);
+            bool sampleOk = Close(actual.XOffset, 42) && Close(actual.YOffset, 150)
+                && Close(actual.X(200, 0), 42) && Close(actual.X(200, 6), 40)
+                && Close(actual.LaneYOffset(6), 30)
+                && Close(actual.Y(200, 0), before.Y(80, 0))
+                && Close(actual.Y(200, 6), before.Y(180, 6))
+                && Close(actual.FutureDistance(6), before.FutureDistance(6) + 20);
+            Play.NoteMotionSampler.SampleInto(actual, null, 500, 1);
+            return sampleOk && Close(actual.X(200, 6), 0)
+                && Close(actual.Y(200, 6), 120) && Close(actual.LaneYOffset(6), 0);
         }
 
         static void CheckNoteMotionMods(StringBuilder sb)
@@ -919,6 +1101,9 @@ namespace InfinityCreating.EditorTools
             var chart = new VscChart();
             chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
             chart.Events.Add(new VscEvent { Ms = 1000, Type = 3, Bpm = 240 });
+            bool secondaryOffsets = CheckSecondaryOffsets(chart);
+            if (!secondaryOffsets) fail++;
+            sb.AppendLine("secondary note offsets=" + (secondaryOffsets ? "PASS" : "FAIL"));
             var vsm = VsmTimeline.Parse(
                 "!obj:obj_custom_gimmick\n" +
                 "!proxies:0\n" +
@@ -1135,6 +1320,1607 @@ namespace InfinityCreating.EditorTools
             sb.AppendLine("note motion mod checks failed=" + fail);
         }
 
+        static void CheckPlayfieldAlphaMods(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "0,1,linear,1,0.25,bgalph,-1\n" +
+                "0,2,linear,1,0.5,holdoverlayalpha,-1\n",
+                chart, 120);
+            var sentinelTimeline = VsmTimeline.Parse(
+                "0,0,linear,1,_,bgalph,-1\n" +
+                "0,0,linear,1,_,holdoverlayalpha,-1\n",
+                chart, 120);
+            var sample = Play.NoteMotionSampler.Sample(timeline, 500, 1);
+            var sentinel = Play.NoteMotionSampler.Sample(sentinelTimeline, 0, 1);
+            var defaults = Play.NoteMotionSampler.Sample(VsmTimeline.Empty(chart, 120), 0, 1);
+
+            bool animated = Math.Abs(sample.BackgroundAlpha - 0.25) < 1e-6
+                && Math.Abs(sample.HoldOverlayAlpha - 0.75) < 1e-6;
+            bool fallback = Math.Abs(defaults.BackgroundAlpha - 1.0) < 1e-6
+                && Math.Abs(defaults.HoldOverlayAlpha - 1.0) < 1e-6;
+            bool sentinelOk = Math.Abs(sentinel.BackgroundAlpha - 1.0) < 1e-6
+                && Math.Abs(sentinel.HoldOverlayAlpha - 1.0) < 1e-6;
+            bool ok = animated && fallback && sentinelOk;
+            sb.AppendLine($"PLAYFIELD ALPHA bg={sample.BackgroundAlpha:F3} "
+                + $"hold={sample.HoldOverlayAlpha:F3} defaults={fallback} sentinel={sentinelOk}");
+            sb.AppendLine("playfield alpha checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickText(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+
+            string text =
+                "\uFEFF0,First{n}line\n" +
+                "4,Now{comma}value{t}end\n" +
+                "2,Second{{x}}\n" +
+                "bad,ignored\n";
+            var track = TextCatalog.ParseText(text, "text1", false, 0);
+            var catalog = TextCatalog.Empty();
+            catalog.Tracks.Add(track);
+
+            var timeline = VsmTimeline.Parse(
+                "0,0,linear,_,40,textX_text1,-1\n" +
+                "0,0,linear,_,2,textX_text1b,-1\n" +
+                "0,0,linear,_,70,textY_text1,-1\n" +
+                "0,1,linear,1,0.5,textalp_text1,-1\n" +
+                "0,0,linear,_,2,textscale_text1,-1\n" +
+                "0,0,linear,_,12,textsep_text1,-1\n" +
+                "0,0,linear,_,3,textmaxwidth_text1,-1\n" +
+                "0,0,linear,_,16711680,textcolrgb_text1,-1\n" +
+                "0,0,linear,_,2,textalignh_text1,-1\n" +
+                "0,0,linear,_,2,textalignv_text1,-1\n",
+                chart, 120);
+            var start = catalog.Sample(timeline, 0);
+            var mid = catalog.Sample(timeline, 1000);
+            var final = catalog.Sample(timeline, 2000);
+            bool sorted = track.Cues.Count == 3
+                && track.Cues[0].Beat == 0 && track.Cues[1].Beat == 2
+                && track.Cues[2].Beat == 4;
+            bool replacements = track.Cues[0].Content == "First\nline"
+                && track.Cues[1].Content == "Second{x}"
+                && track.Cues[2].Content == "Now,value\tend";
+            bool sampled = start.Count == 1
+                && start[0].Content == "First\nline"
+                && Math.Abs(start[0].X - 42.0) < 1e-6
+                && Math.Abs(start[0].Y - 70.0) < 1e-6
+                && Math.Abs(start[0].Alpha - 1.0) < 1e-6
+                && Math.Abs(start[0].Scale - 2.0) < 1e-6
+                && Math.Abs(start[0].LineSeparation - 12.0) < 1e-6
+                && Math.Abs(start[0].MaxRowChars - 3.0) < 1e-6
+                && start[0].ColorRgb == 0xFF0000u
+                && start[0].HorizontalAlignment == TextHorizontalAlignment.Right
+                && start[0].VerticalAlignment == TextVerticalAlignment.Bottom;
+            bool timed = mid[0].Content == "Second{x}"
+                && Math.Abs(mid[0].Alpha - 0.5) < 1e-6
+                && final[0].Content == "Now,value\tend";
+            if (!sorted) fail++;
+            if (!replacements) fail++;
+            if (!sampled) fail++;
+            if (!timed) fail++;
+
+            var legacy = TextCatalog.ParseText(
+                "0,A{n}B{comma}\n" +
+                "4,C\n", "legacy", true, 0);
+            var legacyCatalog = TextCatalog.Empty();
+            legacyCatalog.Tracks.Add(legacy);
+            var legacyTimeline = VsmTimeline.Parse(
+                "0,0,linear,_,30,textX,-1\n" +
+                "0,0,linear,_,40,textY,-1\n" +
+                "0,0,linear,_,0.25,textalp,-1\n" +
+                "0,0,linear,_,2,textscale,-1\n",
+                chart, 120);
+            var legacySample = legacyCatalog.Sample(legacyTimeline, 0);
+            bool legacyOk = legacy.Cues[0].Content == "A\nB{comma}"
+                && legacySample.Count == 1
+                && Math.Abs(legacySample[0].X - 30.0) < 1e-6
+                && Math.Abs(legacySample[0].Y - 40.0) < 1e-6
+                && Math.Abs(legacySample[0].Alpha - 0.25) < 1e-6
+                && Math.Abs(legacySample[0].Scale - 2.0) < 1e-6
+                && legacySample[0].HorizontalAlignment == TextHorizontalAlignment.Center
+                && legacySample[0].VerticalAlignment == TextVerticalAlignment.Top;
+            if (!legacyOk) fail++;
+
+            var emptyLegacy = legacyCatalog.Sample(
+                VsmTimeline.Empty(chart, 120), 0);
+            bool defaults = emptyLegacy.Count == 1
+                && Math.Abs(emptyLegacy[0].X - TextCatalog.DefaultLegacyX) < 1e-6
+                && Math.Abs(emptyLegacy[0].Y - TextCatalog.DefaultLegacyY) < 1e-6
+                && Math.Abs(emptyLegacy[0].Alpha - 1.0) < 1e-6
+                && Math.Abs(emptyLegacy[0].Scale - 1.0) < 1e-6;
+            if (!defaults) fail++;
+
+            bool sentinel = TextCatalog.TryDefaultModValue("textX_text1b", out double sx)
+                && Math.Abs(sx) < 1e-6
+                && TextCatalog.TryDefaultModValue("textalp_text1", out double sa)
+                && Math.Abs(sa - 1.0) < 1e-6
+                && TextCatalog.TryDefaultModValue("textsep_text1", out double ss)
+                && Math.Abs(ss - 1.0) < 1e-6
+                && TextCatalog.TryDefaultModValue("textalignh_text1", out double sh)
+                && Math.Abs(sh - 1.0) < 1e-6;
+            if (!sentinel) fail++;
+
+            string linedelta = Path.Combine(ChartLibrary.DefaultRoot,
+                "BreadmbANDBingshuangPack", "linedelta", "ENCORE.vsc");
+            var linedeltaText = TextCatalog.Load(linedelta, "ENCORE");
+            bool scan = linedeltaText.LoadedFiles == 1
+                && linedeltaText.Tracks.Count == 1
+                && linedeltaText.Tracks[0].Id.Equals("text2",
+                    StringComparison.OrdinalIgnoreCase);
+            if (!scan) fail++;
+
+            string specialLove = Path.Combine(ChartLibrary.DefaultRoot,
+                "Fk The Vivifiers 2026", "SpecialLove", "finale.vsc");
+            var specialLoveText = TextCatalog.Load(specialLove, "finale");
+            bool specialLoveOk = specialLoveText.LoadedFiles == 1
+                && specialLoveText.Legacy
+                && specialLoveText.Tracks.Count == 1
+                && specialLoveText.Tracks[0].CueAtBeat(9.0).Content
+                    == "在这个特别的日子里";
+            if (!specialLoveOk) fail++;
+
+            string xinghong = Path.Combine(ChartLibrary.DefaultRoot,
+                "Fk The Vivifiers 2026", "xinghongsiwang", "ENCORE.vsc");
+            var xinghongText = TextCatalog.Load(xinghong, "ENCORE");
+            bool xinghongOk = xinghongText.LoadedFiles == 1
+                && xinghongText.Legacy
+                && xinghongText.Tracks.Count == 1
+                && xinghongText.Tracks[0].CueAtBeat(8.0).Content == "现";
+            if (!xinghongOk) fail++;
+
+            sb.AppendLine($"TEXT sorted={sorted} replace={replacements} "
+                + $"sample={sampled} timed={timed} legacy={legacyOk} defaults={defaults} "
+                + $"sentinel={sentinel} linedelta={scan} speciallove={specialLoveOk} "
+                + $"xinghong={xinghongOk}");
+            sb.AppendLine("gimmick text checks failed=" + fail);
+        }
+
+        static void CheckTextCorpus(StringBuilder sb)
+        {
+            int files = 0;
+            int tracks = 0;
+            int warnings = 0;
+            int errors = 0;
+            var songs = ChartLibrary.Scan(ChartLibrary.DefaultRoot);
+            foreach (var song in songs)
+            {
+                foreach (string difficulty in song.Difficulties)
+                {
+                    string chartPath = ChartLibrary.DifficultyPath(song, difficulty);
+                    try
+                    {
+                        var catalog = TextCatalog.Load(chartPath, difficulty);
+                        files += catalog.LoadedFiles;
+                        tracks += catalog.Tracks.Count;
+                        warnings += catalog.Warnings.Count;
+                        for (int i = 0; i < catalog.Warnings.Count; i++)
+                            sb.AppendLine("TEXT WARN " + song.FolderRel + "/" + difficulty
+                                + ": " + catalog.Warnings[i]);
+                    }
+                    catch (Exception ex)
+                    {
+                        errors++;
+                        sb.AppendLine("TEXT ERROR " + song.FolderRel + "/" + difficulty
+                            + ": " + ex.Message);
+                    }
+                }
+            }
+            int failures = errors + (files == 0 ? 1 : 0);
+            sb.AppendLine($"text corpus files={files} tracks={tracks} "
+                + $"warnings={warnings} errors={errors}");
+            sb.AppendLine("text corpus checks failed=" + failures);
+        }
+
+        static void CheckProxyOuterComposition(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,0.25,0.25,hom,-1\n" +
+                "0,0,linear,0.4,0.4,uialpha,-1\n",
+                chart, 120);
+            var custom = Play.ProxyCompositionState.Sample(timeline, 0, timeline.ObjectName);
+            var @base = Play.ProxyCompositionState.Sample(timeline, 0, "obj_base_gimmick");
+            var native = Play.ProxyCompositionState.Sample(timeline, 0, "obj_other_gimmick");
+            var defaults = Play.ProxyCompositionState.Sample(
+                VsmTimeline.Empty(chart, 120), 0, "obj_custom_gimmick");
+            var sentinelTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,0.5,_,uialpha,-1\n",
+                chart, 120);
+            var sentinel = Play.ProxyCompositionState.Sample(
+                sentinelTimeline, 0, sentinelTimeline.ObjectName);
+            var mode00Timeline = VsmTimeline.Parse(
+                "!obj:obj_00_gimmick\n" +
+                "0,0,linear,1,1,proxyblackbg,-1\n",
+                chart, 120);
+            var mode00 = Play.ProxyCompositionState.Sample(
+                mode00Timeline, 0, mode00Timeline.ObjectName);
+            var transparentTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,0,0,proxyblackbg,-1\n",
+                chart, 120);
+            var transparent = Play.ProxyCompositionState.Sample(
+                transparentTimeline, 0, transparentTimeline.ObjectName);
+            var transparentDefaultTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,_,proxyblackbg,-1\n",
+                chart, 120);
+            var transparentDefault = Play.ProxyCompositionState.Sample(
+                transparentDefaultTimeline, 0, transparentDefaultTimeline.ObjectName);
+
+            bool values = Near(custom.RestoreAlpha, 0.75f)
+                && Near(custom.FooterMaskAlpha, 0.6f)
+                && Near(custom.ChromeAlpha, 0.75f)
+                && Near(custom.FeedbackAlpha, 0.24f)
+                && Near(custom.FeedbackScale, 1.03f)
+                && Near(Play.ProxyCompositionState.FeedbackScaleAt(0), 1.03f)
+                && Near(Play.ProxyCompositionState.FeedbackScaleAt(3),
+                    (float)Math.Pow(1.03, 4))
+                && Near(@base.FooterMaskAlpha, 0.6f)
+                && Near(native.FooterMaskAlpha, 0f);
+            bool fallback = Near(defaults.RestoreAlpha, 1f)
+                && Near(defaults.FooterMaskAlpha, 0f)
+                && Near(sentinel.UiAlpha, 1f)
+                && Near(sentinel.FooterMaskAlpha, 0f)
+                && mode00.Mode00 && !mode00.ApplyFooterMask
+                && mode00.BlackBackground
+                && !transparent.BlackBackground
+                && transparentDefault.BlackBackground
+                && Near(transparent.FooterMaskAlpha, 0f);
+            bool ok = values && fallback;
+            sb.AppendLine($"PROXY OUTER hom={custom.Hom:F3} restore={custom.RestoreAlpha:F3} "
+                + $"feedback={custom.FeedbackAlpha:F3} footer={custom.FooterMaskAlpha:F3} "
+                + $"nativeFooter={native.FooterMaskAlpha:F3} "
+                + $"mode00={mode00.Mode00} transparent={!transparent.BlackBackground} "
+                + $"defaults={fallback}");
+            sb.AppendLine("proxy outer composition checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckProxyPostProcess(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var customTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,0.2,0.2,gray,-1\n" +
+                "0,0,linear,0.3,0.3,barrel,-1\n" +
+                "0,0,linear,0.4,0.4,barrel2,-1\n" +
+                "0,0,linear,0.5,0.5,glitchamp,-1\n" +
+                "0,0,linear,_,_,barrelabx,-1\n" +
+                "0,0,linear,_,_,sinp,-1\n" +
+                "0,0,linear,_,_,twr1,-1\n",
+                chart, 120);
+            var custom = Play.ProxyPostProcessSettings.Sample(customTimeline, 500);
+
+            var ramTimeline = VsmTimeline.Parse(
+                "!obj:obj_ram_gimmick\n" +
+                "0,0,linear,1,1,gray,-1\n" +
+                "0,0,linear,1,1,fish,-1\n" +
+                "0,0,linear,1,1,glitchamp,-1\n" +
+                "0,0,linear,1,1,tana,-1\n" +
+                "0,0,linear,1,1,sinp,-1\n",
+                chart, 120);
+            var ram = Play.ProxyPostProcessSettings.Sample(ramTimeline, 2000);
+            var neutral = Play.ProxyPostProcessSettings.Sample(
+                VsmTimeline.Parse("!obj:obj_base_gimmick\n", chart, 120), 0);
+            var idleCustom = Play.ProxyPostProcessSettings.Sample(
+                VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120), 0);
+            var placeholderSkin = new View.SkinProvider(View.SkinProvider.Mode.Placeholder);
+            var fallbackNoise = placeholderSkin.ProxyPostProcessNoise();
+
+            bool customOk = custom.Kind == Play.ProxyPostProcessKind.CustomMain
+                && Near(custom.Time, 0.5f)
+                && Near(custom.Gray, 0.2f)
+                && Near(custom.Barrel, 0.7f)
+                && Near(custom.Sin.y, 1f)
+                && Near(custom.Twist[0].w, 0.4f)
+                && custom.UsesNoise
+                && custom.HasVisibleEffect;
+            bool ramOk = ram.Kind == Play.ProxyPostProcessKind.RamMain
+                && Near(ram.Time, 2f)
+                && Near(ram.Gray, 0.8f)
+                && Near(ram.FishEye, 0.8f)
+                && Near(ram.Glitch, 0.5f)
+                && Near(ram.Tan.x, 0.6f)
+                && Near(ram.Sin.y, 1f)
+                && ram.UsesNoise;
+            bool neutralOk = neutral.Kind == Play.ProxyPostProcessKind.None
+                && neutral.ChromaEnabled && !neutral.HasMainEffect
+                && idleCustom.Kind == Play.ProxyPostProcessKind.CustomMain
+                && idleCustom.UnderwaterEnabled && Near(idleCustom.UnderwaterAmount, 0.01f)
+                && !idleCustom.HasMainEffect;
+            var postShader = Shader.Find("InfinityCreating/ProxyPostProcess");
+            bool shaderOk = postShader != null && postShader.isSupported;
+            if (postShader != null)
+            {
+                foreach (var message in UnityEditor.ShaderUtil.GetShaderMessages(postShader))
+                    sb.AppendLine($"PROXY SHADER MESSAGE {message.platform}: {message.message}");
+            }
+            bool compositionOk = View.ProxyCompositeView.CompositionWidth == 1280
+                && View.ProxyCompositeView.CompositionHeight == 720;
+            bool noiseOk = fallbackNoise != null
+                && fallbackNoise.width == 128
+                && fallbackNoise.height == 128
+                && fallbackNoise.wrapMode == TextureWrapMode.Repeat;
+            bool ok = customOk && ramOk && neutralOk && shaderOk && compositionOk && noiseOk;
+            sb.AppendLine($"PROXY POST kind={custom.Kind} barrel={custom.Barrel:F2} "
+                + $"ram-gray={ram.Gray:F2} ram-fish={ram.FishEye:F2} "
+                + $"noise={fallbackNoise != null} shader={shaderOk} "
+                + $"composition={compositionOk} neutral={neutralOk}");
+            sb.AppendLine("proxy post-process checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickGlow(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,1,linear,_,0.4,fx_glow,-1\n",
+                chart, 120);
+            var idleTimeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n"
+                + "0,0,linear,0,0,fx_underwater,-1\n", chart, 120);
+            var sentinelTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,_,fx_glow,-1\n", chart, 120);
+            var baseTimeline = VsmTimeline.Parse(
+                "!obj:obj_base_gimmick\n" +
+                "0,0,linear,1,1,fx_glow,-1\n", chart, 120);
+            float startIntensity = Play.GimmickGlow.SampleIntensity(timeline, 0);
+            float midIntensity = Play.GimmickGlow.SampleIntensity(timeline, 500);
+            float idleIntensity = Play.GimmickGlow.SampleIntensity(idleTimeline, 0);
+            float sentinelIntensity = Play.GimmickGlow.SampleIntensity(sentinelTimeline, 0);
+            float baseIntensity = Play.GimmickGlow.SampleIntensity(baseTimeline, 0);
+
+            bool sampled = Near(startIntensity, 0f)
+                && Near(midIntensity, 0.4f)
+                && !Play.GimmickGlow.IsVisible(startIntensity)
+                && Play.GimmickGlow.IsVisible(midIntensity);
+            bool defaults = Near(idleIntensity, 0f)
+                && Near(sentinelIntensity, 0f)
+                && !Play.GimmickGlow.IsVisible(sentinelIntensity);
+            bool global = Near(baseIntensity, 1f)
+                && Play.GimmickGlow.IsVisible(baseIntensity);
+            bool radii = Play.GimmickGlow.PassCount == 5
+                && Play.GimmickGlow.Samples == 36
+                && Play.GimmickGlow.SurfaceWidth == 320
+                && Play.GimmickGlow.SurfaceHeight == 180
+                && Near(Play.GimmickGlow.Radius(0), 2.6905670699651423f)
+                && Near(Play.GimmickGlow.Radius(1), -7.239151157980811f)
+                && Near(Play.GimmickGlow.Radius(2), 19.477421720163196f)
+                && Near(Play.GimmickGlow.Radius(3), -52.40530948809492f)
+                && Near(Play.GimmickGlow.Radius(4), 141f)
+                && Near(Play.GimmickGlow.LiftLuma(0f), 0f)
+                && Near(Play.GimmickGlow.LiftLuma(0.01f), 0f)
+                && Play.GimmickGlow.LiftLuma(0.1f) > 0.1f
+                && Play.GimmickGlow.LiftLuma(0.1f) < 0.3f
+                && Play.GimmickGlow.LiftLuma(1f) == 1f
+                && Play.GimmickGlow.LumaScale(0.1f) > 1f
+                && Play.GimmickGlow.PassWeight(0) == 1f
+                && Play.GimmickGlow.PassWeight(4) < 0.2f
+                && Play.GimmickGlow.ScreenComposite(0f, 0f) == 0f
+                && Play.GimmickGlow.ScreenComposite(0.5f, 0.5f) > 0.5f
+                && Play.GimmickGlow.ScreenComposite(1f, 0.5f) == 1f
+                && Play.GimmickGlow.ResponseIntensity(0f) == 0f
+                && Play.GimmickGlow.ResponseIntensity(0.1f) > 0.25f
+                && Play.GimmickGlow.ResponseIntensity(0.1f) < 0.35f
+                && Play.GimmickGlow.ResponseIntensity(1f) == 1f
+                && Play.GimmickGlow.ShouldUpdate(double.NegativeInfinity, 0, 0f, 0f)
+                && !Play.GimmickGlow.ShouldUpdate(1000, 1001, 0.4f, 0.4f)
+                && Play.GimmickGlow.ShouldUpdate(1000, 1017, 0.4f, 0.4f)
+                && Play.GimmickGlow.ShouldUpdate(1000, 1001, 0.4f, 0.5f);
+            var shader = Shader.Find("InfinityCreating/FxGlow");
+            bool shaderOk = shader != null && shader.isSupported;
+            bool shaderClean = shaderOk;
+            if (shader != null)
+            {
+                foreach (var message in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+                {
+                    sb.AppendLine($"FX_GLOW SHADER MESSAGE {message.platform}: {message.message}");
+                    if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                        shaderClean = false;
+                }
+            }
+            bool fullSurface;
+            var composite = new View.ProxyCompositeView();
+            try
+            {
+                fullSurface = composite.BeginFrame(timeline, 500, true, true)
+                    && composite.Active
+                    && composite.FullSurfaceOnly
+                    && Near(composite.GlowIntensity, 0.4f);
+                composite.Clear();
+                fullSurface = fullSurface
+                    && composite.BeginFrame(baseTimeline, 0, false, true)
+                    && composite.Active
+                    && composite.FullSurfaceOnly
+                    && Near(composite.GlowIntensity, 1f);
+                composite.Clear();
+                fullSurface = fullSurface
+                    && composite.BeginFrame(idleTimeline, 500, true, true)
+                    && composite.PostProcess.ChromaEnabled && Near(composite.GlowIntensity, 0f);
+            }
+            finally
+            {
+                composite.Dispose();
+            }
+            bool ok = sampled && defaults && global && radii && shaderClean
+                && fullSurface;
+            sb.AppendLine($"FX GLOW start={startIntensity:F2} mid={midIntensity:F2} "
+                + $"defaults={defaults} global={global} radii={radii} "
+                + $"full-surface={fullSurface} shader={shaderClean}");
+            sb.AppendLine("fx glow checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickRecolor(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,_,recolor,-1\n"
+                + "0,0,linear,_,1,fx_red,-1\n"
+                + "0,1,linear,_,0.4,fx_red_intensity,-1\n"
+                + "2,0,linear,_,_,recolor,-1\n",
+                chart, 120);
+            int hue0 = Play.GimmickRecolor.HueAt(timeline, 0);
+            int hue0Again = Play.GimmickRecolor.HueAt(timeline, 0);
+            int hueLater = Play.GimmickRecolor.HueAt(timeline, 1000);
+            Color tint0 = Play.GimmickRecolor.TintColor(hue0);
+            var active = Play.ProxyPostProcessSettings.Sample(timeline, 1000);
+            bool sequence = hue0 >= 0 && hue0 <= 255
+                && hue0 == hue0Again && hueLater >= 0 && hueLater <= 255
+                && active.Kind == Play.ProxyPostProcessKind.CustomMain
+                && active.RedEnabled && Near(active.RedIntensity, 0.4f)
+                && active.RedTint.r >= 0f && active.RedTint.r <= 1f
+                && active.RedTint.g >= 0f && active.RedTint.g <= 1f
+                && active.RedTint.b >= 0f && active.RedTint.b <= 1f
+                && active.HasVisibleEffect;
+
+            float tintLuma = tint0.r * 0.299f + tint0.g * 0.587f
+                + tint0.b * 0.114f;
+            Color midGray = new Color(tintLuma, tintLuma, tintLuma, 1f);
+            Color mapped = Play.GimmickRecolor.Colorise(midGray, tint0, 1f);
+            Color black = Play.GimmickRecolor.Colorise(Color.black, tint0, 1f);
+            Color white = Play.GimmickRecolor.Colorise(Color.white, tint0, 1f);
+            bool colourise = Near(mapped.r, tint0.r)
+                && Near(mapped.g, tint0.g)
+                && Near(mapped.b, tint0.b)
+                && Near(black.r + black.g + black.b, 0f)
+                && Near(white.r, 1f) && Near(white.g, 1f) && Near(white.b, 1f);
+
+            var offTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,0,fx_red,-1\n",
+                chart, 120);
+            var off = Play.ProxyPostProcessSettings.Sample(offTimeline, 0);
+            bool disabled = !off.RedEnabled && !off.HasMainEffect;
+
+            var shader = Shader.Find("InfinityCreating/ProxyPostProcess");
+            bool shaderOk = shader != null && shader.isSupported;
+            bool fullSurface;
+            var composite = new View.ProxyCompositeView();
+            try
+            {
+                fullSurface = composite.BeginFrame(timeline, 1000, true, true)
+                    && composite.Active && composite.FullSurfaceOnly
+                    && composite.PostProcess.RedEnabled;
+            }
+            finally
+            {
+                composite.Dispose();
+            }
+
+            bool ok = sequence && colourise && disabled && shaderOk && fullSurface;
+            sb.AppendLine($"GIMMICK RECOLOR hue={hue0}->{hueLater} "
+                + $"sequence={sequence} colourise={colourise} disabled={disabled} "
+                + $"shader={shaderOk} full-surface={fullSurface}");
+            sb.AppendLine("gimmick recolor checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickColorise(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,16711680,fx_colorise_col_rgb,-1\n"
+                + "0,0,linear,_,0.5,fx_colorise_col_alpha,-1\n"
+                + "0,2,linear,-1,0.5,fx_colorise_intensity,-1\n"
+                + "0,0,linear,_,1,fx_red,-1\n",
+                chart, 120);
+            var state = Play.GimmickColorise.Sample(timeline, 500);
+            bool sampled = state.Enabled
+                && Near(state.Intensity, -0.25f)
+                && state.Tint.r > 0.99f
+                && state.Tint.g < 0.01f
+                && state.Tint.b < 0.01f
+                && Near(state.Tint.a, 0.5f);
+            var post = Play.ProxyPostProcessSettings.Sample(timeline, 500);
+            bool sharedState = post.ColoriseEnabled
+                && Near(post.ColoriseIntensity, -0.25f)
+                && Near(post.ColoriseTint.r, 1f)
+                && post.RedEnabled
+                && post.HasVisibleEffect;
+
+            var defaultsTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,_,fx_colorise_col_rgb,-1\n"
+                + "0,0,linear,_,_,fx_colorise_col_alpha,-1\n"
+                + "0,0,linear,_,_,fx_colorise_intensity,-1\n",
+                chart, 120);
+            var defaults = Play.GimmickColorise.Sample(defaultsTimeline, 0);
+            bool fallback = !defaults.Enabled
+                && Near(defaults.Tint.r, 1f)
+                && Near(defaults.Tint.g, 1f)
+                && Near(defaults.Tint.b, 1f)
+                && Near(defaults.Tint.a, 1f)
+                && Near(defaults.Intensity, 0f);
+
+            Color tint = Play.GimmickColorise.TintColor(16711680, 1f);
+            Color low = Play.GimmickColorise.Apply(
+                new Color(0.1f, 0.1f, 0.1f, 0.7f), tint, 1f);
+            Color high = Play.GimmickColorise.Apply(
+                new Color(0.8f, 0.8f, 0.8f, 0.7f), tint, 1f);
+            Color black = Play.GimmickColorise.Apply(Color.black, tint, 1f);
+            Color white = Play.GimmickColorise.Apply(Color.white, tint, 1f);
+            Color half = Play.GimmickColorise.Apply(
+                new Color(0.1f, 0.1f, 0.1f, 1f), tint, 0.5f);
+            Color extrapolated = Play.GimmickColorise.Apply(
+                new Color(0.1f, 0.1f, 0.1f, 1f), tint, -1f);
+            bool mapping = low.r > 0.3f && low.r < 0.4f
+                && low.g < 0.01f && low.b < 0.01f
+                && Near(low.a, 0.7f)
+                && high.r > 0.99f && high.g > 0.7f && high.b > 0.7f
+                && black.r < 0.01f && white.r > 0.99f
+                && white.g > 0.99f && white.b > 0.99f
+                && half.r > 0.2f && half.r < 0.24f
+                && extrapolated.r < 0.1f;
+
+            var shader = Shader.Find("InfinityCreating/ProxyPostProcess");
+            bool shaderOk = shader != null && shader.isSupported;
+            bool shaderClean = shaderOk;
+            if (shader != null)
+            {
+                foreach (var message in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+                {
+                    sb.AppendLine($"COLORISE SHADER MESSAGE {message.platform}: "
+                        + message.message);
+                    if (message.severity
+                        == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                        shaderClean = false;
+                }
+            }
+
+            bool fullSurface;
+            var composite = new View.ProxyCompositeView();
+            try
+            {
+                fullSurface = composite.BeginFrame(timeline, 500, true, true)
+                    && composite.Active
+                    && composite.FullSurfaceOnly
+                    && composite.PostProcess.ColoriseEnabled
+                    && Near(composite.PostProcess.ColoriseIntensity, -0.25f);
+            }
+            finally
+            {
+                composite.Dispose();
+            }
+
+            bool ok = sampled && sharedState && fallback && mapping
+                && shaderClean && fullSurface;
+            sb.AppendLine($"GIMMICK COLORISE intensity={state.Intensity:F2} "
+                + $"tint={state.Tint.r:F2},{state.Tint.g:F2},{state.Tint.b:F2} "
+                + $"alpha={state.Tint.a:F2} red-shared={post.RedEnabled} "
+                + $"mapping={mapping} defaults={fallback} shader={shaderClean} "
+                + $"full-surface={fullSurface}");
+            sb.AppendLine("gimmick colorise checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickHue(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,0.2,fx_hue_hue,-1\n"
+                + "0,0,linear,_,0.8,fx_hue_saturation,-1\n",
+                chart, 120);
+            var state = Play.GimmickHue.Sample(timeline, 0);
+            bool sampled = state.Enabled
+                && Near(state.HueShift, 0.2f)
+                && Near(state.Saturation, 0.8f);
+            var post = Play.ProxyPostProcessSettings.Sample(timeline, 0);
+            bool sharedState = post.HueEnabled
+                && Near(post.HueShift, 0.2f)
+                && Near(post.HueSaturation, 0.8f)
+                && post.HasVisibleEffect;
+
+            var defaultsTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,_,fx_hue_hue,-1\n"
+                + "0,0,linear,_,_,fx_hue_saturation,-1\n",
+                chart, 120);
+            var defaults = Play.GimmickHue.Sample(defaultsTimeline, 0);
+            bool fallback = !defaults.Enabled
+                && Near(defaults.HueShift, 0f)
+                && Near(defaults.Saturation, 1f);
+
+            Color source = new Color(0.8f, 0.2f, 0.1f, 0.7f);
+            Color identity = Play.GimmickHue.Apply(source, 0f, 1f);
+            bool identityOk = Math.Abs(identity.r - source.r) < 0.01f
+                && Math.Abs(identity.g - source.g) < 0.01f
+                && Math.Abs(identity.b - source.b) < 0.01f
+                && Near(identity.a, source.a);
+            Color gray = Play.GimmickHue.Apply(source, 0f, 0f);
+            bool grayscale = Near(gray.r, gray.g)
+                && Near(gray.g, gray.b)
+                && Near(gray.a, source.a);
+            Color shifted = Play.GimmickHue.Apply(source, 0.25f, 1f);
+            Color saturated = Play.GimmickHue.Apply(source, 0.25f, 1.5f);
+            Color invertedChroma = Play.GimmickHue.Apply(source, 0.25f, -1f);
+            bool hueMath = Mathf.Abs(shifted.r - identity.r) > 0.05f
+                && Mathf.Abs(saturated.g - shifted.g) > 0.02f
+                && Mathf.Abs(invertedChroma.b - shifted.b) > 0.05f
+                && (shifted.r > 1f || shifted.g < 0f || shifted.b > 1f);
+
+            var shader = Shader.Find("InfinityCreating/ProxyPostProcess");
+            bool shaderOk = shader != null && shader.isSupported;
+            bool shaderClean = shaderOk;
+            if (shader != null)
+            {
+                foreach (var message in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+                {
+                    sb.AppendLine($"HUE SHADER MESSAGE {message.platform}: "
+                        + message.message);
+                    if (message.severity
+                        == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                        shaderClean = false;
+                }
+            }
+
+            bool fullSurface;
+            var composite = new View.ProxyCompositeView();
+            try
+            {
+                fullSurface = composite.BeginFrame(timeline, 0, true, true)
+                    && composite.Active
+                    && composite.FullSurfaceOnly
+                    && composite.PostProcess.HueEnabled
+                    && Near(composite.PostProcess.HueShift, 0.2f);
+            }
+            finally
+            {
+                composite.Dispose();
+            }
+
+            bool ok = sampled && sharedState && fallback && identityOk
+                && grayscale && hueMath && shaderClean && fullSurface;
+            sb.AppendLine($"GIMMICK HUE shift={state.HueShift:F2} "
+                + $"saturation={state.Saturation:F2} identity={identityOk} "
+                + $"gray={grayscale} math={hueMath} defaults={fallback} "
+                + $"shader={shaderClean} full-surface={fullSurface}");
+            sb.AppendLine("gimmick hue checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckAngelstarChecker(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,1,angelstar_checker_mode,-1\n" +
+                "0,0,linear,_,1,angelstar_checker_alpha,-1\n" +
+                "1,1,linear,_,1,angelstar_checker_set,-1\n",
+                chart, 120);
+            bool activeQuery = timeline.HasActiveEventAt("angelstar_checker_set", 500)
+                && timeline.HasActiveEventAt("angelstar_checker_set", 999)
+                && !timeline.HasActiveEventAt("angelstar_checker_set", 1000)
+                && timeline.HasEventStartBetween("angelstar_checker_set", 499, 500)
+                && !timeline.HasEventStartBetween("angelstar_checker_set", 1000, 1200);
+            bool refresh = !Play.GimmickChecker.ShouldRefresh(timeline, -1, 0)
+                && Play.GimmickChecker.ShouldRefresh(timeline, 499, 501)
+                && Play.GimmickChecker.ShouldRefresh(timeline, 900, 916)
+                && !Play.GimmickChecker.ShouldRefresh(timeline, 916, 916)
+                && !Play.GimmickChecker.ShouldRefresh(timeline, 999, 1001);
+            bool modes = Play.GimmickChecker.TryResolveMode(0, out int mode0)
+                && Play.GimmickChecker.TryResolveMode(1, out int mode1)
+                && Play.GimmickChecker.TryResolveMode(2, out int mode2)
+                && !Play.GimmickChecker.TryResolveMode(0.5, out _)
+                && mode0 == 0 && mode1 == 1 && mode2 == 2
+                && Play.GimmickChecker.PriorityForMode(0)
+                    == View.RenderPriority.AngelstarMode0
+                && Play.GimmickChecker.PriorityForMode(1)
+                    == View.RenderPriority.AngelstarMode1
+                && Play.GimmickChecker.PriorityForMode(2)
+                    == View.RenderPriority.AngelstarMode2
+                && Near(Play.GimmickChecker.Alpha(timeline, 0), 1f);
+            bool constants = Play.GimmickChecker.Columns == 32
+                && Play.GimmickChecker.Rows == 18
+                && Play.GimmickChecker.CellSize == 10
+                && Play.GimmickChecker.SurfaceWidth == 320
+                && Play.GimmickChecker.SurfaceHeight == 180
+                && Play.GimmickChecker.InitialFrame == 2
+                && Play.GimmickChecker.RandomFrameCount == 3;
+
+            var skin = new View.SkinProvider(
+                View.SkinProvider.Mode.Placeholder, Path.GetTempPath());
+            Texture2D frame0 = skin.AngelstarCheckerFrame(0);
+            Texture2D frame1 = skin.AngelstarCheckerFrame(1);
+            Texture2D frame2 = skin.AngelstarCheckerFrame(2);
+            bool fallbackFrames = frame0 != null && frame1 != null && frame2 != null
+                && frame0.width == 10 && frame0.height == 10
+                && frame0.GetPixel(5, 5).r < 0.01f
+                && frame1.GetPixel(5, 5).r > 0.99f
+                && frame2.GetPixel(5, 5).r < 0.01f
+                && frame2.GetPixel(1, 1).r > 0.99f
+                && frame0.GetPixel(5, 5).a > 0.99f;
+            if (frame0 != null) UnityEngine.Object.DestroyImmediate(frame0);
+            if (frame1 != null) UnityEngine.Object.DestroyImmediate(frame1);
+            if (frame2 != null) UnityEngine.Object.DestroyImmediate(frame2);
+
+            bool ok = activeQuery && refresh && modes && constants && fallbackFrames;
+            sb.AppendLine($"ANGELSTAR CHECKER active={activeQuery} refresh={refresh} "
+                + $"modes={modes} constants={constants} fallback={fallbackFrames}");
+            sb.AppendLine("angelstar checker checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckReusableSamplers(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "!proxies:2\n" +
+                "0,0,linear,1,1,pra,0\n" +
+                "0,0,linear,1,1,pra,1\n" +
+                "0,0,linear,1,1,imgalp_a,-1\n",
+                chart, 120);
+
+            var notePool = new Play.NoteMotionSnapshot();
+            var note1 = Play.NoteMotionSampler.SampleInto(notePool, timeline, 1000, 10);
+            var note2 = Play.NoteMotionSampler.SampleInto(notePool, timeline, 1016, 10);
+            bool notesReuse = ReferenceEquals(note1, note2)
+                && ReferenceEquals(notePool, note1)
+                && note2.TimeMs == 1016;
+
+            var proxyPool = new[]
+            {
+                new Play.GimmickProxySnapshot(),
+                new Play.GimmickProxySnapshot(),
+            };
+            var proxy0 = proxyPool[0];
+            int proxyCount1 = Play.GimmickProxySampler.SampleInto(
+                timeline, 1000, true, proxyPool);
+            var proxy1 = proxyPool[0];
+            int proxyCount2 = Play.GimmickProxySampler.SampleInto(
+                timeline, 1016, true, proxyPool);
+            bool proxiesReuse = proxyCount1 == 2 && proxyCount2 == 2
+                && ReferenceEquals(proxy0, proxy1)
+                && ReferenceEquals(proxyPool[0], proxy1);
+
+            string checkerAsset = Path.GetFullPath(Path.Combine(
+                Application.dataPath, "..", "Content", "Play",
+                "sp_angelstar_checker_0.png"));
+            var imageCatalog = VspCatalog.Parse(
+                "#Layer\nmain,0\n#Image\nmain:\nstatic,a,"
+                + checkerAsset.Replace('\\', '/') + ",1,10,10,0\n",
+                Path.Combine(Path.GetTempPath(), "pool.vsp"),
+                Path.GetDirectoryName(checkerAsset),
+                _ => new VspImageSize(10, 10));
+            var imagePool = new[]
+            {
+                new Play.ImageMotionSnapshot(),
+                new Play.ImageMotionSnapshot(),
+            };
+            var image0 = imagePool[0];
+            int imageCount1 = Play.ImageMotionSampler.SampleInto(
+                timeline, imageCatalog, notePool, 1000, imagePool);
+            var image1 = imagePool[0];
+            int imageCount2 = Play.ImageMotionSampler.SampleInto(
+                timeline, imageCatalog, notePool, 1016, imagePool);
+            bool imagesReuse = imageCount1 == 1 && imageCount2 == 1
+                && ReferenceEquals(image0, image1)
+                && ReferenceEquals(imagePool[0], image1)
+                && imagePool[0].Image == imageCatalog.Images[0];
+
+            var textCatalog = TextCatalog.Empty();
+            textCatalog.Tracks.Add(TextCatalog.ParseText("0,Hello\n", "text1", false, 0));
+            var textPool = new TextRenderSnapshot[1];
+            int textCount1 = textCatalog.SampleInto(timeline, 0, 1000, textPool);
+            int textCount2 = textCatalog.SampleInto(timeline, 2, 2000, textPool);
+            bool textsReuse = textCount1 == 1 && textCount2 == 1
+                && textPool[0].Id == "text1";
+
+            for (int i = 0; i < 128; i++)
+            {
+                Play.NoteMotionSampler.SampleInto(notePool, timeline, 1000 + i, 10);
+                Play.ImageMotionSampler.SampleInto(
+                    timeline, imageCatalog, notePool, 1000 + i, imagePool);
+                Play.GimmickProxySampler.SampleInto(timeline, 1000 + i, true, proxyPool);
+                textCatalog.SampleInto(timeline, 0, 1000 + i, textPool);
+            }
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 2000; i++)
+            {
+                double time = 1000 + i * 0.016;
+                Play.NoteMotionSampler.SampleInto(notePool, timeline, time, 10);
+                Play.ImageMotionSampler.SampleInto(
+                    timeline, imageCatalog, notePool, time, imagePool);
+                Play.GimmickProxySampler.SampleInto(timeline, time, true, proxyPool);
+                textCatalog.SampleInto(timeline, 0, time, textPool);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            bool noSteadyStateAlloc = allocated <= 4096;
+
+            bool ok = notesReuse && proxiesReuse && imagesReuse && textsReuse
+                && noSteadyStateAlloc;
+            sb.AppendLine($"SAMPLER REUSE notes={notesReuse} proxies={proxiesReuse} "
+                + $"images={imagesReuse} text={textsReuse} "
+                + $"alloc={allocated}B");
+            sb.AppendLine("sampler reuse checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickSlash(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,_,set_slash_col,-1\n" +
+                "0,0,linear,_,16777215,lr_slash_color,-1\n" +
+                "2,0,linear,3,_,lr_slash,-1\n",
+                chart, 120);
+            var lr = timeline.Events.Find(e =>
+                e.Name.Equals("lr_slash", StringComparison.OrdinalIgnoreCase));
+            var colorEvent = timeline.Events.Find(e =>
+                e.Name.Equals("lr_slash_color", StringComparison.OrdinalIgnoreCase));
+            bool callbacks = lr != null && colorEvent != null
+                && Play.SlashGimmick.IsCallbackEvent("lr_slash")
+                && Play.SlashGimmick.IsCallbackEvent("slash_anycol_new")
+                && Play.SlashGimmick.CallbackCount(lr) == 3
+                && Play.SlashGimmick.CallbackColor(colorEvent, 0) == 16777215;
+            bool widths = Near(Play.SlashGimmick.CurrentWidth(0, 1), 12f)
+                && Near(Play.SlashGimmick.CurrentWidth(500, 1), 3f)
+                && Near(Play.SlashGimmick.CurrentWidth(1000, 1), 0f);
+            var rgb = Play.SlashGimmick.Color(0x123456, false);
+            var bgr = Play.SlashGimmick.Color(0x123456, true);
+            bool colors = rgb.r == 0x12 && rgb.g == 0x34 && rgb.b == 0x56
+                && bgr.r == 0x56 && bgr.g == 0x34 && bgr.b == 0x12
+                && Near((float)timeline.ValueAt("set_slash_col", 0, 0), 16777215f);
+            bool layer = View.RenderPriority.Slash > View.RenderPriority.GlowFront
+                && View.RenderPriority.Slash < View.RenderPriority.Track;
+            var shader = Shader.Find("InfinityCreating/SlashInvert");
+            bool shaderOk = shader != null && shader.isSupported;
+            var parent = new GameObject("slash-test");
+            var slashLayer = new View.GimmickSlashLayer(parent.transform);
+            var liveTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n0,0,linear,1,_,lr_slash,-1\n",
+                chart, 120);
+            var emptyTimeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120);
+            slashLayer.SetVisible(true);
+            slashLayer.SetChart(liveTimeline);
+            slashLayer.Render(liveTimeline, -1);
+            slashLayer.Render(liveTimeline, 1);
+            bool spawned = slashLayer.ActiveCount == 1;
+            slashLayer.SetChart(emptyTimeline);
+            slashLayer.Render(emptyTimeline, 1);
+            bool clearedOnChart = slashLayer.ActiveCount == 0;
+            slashLayer.SetChart(liveTimeline);
+            slashLayer.Render(liveTimeline, -1);
+            slashLayer.Render(liveTimeline, 1);
+            slashLayer.SetVisible(false);
+            bool clearedOnHide = slashLayer.ActiveCount == 0;
+            UnityEngine.Object.DestroyImmediate(parent);
+            bool lifecycle = spawned && clearedOnChart && clearedOnHide;
+
+            bool ok = callbacks && widths && colors && layer && shaderOk && lifecycle;
+            sb.AppendLine($"GIMMICK SLASH callbacks={callbacks} widths={widths} "
+                + $"colors={colors} layer={layer} shader={shaderOk} "
+                + $"lifecycle={lifecycle}");
+            sb.AppendLine("gimmick slash checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckDistortedFateGimmick(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,1,df_sideline,-1\n" +
+                "0,0,linear,_,1,df_sideline_alpha,-1\n" +
+                "0,0,linear,_,1,df_grid_alpha,-1\n" +
+                "0,0,linear,_,20,df_grid_top,-1\n" +
+                "0,0,linear,_,140,df_grid_bottom,-1\n" +
+                "0,0,linear,_,_,df_grid_col,-1\n" +
+                "1,0,linear,_,_,df_sideline2,-1\n",
+                chart, 120);
+            bool defaults = Near((float)timeline.ValueAt(
+                    "df_sideline_alpha", 0, 0), 1f)
+                && Near((float)timeline.ValueAt("df_grid_col", 0, 0), 16777215f);
+            bool lines = Near(Play.DistortedFateGimmick.SideLineX(0, false), -1f)
+                && Near(Play.DistortedFateGimmick.SideLineX(0, true), 320f)
+                && Near(Play.DistortedFateGimmick.SideLineX(1, false), 113f)
+                && Near(Play.DistortedFateGimmick.SideLineX(1, true), 206f);
+            bool grid = Play.DistortedFateGimmick.GridBounds(
+                    20, 140, out float top, out float bottom)
+                && Near(top, 20f) && Near(bottom, 140f)
+                && !Play.DistortedFateGimmick.GridBounds(180, 0, out _, out _);
+            bool bursts = Near(Play.DistortedFateGimmick.SideBurstX(false, 0), 0f)
+                && Near(Play.DistortedFateGimmick.SideBurstX(true, 0), 319f)
+                && Near(Play.DistortedFateGimmick.SideBurstX(false, 750), 90f)
+                && Near(Play.DistortedFateGimmick.SideBurstX(true, 750), 229f)
+                && Near(Play.DistortedFateGimmick.SideBurstAlpha(750), 0f);
+            bool callback = timeline.Events.Exists(e =>
+                e.Name.Equals("df_sideline2", StringComparison.OrdinalIgnoreCase));
+            bool layer = View.RenderPriority.DfGrid > View.RenderPriority.Slash
+                && View.RenderPriority.DfGrid < View.RenderPriority.Track;
+            bool ok = defaults && lines && grid && bursts && callback && layer;
+            sb.AppendLine($"DISTORTED FATE defaults={defaults} lines={lines} "
+                + $"grid={grid} bursts={bursts} callback={callback} layer={layer}");
+            sb.AppendLine("distorted fate checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickSideThings(StringBuilder sb)
+        {
+            Play.SideThingKind unravel = default;
+            Play.SideThingKind sides = default;
+            Play.SideThingKind astellion = default;
+            Play.SideThingKind apocalypse = default;
+            Play.SideThingKind typo = default;
+            Play.SideThingKind lorelei = default;
+            bool names = Play.SideThingGimmick.TryResolve(
+                    "unraveling_sidething", out unravel)
+                && unravel == Play.SideThingKind.Unravel
+                && Play.SideThingGimmick.TryResolve("sides", out sides)
+                && sides == Play.SideThingKind.Unravel
+                && Play.SideThingGimmick.TryResolve(
+                    "astellion_sidething", out astellion)
+                && astellion == Play.SideThingKind.Astellion
+                && Play.SideThingGimmick.TryResolve(
+                    "apocalypse_sidething", out apocalypse)
+                && apocalypse == Play.SideThingKind.Apocalypse
+                && Play.SideThingGimmick.TryResolve(
+                    "apocalpyse_sidething", out typo)
+                && typo == Play.SideThingKind.Apocalypse
+                && Play.SideThingGimmick.TryResolve(
+                    "lr_sides_rev_red", out lorelei)
+                && lorelei == Play.SideThingKind.LoreleiReverseRed;
+
+            bool positions = Near((float)Play.SideThingGimmick.SideX(
+                    unravel, 1, 0.2), -10f)
+                && Near((float)Play.SideThingGimmick.SideX(
+                    unravel, -1, 0.2), 330f)
+                && Near((float)Play.SideThingGimmick.SideX(
+                    apocalypse, 1, 0.2), 26f)
+                && Near((float)Play.SideThingGimmick.SideX(
+                    lorelei, -1, 0.1), 61f)
+                && Near(Play.SideThingGimmick.SideAlpha(unravel, 0.2), 0.4f)
+                && Near(Play.SideThingGimmick.SideAlpha(apocalypse, 0.2), 0.4f)
+                && Play.SideThingGimmick.LoreleiFrame(lorelei) == 1;
+
+            bool trail = Play.SideThingGimmick.TrySampleTrail(
+                    unravel, 7, 1, 0, 0.05, out var left)
+                && Play.SideThingGimmick.TrySampleTrail(
+                    unravel, 7, -1, 0, 0.05, out var right)
+                && Near(left.X, 150f) && Near(right.X, 170f)
+                && left.Size > 0f && left.Alpha > 0f
+                && left.Hue >= 128f / 255f
+                && left.Hue <= 170f / 255f
+                && right.Hue >= 192f / 255f
+                && right.Hue <= 224f / 255f
+                && Play.SideThingGimmick.TrySampleTrail(
+                    unravel, 7, 1, 0, 0.59, out var later)
+                && later.Alpha < left.Alpha;
+            bool sparkOk = Play.SideThingGimmick.TrySampleSpark(
+                    11, 1, out var leftSpark)
+                && Play.SideThingGimmick.TrySampleSpark(
+                    11, -1, out var rightSpark)
+                && leftSpark.X >= 0f && leftSpark.X <= 120f
+                && rightSpark.X >= 200f && rightSpark.X <= 320f
+                && leftSpark.Y >= 0f && leftSpark.Y <= 180f;
+            bool layers = View.RenderPriority.SideTrail
+                    < View.RenderPriority.SideThing
+                && View.RenderPriority.SideThing
+                    < View.RenderPriority.SideSpark
+                && View.RenderPriority.SideSpark
+                    < View.RenderPriority.Slash
+                && View.RenderPriority.SideThing
+                    < View.RenderPriority.Track;
+
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "1,0,linear,_,1,unraveling_sidething,-1\n"
+                + "2,0,linear,_,1,apocalpyse_sidething,-1\n"
+                + "3,0,linear,_,1,astellion_sidething,-1\n"
+                + "4,0,linear,_,1,lr_sides_blue,-1\n",
+                chart, 120);
+            var parent = new GameObject("side-thing-test");
+            var skin = new View.SkinProvider(
+                View.SkinProvider.Mode.Placeholder, Path.GetTempPath());
+            var layer = new View.GimmickSideThingLayer(parent.transform, skin);
+            layer.SetVisible(true);
+            layer.SetChart(timeline);
+            layer.Render(timeline, 550);
+            bool rendered = layer.HasArtwork && layer.ActiveCount > 0;
+            var empty = VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120);
+            layer.Render(empty, 550);
+            bool cleared = layer.ActiveCount == 0;
+            UnityEngine.Object.DestroyImmediate(parent);
+
+            bool ok = names && positions && trail && sparkOk && layers
+                && rendered && cleared;
+            sb.AppendLine($"GIMMICK SIDE THINGS names={names} positions={positions} "
+                + $"trail={trail} spark={sparkOk} layers={layers} "
+                + $"rendered={rendered} cleared={cleared}");
+            sb.AppendLine("gimmick side things checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickStar(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,1,starspawner_timer,-1\n" +
+                "0,0,linear,_,5,starspd_low,-1\n" +
+                "0,0,linear,_,10,starspd_high,-1\n" +
+                "0,0,linear,_,1,starspd_multiplier,-1\n" +
+                "0,4,linear,0,1,active_startrans,-1\n" +
+                "0,4,linear,0,1,active_starchgcol,-1\n" +
+                "0,0,linear,_,1,startrans_alpha,-1\n" +
+                "0,0,linear,_,1,starchgcol_alpha,-1\n" +
+                "0,0,linear,_,16711680,starchgcol_up_rgb,-1\n" +
+                "0,0,linear,_,255,starchgcol_down_rgb,-1\n",
+                chart, 120);
+            bool instant = Near((float)timeline.ValueAt(
+                    "active_startrans", 0, 0), 1f)
+                && Near((float)timeline.ValueAt(
+                    "active_starchgcol", 0, 0), 1f);
+            var top = Play.StarGimmick.GradientColor(16711680, 255, 0);
+            var middle = Play.StarGimmick.GradientColor(16711680, 255, 92.5);
+            var bottom = Play.StarGimmick.GradientColor(16711680, 255, 185);
+            bool gradient = top.r > 0.99f && top.g < 0.01f
+                && middle.g > 0.99f && middle.r < 0.01f && middle.b < 0.01f
+                && bottom.b > 0.99f && bottom.r < 0.01f;
+            bool timing = Near(Play.StarGimmick.MaskAlpha(1, 1, 1), 0.5f)
+                && Near(Play.StarGimmick.ColorAlpha(2, 1), 1f)
+                && Near(Play.StarGimmick.ColorAlpha(3, 1), 0.5f)
+                && Near(Play.StarGimmick.ColorAlpha(4, 1), 0f);
+            bool layers = View.RenderPriority.MaskedStars
+                    > View.RenderPriority.BackgroundParticle
+                && View.RenderPriority.MaskedStars
+                    < View.RenderPriority.AngelstarMode0
+                && View.RenderPriority.GradientStars
+                    > View.RenderPriority.Track
+                && View.RenderPriority.GradientStars
+                    < View.RenderPriority.HoldOverlay;
+
+            var parent = new GameObject("star-test");
+            var skin = new View.SkinProvider(
+                View.SkinProvider.Mode.Placeholder, Path.GetTempPath());
+            var layer = new View.GimmickStarLayer(parent.transform, skin);
+            var empty = VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120);
+            layer.SetVisible(true);
+            layer.SetChart(timeline);
+            layer.Render(timeline, -1);
+            layer.Render(timeline, 1);
+            bool spawned = layer.ActiveCount > 0;
+            layer.SetChart(empty);
+            layer.Render(empty, 1);
+            bool cleared = layer.ActiveCount == 0;
+            UnityEngine.Object.DestroyImmediate(parent);
+
+            string jacketRoot = Path.Combine(Path.GetTempPath(),
+                "IcStarJacket_" + Guid.NewGuid().ToString("N"));
+            string jacketDir = Path.Combine(jacketRoot, "Self");
+            Directory.CreateDirectory(jacketDir);
+            string jacketPath = Path.Combine(jacketDir, "jacket.png");
+            var quad = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                quad.SetPixels32(new[]
+                {
+                    new Color32(255, 0, 0, 255),
+                    new Color32(0, 255, 0, 255),
+                    new Color32(0, 0, 255, 255),
+                    new Color32(255, 255, 255, 255),
+                });
+                quad.Apply();
+                File.WriteAllBytes(jacketPath, quad.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(quad);
+            }
+
+            var jacketParent = new GameObject("star-jacket-test");
+            var jacketSkin = new View.SkinProvider(View.SkinProvider.Mode.Dev);
+            var jacketLayer = new View.GimmickStarLayer(jacketParent.transform, jacketSkin);
+            var jacketCatalog = BackgroundJacketCatalog.Load(new SongEntry
+            {
+                Root = jacketRoot,
+                FolderRel = "Self",
+                JacketPath = jacketPath,
+            }, "ENCORE");
+            jacketLayer.ConfigureJacket(jacketCatalog, empty);
+            bool jacketMaterial = jacketLayer.JacketSamplingReady;
+            bool jacketShader = jacketLayer.MaskUsesPixelJacket;
+            Color bottomLeft = jacketLayer.SampleJacketAt(0, 180);
+            Color bottomRight = jacketLayer.SampleJacketAt(320, 180);
+            Color topLeft = jacketLayer.SampleJacketAt(0, 0);
+            Color topRight = jacketLayer.SampleJacketAt(320, 0);
+            bool jacketSample = jacketMaterial
+                && Math.Abs(bottomLeft.r - 1f) < 0.02f
+                && Math.Abs(bottomLeft.g) < 0.02f
+                && Math.Abs(bottomRight.g - 1f) < 0.02f
+                && Math.Abs(bottomRight.r) < 0.02f
+                && Math.Abs(topLeft.b - 1f) < 0.02f
+                && Math.Abs(topLeft.r) < 0.02f
+                && Math.Abs(topRight.r - 1f) < 0.02f
+                && Math.Abs(topRight.g - 1f) < 0.02f;
+            UnityEngine.Object.DestroyImmediate(jacketParent);
+            jacketSkin.ClearChartJacketCache();
+            Directory.Delete(jacketRoot, true);
+
+            bool ok = instant && gradient && timing && layers && spawned && cleared
+                && jacketShader && jacketSample;
+            sb.AppendLine($"GIMMICK STAR instant={instant} gradient={gradient} "
+                + $"timing={timing} layers={layers} spawned={spawned} cleared={cleared} "
+                + $"jacket-ready={jacketMaterial} jacket-shader={jacketShader} "
+                + $"jacket-sample={jacketSample}");
+            sb.AppendLine("gimmick star checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickFirework(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,16711680,65280,sc_firework_color,-1\n"
+                + "1,99,outQuad,3,50,sc_firework,-1\n"
+                + "4,0,linear,_,255,sc_firework_color,-1\n"
+                + "10,0,linear,0,_,sc_firework,-1\n"
+                + "12,0,linear,_,_,sc_firework,-1\n",
+                chart, 120);
+            VsmEvent first = timeline.Events.Find(e =>
+                Play.FireworkGimmick.IsSpawnEvent(e.Name) && e.Beat == 1.0);
+            bool planOk = Play.FireworkGimmick.TryCreate(first, timeline, out var plan)
+                && Near((float)plan.LaunchMs, 500f)
+                && Near((float)plan.FlightEndMs, 2000f)
+                && Near((float)plan.BurstMs, 2000f)
+                && Near((float)plan.TargetY, 50f)
+                && (plan.X >= 10f && plan.X <= 104f
+                    || plan.X >= 216f && plan.X <= 310f)
+                && Near((float)Play.FireworkGimmick.FlightPositionY(plan, plan.LaunchMs), 190f)
+                && Near((float)Play.FireworkGimmick.FlightPositionY(plan, plan.FlightEndMs), 50f)
+                && Near((float)Play.FireworkGimmick.FlightScale(plan, plan.LaunchMs), 2f)
+                && Near((float)Play.FireworkGimmick.FlightScale(plan, plan.FlightEndMs), 1f);
+
+            var early = Play.FireworkGimmick.ColorsAt(timeline, 1000);
+            var later = Play.FireworkGimmick.ColorsAt(timeline, 2500);
+            bool colours = early.StarRgb == 16711680 && early.BurstRgb == 65280
+                && later.StarRgb == 16711680 && later.BurstRgb == 255;
+
+            VsmEvent instant = timeline.Events.Find(e =>
+                Play.FireworkGimmick.IsSpawnEvent(e.Name) && e.Beat == 10.0);
+            bool instantOk = Play.FireworkGimmick.TryCreate(instant, timeline, out var instantPlan)
+                && Near((float)instantPlan.BurstMs, (float)instantPlan.LaunchMs)
+                && Near((float)instantPlan.BurstY, 190f);
+            VsmEvent randomY = timeline.Events.Find(e =>
+                Play.FireworkGimmick.IsSpawnEvent(e.Name) && e.Beat == 12.0);
+            bool randomOk = Play.FireworkGimmick.TryCreate(randomY, timeline, out var randomPlan)
+                && randomPlan.TargetY >= 20f && randomPlan.TargetY <= 90f;
+            bool fragment = Play.FireworkGimmick.TrySampleFragment(plan, 0, plan.BurstMs,
+                    out float startX, out float startY, out int frame, out float startAlpha)
+                && Near(startX, (float)plan.X)
+                && Near(startY, (float)plan.BurstY)
+                && frame >= 0 && frame <= 3
+                && Near(startAlpha, 0f)
+                && Play.FireworkGimmick.TrySampleFragment(plan, 0, plan.BurstMs + 1000,
+                    out _, out _, out _, out float fullAlpha)
+                && Near(fullAlpha, 1f);
+            bool layers = View.RenderPriority.Fireworks == -250
+                && View.RenderPriority.Fireworks > View.RenderPriority.Slash
+                && View.RenderPriority.Fireworks < View.RenderPriority.Track;
+
+            var parent = new GameObject("firework-test");
+            var skin = new View.SkinProvider(
+                View.SkinProvider.Mode.Placeholder, Path.GetTempPath());
+            var layer = new View.GimmickFireworkLayer(parent.transform, skin);
+            layer.SetVisible(true);
+            layer.Render(timeline, 1500);
+            bool spawned = layer.HasArtwork && layer.VisibleCount == 1
+                && layer.GroupCount == 1 && layer.OpaquePixelCount > 0;
+            var empty = VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120);
+            layer.Render(empty, 1500);
+            bool cleared = layer.VisibleCount == 0 && layer.OpaquePixelCount == 0;
+            UnityEngine.Object.DestroyImmediate(parent);
+
+            bool ok = planOk && colours && instantOk && randomOk && fragment
+                && layers && spawned && cleared;
+            sb.AppendLine($"GIMMICK FIREWORK plan={planOk} colors={colours} "
+                + $"instant={instantOk} random-y={randomOk} fragments={fragment} "
+                + $"layers={layers} spawned={spawned} cleared={cleared}");
+            sb.AppendLine("gimmick firework checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickScreenCover(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,1,linear,0.2,0.8,wflash,-1\n"
+                + "0,1,linear,0,0.6,static,-1\n"
+                + "0,1,linear,0,0.3,cover2,-1\n"
+                + "0,1,linear,0,0.2,cover3,-1\n"
+                + "0,1,linear,0,0.1,cover1,-1\n",
+                chart, 120);
+            var sampled = Play.GimmickScreenCover.Sample(timeline, 250, 0.5);
+            bool values = Near(sampled.WhiteFlash, 0.5f)
+                && Near(sampled.Static, 0.3f)
+                && Near(sampled.OutsideCover, 0.15f)
+                && Near(sampled.TrackCover, 0.1f)
+                && Near(sampled.FullCover, 0.05f)
+                && sampled.StaticFrame == 0
+                && sampled.HasVisibleEffect;
+
+            var clampedTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,5,5,cover2,-1\n"
+                + "0,0,linear,5,5,wflash,-1\n",
+                chart, 120);
+            var clamped = Play.GimmickScreenCover.Sample(clampedTimeline, 0, 0);
+            var empty = Play.GimmickScreenCover.Sample(
+                VsmTimeline.Parse("!obj:obj_custom_gimmick\n", chart, 120), 0, 0);
+            bool fallbackAndClamp = Near(clamped.OutsideCover, 1f)
+                && Near(clamped.WhiteFlash, 1f)
+                && !empty.HasVisibleEffect
+                && Play.GimmickScreenCover.StaticFrameAt(0.5) == 0
+                && Play.GimmickScreenCover.StaticFrameAt(0.5625) == 1
+                && Play.GimmickScreenCover.StaticFrameAt(0.625) == 2
+                && Play.GimmickScreenCover.StaticFrameAt(1) == 0;
+
+            string contentRoot = Path.GetFullPath(Path.Combine(
+                Application.dataPath, "..", "Content"));
+            var art = new View.SkinProvider(View.SkinProvider.Mode.Dev, contentRoot);
+            Texture2D cover2 = art.ScreenOutsideCover();
+            Texture2D cover3 = art.ScreenTrackCover();
+            Texture2D cover1 = art.ScreenFullCover();
+            Texture2D white = art.ScreenWhiteFlash();
+            Texture2D[] noise = {
+                art.StaticNoiseFrame(0),
+                art.StaticNoiseFrame(1),
+                art.StaticNoiseFrame(2),
+                art.StaticNoiseFrame(3),
+            };
+            bool assetMapping = Play.GimmickScreenCover.Cover1Asset
+                    .EndsWith("sp_cover4_0", StringComparison.OrdinalIgnoreCase)
+                && cover2 != null && cover2.width == 1280 && cover2.height == 720
+                && cover3 != null && cover3.width == 1280 && cover3.height == 720
+                && cover1 != null && cover1.width == 1280 && cover1.height == 720
+                && white != null && white.width == 320 && white.height == 180
+                && noise.All(texture => texture != null
+                    && texture.width == 64 && texture.height == 64);
+
+            var placeholder = new View.SkinProvider(
+                View.SkinProvider.Mode.Placeholder, Path.GetTempPath());
+            Texture2D fallbackOutside = placeholder.ScreenOutsideCover();
+            Texture2D fallbackTrack = placeholder.ScreenTrackCover();
+            Texture2D fallbackFull = placeholder.ScreenFullCover();
+            Texture2D fallbackNoise = placeholder.StaticNoiseFrame(1);
+            bool proceduralFallback = fallbackOutside != null
+                && fallbackOutside.width == 320 && fallbackOutside.height == 180
+                && fallbackTrack != null
+                && fallbackTrack.width == 320 && fallbackTrack.height == 180
+                && fallbackFull != null
+                && fallbackFull.width == 320 && fallbackFull.height == 180
+                && fallbackNoise != null
+                && fallbackNoise.width == 64 && fallbackNoise.height == 64;
+
+            bool constants = Play.GimmickScreenCover.SourceWidth == 1280
+                && Play.GimmickScreenCover.SourceHeight == 720
+                && Near(Play.GimmickScreenCover.DrawScale, 0.25f)
+                && Play.GimmickScreenCover.StaticTileWidth == 64
+                && Play.GimmickScreenCover.StaticTileHeight == 64
+                && Near(Play.GimmickScreenCover.StaticScaleX, 2.5f)
+                && Near(Play.GimmickScreenCover.StaticScaleY, 1.40625f);
+
+            bool ok = values && fallbackAndClamp && assetMapping
+                && proceduralFallback && constants;
+            sb.AppendLine($"GIMMICK SCREEN COVER flash={sampled.WhiteFlash:F2} "
+                + $"static={sampled.Static:F2} outside={sampled.OutsideCover:F2} "
+                + $"track={sampled.TrackCover:F2} full={sampled.FullCover:F2} "
+                + $"mapping={assetMapping} fallback={proceduralFallback} "
+                + $"frame={sampled.StaticFrame} "
+                + $"cover2={cover2?.width}x{cover2?.height} "
+                + $"cover3={cover3?.width}x{cover3?.height} "
+                + $"cover1={cover1?.width}x{cover1?.height} "
+                + $"white={white?.width}x{white?.height} "
+                + $"noise={noise[0]?.width}x{noise[0]?.height}");
+            sb.AppendLine("gimmick screen cover checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckPlauditeBurst(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "1,64,linear,200,200,plaudite_pburst,-1\n"
+                + "2,0,linear,0,25,plaudite_pburst,-1\n"
+                + "3,0,linear,1,1,plaudite_pburst,-1\n",
+                chart, 120);
+            var continuousEvent = timeline.Events.Find(e =>
+                Play.PlauditeBurstGimmick.IsSpawnEvent(e.Name) && e.Beat == 1.0);
+            var oneShotEvent = timeline.Events.Find(e =>
+                Play.PlauditeBurstGimmick.IsSpawnEvent(e.Name) && e.Beat == 2.0);
+            var oneFrameEvent = timeline.Events.Find(e =>
+                Play.PlauditeBurstGimmick.IsSpawnEvent(e.Name) && e.Beat == 3.0);
+            bool plans = Play.PlauditeBurstGimmick.TryCreatePlan(
+                    continuousEvent, out var continuous)
+                && continuous.Continuous
+                && Near((float)continuous.DurationMs, 200f)
+                && continuous.Count == 0
+                && Play.PlauditeBurstGimmick.TryCreatePlan(
+                    oneShotEvent, out var oneShot)
+                && !oneShot.Continuous
+                && oneShot.Count == 25
+                && Play.PlauditeBurstGimmick.TryCreatePlan(
+                    oneFrameEvent, out var oneFrame)
+                && oneFrame.Continuous
+                && Near((float)oneFrame.DurationMs, 1f);
+
+            float speedA = (float)Play.PlauditeBurstGimmick.Speed(0x12345678u, 1.0);
+            float speedB = (float)Play.PlauditeBurstGimmick.Speed(0x12345678u, 1.0);
+            float speedFast = (float)Play.PlauditeBurstGimmick.Speed(0x12345678u, 2.0);
+            bool motion = Near(speedA, speedB)
+                && Near(speedFast, speedA * 2f)
+                && speedA >= 0f && speedA <= 0.75f
+                && Near((float)Play.PlauditeBurstGimmick.YDown(1.0, 0.5), 20f)
+                && Near(Play.PlauditeBurstGimmick.Alpha(0.0), 1f)
+                && Near(Play.PlauditeBurstGimmick.Alpha(1.0), 0.5f)
+                && Near(Play.PlauditeBurstGimmick.Alpha(2.0), 0f)
+                && Play.PlauditeBurstGimmick.Frame(0x12345678u) >= 0
+                && Play.PlauditeBurstGimmick.Frame(0x12345678u) <= 3
+                && Play.PlauditeBurstGimmick.SpawnX(0x12345678u) >= 0f
+                && Play.PlauditeBurstGimmick.SpawnX(0x12345678u) <= 319f;
+
+            string contentRoot = Path.GetFullPath(Path.Combine(
+                Application.dataPath, "..", "Content"));
+            var skin = new View.SkinProvider(View.SkinProvider.Mode.Dev, contentRoot);
+            var parent = new GameObject("plaudite-burst-test");
+            var layer = new View.GimmickPlauditeBurstLayer(parent.transform, skin);
+            layer.SetVisible(true);
+            bool jacketShader = layer.UsesJacketMask;
+
+            var oneShotTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "1,0,linear,0,5,plaudite_pburst,-1\n",
+                chart, 120);
+            string jacketRoot = Path.Combine(Path.GetTempPath(),
+                "IcPlauditeJacket_" + Guid.NewGuid().ToString("N"));
+            string jacketDir = Path.Combine(jacketRoot, "Self");
+            Directory.CreateDirectory(jacketDir);
+            string jacketPath = Path.Combine(jacketDir, "jacket.png");
+            var quad = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                quad.SetPixels32(new[]
+                {
+                    new Color32(255, 0, 0, 255),
+                    new Color32(0, 255, 0, 255),
+                    new Color32(0, 0, 255, 255),
+                    new Color32(255, 255, 255, 255),
+                });
+                quad.Apply();
+                File.WriteAllBytes(jacketPath, quad.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(quad);
+            }
+            layer.ConfigureJacket(BackgroundJacketCatalog.Load(new SongEntry
+            {
+                Root = jacketRoot,
+                FolderRel = "Self",
+                JacketPath = jacketPath,
+            }, "ENCORE"), oneShotTimeline);
+            layer.SetChart(oneShotTimeline);
+            layer.Render(oneShotTimeline, -1);
+            layer.Render(oneShotTimeline, 500);
+            bool oneShotSpawned = layer.ActiveCount == 5;
+            bool jacketTexture = layer.JacketTextureReady;
+            bool maskedParticles = layer.ActiveParticlesUseJacketMask;
+
+            var continuousTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "1,0,linear,1,300,plaudite_pburst,-1\n",
+                chart, 120);
+            layer.SetChart(continuousTimeline);
+            layer.Render(continuousTimeline, -1);
+            layer.Render(continuousTimeline, 500);
+            int afterStart = layer.ActiveCount;
+            layer.Render(continuousTimeline, 516);
+            int afterFrame = layer.ActiveCount;
+            layer.Render(continuousTimeline, 816);
+            bool continuousSpawned = afterStart == 1 && afterFrame == 2;
+            layer.SetVisible(false);
+            bool cleared = layer.ActiveCount == 0;
+            UnityEngine.Object.DestroyImmediate(parent);
+            skin.ClearChartJacketCache();
+            Directory.Delete(jacketRoot, true);
+
+            bool layerOk = View.RenderPriority.PlauditeBurst == -701
+                && View.RenderPriority.PlauditeBurst
+                    > View.RenderPriority.BackgroundParticle
+                && View.RenderPriority.PlauditeBurst
+                    > View.RenderPriority.MaskedStars
+                && View.RenderPriority.PlauditeBurst
+                    < View.RenderPriority.Track;
+            bool ok = plans && motion && oneShotSpawned && continuousSpawned
+                && cleared && layerOk && jacketShader && jacketTexture
+                && maskedParticles;
+            sb.AppendLine($"PLAUDITE PBURST plans={plans} motion={motion} "
+                + $"one-shot={oneShotSpawned} continuous={continuousSpawned} "
+                + $"cleared={cleared} layer={layerOk} mask={jacketShader} "
+                + $"jacket={jacketTexture} masked={maskedParticles}");
+            sb.AppendLine("plaudite pburst checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckJumptoBeat(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "2,0,linear,_,4,jumpto_beat,-1\n"
+                + "3,0,linear,99,6,jumpto_beat,-1\n"
+                + "4,0,linear,_,_,jumpto_beat,-1\n",
+                chart, 120);
+            bool crossed = Play.JumptoBeatGimmick.TryFindCrossing(
+                timeline, 900, 1600, out var request);
+            bool before = !Play.JumptoBeatGimmick.TryFindCrossing(
+                timeline, 100, 900, out _);
+            bool exactNotRepeated = !Play.JumptoBeatGimmick.TryFindCrossing(
+                timeline, 1500, 1500.00001, out _);
+            bool backwardsNoCross = !Play.JumptoBeatGimmick.TryFindCrossing(
+                timeline, 1600, 900, out _);
+            if (!crossed || !Near((float)request.TriggerMs, 1500f)
+                || !Near((float)request.TargetMs, 3000f)) fail++;
+            if (!before) fail++;
+            if (!exactNotRepeated) fail++;
+            if (!backwardsNoCross) fail++;
+
+            var sessionChart = new VscChart();
+            sessionChart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            sessionChart.Events.Add(new VscEvent { Ms = 500, Type = 0, Lane = 0 });
+            sessionChart.Events.Add(new VscEvent { Ms = 1000, Type = 0, Lane = 0 });
+            var session = new Play.PlaySession { Autoplay = true };
+            session.Build(sessionChart, 120);
+            var none = new bool[4];
+            session.Update(500, none, none);
+            bool beforeSeekJudged = session.Acrit == 1;
+            session.SeekForDebug(1000);
+            bool seekReset = session.Acrit == 0 && session.Miss == 0
+                && session.Combo == 0 && session.MaxCombo == 0;
+            session.Update(1000, none, none);
+            bool resumedAtTarget = session.Acrit == 1 && session.Miss == 0;
+            if (!beforeSeekJudged || !seekReset || !resumedAtTarget) fail++;
+
+            string root = Path.Combine(Path.GetTempPath(),
+                "IcJumpTest_" + Guid.NewGuid().ToString("N"));
+            string songDir = Path.Combine(root, "JumpTest");
+            try
+            {
+                Directory.CreateDirectory(songDir);
+                File.WriteAllText(Path.Combine(songDir, "info.json"),
+                    "{\"name\":\"JumpTest\",\"bpm_display\":\"120\"}");
+                File.WriteAllText(Path.Combine(songDir, "ENCORE.vsc"),
+                    "0.00,3,0,b:120|t:0.00|v:undefined|s:undefined\n"
+                    + "500.00,0,0\n");
+                File.WriteAllText(Path.Combine(songDir, "ENCORE.vsm"),
+                    "!obj:obj_custom_gimmick\n"
+                    + "2,0,linear,_,4,jumpto_beat,-1\n");
+
+                var clock = new FakeClock();
+                var app = new App.AppController(root, clock) { Autoplay = true };
+                int raised = 0;
+                double raisedMs = double.NaN;
+                app.PlaybackJumped += ms => { raised++; raisedMs = ms; };
+                app.Boot("JumpTest", "ENCORE");
+                bool loaded = app.StartPlay();
+                clock.NowMs = 900;
+                app.Update(200, none, none);
+                bool integrated = loaded && raised == 1
+                    && Near((float)raisedMs, 2000f)
+                    && Near((float)clock.NowMs, 2000f)
+                    && Near((float)app.LastPlaybackJumpMs, 2000f)
+                    && app.MusicControlEnabled
+                    && app.Session.Miss == 0;
+                if (!integrated) fail++;
+
+                File.WriteAllText(Path.Combine(songDir, "ENCORE_cgmk_config.json"),
+                    "{\"ENABLE_MUSIC_CONTROL\":false}");
+                var disabledClock = new FakeClock();
+                var disabled = new App.AppController(root, disabledClock)
+                    { Autoplay = true };
+                int disabledRaised = 0;
+                disabled.PlaybackJumped += _ => disabledRaised++;
+                disabled.Boot("JumpTest", "ENCORE");
+                bool disabledLoaded = disabled.StartPlay();
+                disabledClock.NowMs = 900;
+                disabled.Update(200, none, none);
+                bool disabledOk = disabledLoaded && !disabled.MusicControlEnabled
+                    && disabledRaised == 0 && Near((float)disabledClock.NowMs, 1100f);
+                if (!disabledOk) fail++;
+
+                sb.AppendLine($"JUMPTO BEAT crossed={crossed} before={before} "
+                    + $"exact={exactNotRepeated} reverse={backwardsNoCross} "
+                    + $"session={beforeSeekJudged && seekReset && resumedAtTarget} "
+                    + $"integrated={integrated} disabled={disabledOk}");
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            sb.AppendLine("jumpto beat checks failed=" + fail);
+        }
+
+        static void CheckAudioClockSmoothing(StringBuilder sb)
+        {
+            double dsp = 0.0;
+            var clock = new App.AudioClock(() => dsp) { AudioDriven = true };
+            clock.Start(0);
+            double previous = clock.NowMs;
+            double elapsed = 0.0;
+            double nextAudioTick = 1000.0 / 48000.0 * 1024.0 / 1000.0;
+            double minStep = double.PositiveInfinity;
+            double maxStep = 0.0;
+            double totalStep = 0.0;
+            for (int i = 0; i < 1200; i++)
+            {
+                elapsed += 1000.0 / 120.0;
+                while (nextAudioTick * 1000.0 <= elapsed)
+                {
+                    dsp += 1024.0 / 48000.0;
+                    nextAudioTick += 1024.0 / 48000.0;
+                }
+                clock.Advance(1000.0 / 120.0);
+                double now = clock.NowMs;
+                double step = now - previous;
+                minStep = Math.Min(minStep, step);
+                maxStep = Math.Max(maxStep, step);
+                totalStep += step;
+                previous = now;
+            }
+            bool continuous = minStep > 5.5 && maxStep < 12.0
+                && Math.Abs(totalStep / 1200.0 - 1000.0 / 120.0) < 0.05;
+
+            dsp = 10.0;
+            var manual = new App.AudioClock(() => dsp) { AudioDriven = false };
+            manual.Start(0);
+            manual.Advance(10.0);
+            manual.Advance(10.0);
+            bool fallback = Math.Abs(manual.NowMs - 20.0) < 0.001;
+
+            bool ok = continuous && fallback;
+            sb.AppendLine($"AUDIO CLOCK smooth={continuous} "
+                + $"step={minStep:F3}..{maxStep:F3} manual={fallback}");
+            sb.AppendLine("audio clock checks failed=" + (ok ? 0 : 1));
+        }
+
         static void CheckVsmJacketCompatibility(StringBuilder sb)
         {
             int fail = 0;
@@ -1186,7 +2972,12 @@ namespace InfinityCreating.EditorTools
                                  && atOne.Kind == BackgroundJacketKind.Custom && atOne.Id == 1
                                  && atTwo.Kind == BackgroundJacketKind.Custom && atTwo.Id == 2
                                  && atNegative.Kind == BackgroundJacketKind.Custom && atNegative.Id == 2;
-                if (!catalogOk) fail++;
+                var jacketPaths = new List<string>(jackets.JacketPaths);
+                bool pathsOk = jacketPaths.Count == 3
+                    && jacketPaths[0].EndsWith("jacket.png", StringComparison.OrdinalIgnoreCase)
+                    && jacketPaths[1].EndsWith("jacket[1.png", StringComparison.OrdinalIgnoreCase)
+                    && jacketPaths[2].EndsWith("jacket[2.jpg", StringComparison.OrdinalIgnoreCase);
+                if (!catalogOk || !pathsOk) fail++;
 
                 File.Delete(Path.Combine(songDir, "FINALE_cgmk_config.json"));
                 var plauditeCatalog = BackgroundJacketCatalog.Load(song, "FINALE");
@@ -1200,7 +2991,7 @@ namespace InfinityCreating.EditorTools
                                   && transparentChoice.Builtin == "transparent";
                 if (!plauditeOk) fail++;
 
-                sb.AppendLine($"VSM/JACKET timing={timingOk} easing={easingOk} custom={catalogOk} plaudite={plauditeOk} "
+                sb.AppendLine($"VSM/JACKET timing={timingOk} easing={easingOk} custom={catalogOk} paths={pathsOk} plaudite={plauditeOk} "
                               + $"values={vsm.ValueAt("custom_jacket", 1000, -1):0.###}/"
                               + $"{vsm.ValueAt("custom_jacket", 1500, -1):0.###}/"
                               + $"{vsm.ValueAt("custom_jacket", 2000, -1):0.###}/"
@@ -1805,9 +3596,26 @@ namespace InfinityCreating.EditorTools
             }
         }
 
+        static void CheckCaptureArguments(StringBuilder sb)
+        {
+            bool normalLaunch = !App.CaptureArguments.TryParse(null, null, out double normalMs)
+                && normalMs < 0.0;
+            bool missingPath = !App.CaptureArguments.TryParse("25000", null, out double missingMs)
+                && missingMs < 0.0;
+            bool invalidTime = !App.CaptureArguments.TryParse("not-a-number", "shot.png",
+                out double invalidMs) && invalidMs < 0.0;
+            bool requested = App.CaptureArguments.TryParse("25000.5", "shot.png",
+                out double requestedMs) && Math.Abs(requestedMs - 25000.5) < 1e-6;
+            bool ok = normalLaunch && missingPath && invalidTime && requested;
+            sb.AppendLine($"CAPTURE ARGUMENTS normal={normalLaunch} "
+                + $"missing-path={missingPath} invalid={invalidTime} requested={requested}");
+            sb.AppendLine("capture argument checks failed=" + (ok ? 0 : 1));
+        }
+
         /// <summary>
         /// Pure check of the gimmick crop rule (docs/GIMMICK.md §11.11): the default is the lane
-        /// strip, writing prcl/prcr replaces both edges as-is, and a negative width swaps them.
+        /// strip, writing prcl/prcr replaces both edges as-is, and a negative source width is
+        /// normalized into a positive destination rectangle without reversing track orientation.
         /// </summary>
         static void CheckGimmickCrop(StringBuilder sb)
         {
@@ -1828,18 +3636,186 @@ namespace InfinityCreating.EditorTools
             if (d.IncludesUi) { fail++; sb.AppendLine("CROP default must not include UI"); }
 
             var full = Play.GimmickCrop.FromMods(320, Play.GimmickCrop.UnsetSentinel);
-            Expect("prcl=320 => full width", full, 0.35f, 320, 0, 165);
+            Expect("prcl=320 => signed full width", full, 320, 0.35f, 0, 165);
+            float fullDest = full.DestinationLeft(113f);
+            bool fullSigned = Math.Abs(full.Width + 319.65f) < 0.01f
+                && Math.Abs(full.SourceLeft - 0.35f) < 0.01f
+                && Math.Abs(full.SourceRight - 320f) < 0.01f
+                && Math.Abs(fullDest + 112.65f) < 0.01f
+                && Math.Abs(fullDest + full.AbsWidth - 207f) < 0.01f;
+            if (!fullSigned)
+            {
+                fail++;
+                sb.AppendLine($"CROP signed negative width mapping={fullSigned} "
+                    + $"width={full.Width:0.##} dest={fullDest:0.##}");
+            }
             if (!full.IncludesUi) { fail++; sb.AppendLine("CROP prcl=320 must include UI"); }
 
             var left = Play.GimmickCrop.FromMods(160, Play.GimmickCrop.UnsetSentinel);
-            Expect("prcl=160 => 0.35..160", left, 0.35f, 160, 0, 165);
+            Expect("prcl=160 => signed 160..0.35", left, 160, 0.35f, 0, 165);
+            if (left.Width >= 0f)
+            {
+                fail++;
+                sb.AppendLine("CROP prcl=160 did not preserve its negative width");
+            }
+
+            var right = Play.GimmickCrop.FromMods(Play.GimmickCrop.UnsetSentinel, 108);
+            Expect("prcr=108 => 0.35..108", right, 0.35f, 108, 0, 165);
+            bool rightMapping = Math.Abs(right.DestinationLeft(113f) + 112.65f) < 0.01f
+                && Math.Abs(right.Width - 107.65f) < 0.01f;
+            if (!rightMapping)
+            {
+                fail++;
+                sb.AppendLine("CROP prcr-only destination mapping changed");
+            }
 
             var slice = Play.GimmickCrop.FromMods(114, 138);
             Expect("pair 114/138", slice, 114, 138, 0, 165);
-            if (slice.IncludesUi) { fail++; sb.AppendLine("CROP 24px slice must not include UI"); }
+            if (slice.IncludesUi || slice.DestinationLeft(113f) != 1f)
+            {
+                fail++;
+                sb.AppendLine("CROP 24px slice lost its ordered mapping");
+            }
 
             sb.AppendLine("gimmick crop checks failed=" + fail);
         }
+
+        static void CheckGimmickMask(StringBuilder sb)
+        {
+            var mask = new Play.GimmickMask(
+                left: 0.2f, right: 0.1f, top: 0.1f, bottom: 0.2f,
+                featherLeft: 0.1f, featherRight: 0.1f,
+                featherTop: 0.1f, featherBottom: 0.1f);
+
+            bool left = Near(mask.AlphaAt(0.15f, 0.5f), 0f)
+                && Near(mask.AlphaAt(0.3f, 0.5f), 1f);
+            bool right = Near(mask.AlphaAt(0.9f, 0.5f), 0f)
+                && Near(mask.AlphaAt(0.85f, 0.5f), 0.5f);
+            bool top = Near(mask.AlphaAt(0.5f, 0.05f), 0f)
+                && Near(mask.AlphaAt(0.5f, 0.15f), 0.5f);
+            bool bottom = Near(mask.AlphaAt(0.5f, 0.8f), 0f)
+                && Near(mask.AlphaAt(0.5f, 0.75f), 0.5f);
+            bool hardEdge = Near(new Play.GimmickMask(
+                0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f).AlphaAt(0.49f, 0.5f), 0f);
+            bool ok = left && right && top && bottom && hardEdge;
+            sb.AppendLine($"PROXY MASK left={left} right={right} top={top} bottom={bottom} "
+                + $"hard={hardEdge}");
+            sb.AppendLine("gimmick mask checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGimmickSine(StringBuilder sb)
+        {
+            var transform = Play.GimmickTransform.Identity;
+            transform.WaveSpeedX = 0.2f;
+            transform.WaveSpeedY = 0.2f;
+            transform.WavePeriodX = 10f;
+            transform.WavePeriodY = 10f;
+            transform.WaveAmpX = 64f;
+            transform.WaveAmpY = -90f;
+
+            const double beat = 2.0;
+            const float localU = 0.25f;
+            const float localTopDownV = 0.5f;
+            float expectedX = (float)(Math.Sin(beat * 0.2 * Math.PI
+                + 180.0 * Math.PI * localTopDownV / 10.0) * 64.0 / 320.0);
+            float expectedY = -(float)(Math.Cos(beat * 0.2 * Math.PI
+                + 180.0 * Math.PI * localU / 10.0) * -90.0 / 180.0);
+            var wave = Play.GimmickSineSampler.Sample(
+                transform, beat, localU, localTopDownV);
+            var idle = Play.GimmickSineSampler.Sample(
+                Play.GimmickTransform.Identity, beat, localU, localTopDownV);
+            var shader = Shader.Find("InfinityCreating/ProxyMask");
+
+            bool values = Math.Abs(wave.X - expectedX) < 1e-7f
+                && Math.Abs(wave.Y - expectedY) < 1e-7f;
+            bool defaults = Math.Abs(idle.X) < 1e-9f && Math.Abs(idle.Y) < 1e-9f;
+            bool shaderOk = shader != null && shader.isSupported;
+            bool shaderValues = false;
+            string shaderResult = "not-run";
+            if (shaderOk)
+            {
+                Texture2D source = null;
+                RenderTexture target = null;
+                Texture2D readback = null;
+                Material material = null;
+                try
+                {
+                    source = new Texture2D(320, 180, TextureFormat.RGBA32, false)
+                    {
+                        filterMode = FilterMode.Point,
+                        wrapMode = TextureWrapMode.Clamp,
+                    };
+                    var pixels = new Color32[320 * 180];
+                    for (int y = 0; y < 180; y++)
+                    for (int x = 0; x < 320; x++)
+                    {
+                        pixels[y * 320 + x] = new Color32(
+                            (byte)Math.Round(x * 255.0 / 319.0),
+                            (byte)Math.Round(y * 255.0 / 179.0),
+                            128, 255);
+                    }
+                    source.SetPixels32(pixels);
+                    source.Apply(false, true);
+
+                    material = new Material(shader);
+                    material.SetFloat("_ClipLeft", -1f);
+                    material.SetFloat("_ClipRight", -1f);
+                    material.SetFloat("_ClipTop", -1f);
+                    material.SetFloat("_ClipBottom", -1f);
+                    material.SetFloat("_FeatherLeft", 1f);
+                    material.SetFloat("_FeatherRight", 1f);
+                    material.SetFloat("_FeatherTop", 1f);
+                    material.SetFloat("_FeatherBottom", 1f);
+                    material.SetFloat("_WaveTime", (float)beat);
+                    material.SetVector("_WaveSpeed",
+                        new Vector2(transform.WaveSpeedX, transform.WaveSpeedY));
+                    material.SetVector("_WavePeriod",
+                        new Vector2(transform.WavePeriodX, transform.WavePeriodY));
+                    material.SetVector("_WaveAmp",
+                        new Vector2(transform.WaveAmpX, transform.WaveAmpY));
+                    material.SetVector("_Texel", new Vector2(1f / 320f, 1f / 180f));
+                    material.SetColor("_Color", Color.white);
+
+                    target = RenderTexture.GetTemporary(320, 180, 0,
+                        RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                    Graphics.Blit(source, target, material);
+                    RenderTexture.active = target;
+                    readback = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+                    readback.ReadPixels(new Rect(160, 90, 1, 1), 0, 0, false);
+                    readback.Apply(false, false);
+                    Color32 got = readback.GetPixel(0, 0);
+                    material.SetVector("_WaveAmp", Vector2.zero);
+                    Graphics.Blit(source, target, material);
+                    RenderTexture.active = target;
+                    readback.ReadPixels(new Rect(160, 90, 1, 1), 0, 0, false);
+                    readback.Apply(false, false);
+                    Color32 baseline = readback.GetPixel(0, 0);
+                    int deltaR = baseline.r - got.r;
+                    int deltaG = baseline.g - got.g;
+                    shaderValues = deltaR >= 15 && deltaG >= 15;
+                    shaderResult = $"r={got.r}->{baseline.r} g={got.g}->{baseline.g}";
+                }
+                catch (Exception ex)
+                {
+                    shaderResult = ex.GetType().Name + ": " + ex.Message;
+                }
+                finally
+                {
+                    RenderTexture.active = null;
+                    if (readback != null) UnityEngine.Object.DestroyImmediate(readback);
+                    if (material != null) UnityEngine.Object.DestroyImmediate(material);
+                    if (target != null) RenderTexture.ReleaseTemporary(target);
+                    if (source != null) UnityEngine.Object.DestroyImmediate(source);
+                }
+            }
+            bool ok = values && defaults && shaderOk && shaderValues;
+            sb.AppendLine($"PROXY SINE x={wave.X:F6} y={wave.Y:F6} "
+                + $"defaults={defaults} shader={shaderOk} gpu={shaderValues} {shaderResult}");
+            sb.AppendLine("proxy sine checks failed=" + (ok ? 0 : 1));
+        }
+
+        static bool Near(float actual, float expected)
+            => Math.Abs(actual - expected) < 1e-5f;
 
         static void CheckGimmickProxySampling(StringBuilder sb)
         {
@@ -1858,8 +3834,38 @@ namespace InfinityCreating.EditorTools
                 "0,0,linear,_,180,prry,0\n" +
                 "0,0,linear,_,0.25,prsx,0\n" +
                 "0,0,linear,_,0.5,prsy,0\n" +
-                "0,0,linear,1,1,pra,1\n", chart, 120);
+                "0,0,linear,_,0.1,prtrX,0\n" +
+                "0,0,linear,_,0.05,prtrY,0\n" +
+                "0,0,linear,1,1,pra,1\n" +
+                "0,0,linear,_,320,prcl,1\n" +
+                "0,0,linear,_,0.25,shcl,0\n" +
+                "0,0,linear,_,0.2,shcr,0\n" +
+                "0,0,linear,_,0.15,shct,0\n" +
+                "0,0,linear,_,0.3,shcb,0\n" +
+                "0,0,linear,_,0.05,shfl,0\n" +
+                "0,0,linear,_,0.01,shfr,0\n" +
+                "0,0,linear,_,0.02,shft,0\n" +
+                "0,0,linear,_,0.03,shfb,0\n" +
+                "0,0,linear,_,0.35,shxs,0\n" +
+                "0,0,linear,_,12,shxp,0\n" +
+                "0,0,linear,_,8,shxa,0\n" +
+                "0,0,linear,_,-0.25,shys,0\n" +
+                "0,0,linear,_,16,shyp,0\n" +
+                "0,0,linear,_,-5,shya,0\n", chart, 120);
             var proxies = Play.GimmickProxySampler.Sample(timeline, 500, true);
+            var positiveRotation = View.ProxyCompositeView.ComposeAffineMatrix(
+                new Play.GimmickTransform
+                {
+                    ScaleX = 1f,
+                    ScaleY = 1f,
+                    Alpha = 1f,
+                    RotationDeg = 90f,
+                });
+            Vector3 rotationOrigin = positiveRotation.MultiplyPoint3x4(Vector3.zero);
+            Vector3 rotationRight = positiveRotation.MultiplyPoint3x4(Vector3.right);
+            Vector3 rotatedX = rotationRight - rotationOrigin;
+            bool rotationDirectionOk = Math.Abs(rotatedX.x) < 1e-4f
+                && Math.Abs(rotatedX.y - 1f) < 1e-4f;
             bool tracksOk = timeline.HasProxyEvents && timeline.ProxyCount == 2
                 && Math.Abs(timeline.ProxyValueAt("prx", 500, 0, 0) - 5) < 1e-6
                 && Math.Abs(timeline.ProxyValueAt("przm", 500, 1, 0) - 1.25) < 1e-6
@@ -1867,6 +3873,7 @@ namespace InfinityCreating.EditorTools
             var first = proxies.Count == 2 ? proxies[0] : null;
             var second = proxies.Count == 2 ? proxies[1] : null;
             bool samplingOk = first != null && first.Renderable
+                && rotationDirectionOk
                 && Math.Abs(first.Transform.OffsetX - 5) < 1e-4
                 && Math.Abs(first.Transform.ScaleX + 1.25) < 1e-4
                 && Math.Abs(first.Transform.ScaleY + 1.25) < 1e-4
@@ -1874,13 +3881,137 @@ namespace InfinityCreating.EditorTools
                 && Math.Abs(first.Transform.Alpha - 0.5) < 1e-4
                 && Math.Abs(first.Transform.SkewX - 0.25) < 1e-4
                 && Math.Abs(first.Transform.SkewY - 0.5) < 1e-4
+                && Math.Abs(first.Transform.TrapezoidX - 0.1) < 1e-4
+                && Math.Abs(first.Transform.TrapezoidY - 0.05) < 1e-4
                 && Math.Abs(first.Crop.Left - 113) < 1e-4
                 && Math.Abs(first.Crop.Right - 208) < 1e-4
+                && Near(first.Mask.Left, 0.25f) && Near(first.Mask.Right, 0.2f)
+                && Near(first.Mask.Top, 0.15f) && Near(first.Mask.Bottom, 0.3f)
+                && Near(first.Mask.FeatherLeft, 0.05f) && Near(first.Mask.FeatherRight, 0.01f)
+                && Near(first.Mask.FeatherTop, 0.02f) && Near(first.Mask.FeatherBottom, 0.03f)
+                && Near(first.Transform.WaveSpeedX, 0.35f)
+                && Near(first.Transform.WavePeriodX, 12f)
+                && Near(first.Transform.WaveAmpX, 8f)
+                && Near(first.Transform.WaveSpeedY, -0.25f)
+                && Near(first.Transform.WavePeriodY, 16f)
+                && Near(first.Transform.WaveAmpY, -5f)
                 && second != null && second.Renderable
-                && Math.Abs(second.Transform.Alpha - 1) < 1e-4;
+                && Math.Abs(second.Transform.Alpha - 1) < 1e-4
+                && Math.Abs(second.Crop.Left - 320) < 1e-4
+                && Math.Abs(second.Crop.Right - Play.GimmickCrop.UnsetSentinel) < 1e-4;
             if (!tracksOk || !samplingOk) fail++;
             sb.AppendLine($"GIMMICK PROXY tracks={tracksOk} sampling={samplingOk} count={proxies.Count}");
             sb.AppendLine("gimmick proxy checks failed=" + fail);
+        }
+
+        static void CheckGimmickTrapezoid(StringBuilder sb)
+        {
+            const float trX = 0.1f;
+            const float trY = 0.05f;
+            var trapezoid = View.ProxyCompositeView.ComposeTrapezoidMatrix(trX, trY);
+            var transform = Play.GimmickTransform.Identity;
+            transform.TrapezoidX = trX;
+            transform.TrapezoidY = trY;
+            Matrix4x4 composed = View.ProxyCompositeView.ComposeAffineMatrix(transform);
+
+            Vector3 horizontal = composed.MultiplyPoint(new Vector3(147f, 82f, 0f));
+            Vector3 vertical = composed.MultiplyPoint(new Vector3(47f, 182f, 0f));
+            float expectedHorizontalX = 160f + 100f / (1f + 100f * trX);
+            float expectedVerticalY = 82f + 100f / (1f + 100f * trY);
+            bool bottomRow = Near(trapezoid.m30, trX) && Near(trapezoid.m31, trY);
+            bool homogeneous = Math.Abs(horizontal.x - expectedHorizontalX) < 1e-3f
+                && Math.Abs(horizontal.y - 82f) < 1e-3f
+                && Math.Abs(vertical.x - 160f) < 1e-3f
+                && Math.Abs(vertical.y - expectedVerticalY) < 1e-3f;
+            var projection = Play.GimmickProjection.Build(
+                composed, new Rect(0f, 0f, 94f, 165f));
+            Vector2 projected = projection.Project(0.25f, 0.75f);
+            Vector2 restored = projection.Inverse(projected);
+            bool inverseOk = projection.Valid
+                && Math.Abs(restored.x - 0.25f) < 1e-4f
+                && Math.Abs(restored.y - 0.75f) < 1e-4f
+                && projection.Bounds.width > 0f && projection.Bounds.height > 0f;
+            bool defaults = View.ProxyCompositeView.ComposeTrapezoidMatrix(0f, 0f)
+                == Matrix4x4.identity;
+            bool angleOk = CheckAngleTrapezoid();
+            bool ok = bottomRow && homogeneous && defaults && inverseOk && angleOk;
+            sb.AppendLine("angle trapezoid=" + (angleOk ? "PASS" : "FAIL"));
+            sb.AppendLine($"PROXY TRAPEZOID x={horizontal.x:F4}/{expectedHorizontalX:F4} "
+                + $"y={vertical.y:F4}/{expectedVerticalY:F4} "
+                + $"bottom={bottomRow} inverse={inverseOk} defaults={defaults}");
+            sb.AppendLine("proxy trapezoid checks failed=" + (ok ? 0 : 1));
+        }
+
+        static bool CheckAngleTrapezoid()
+        {
+            var chart = new VscChart();
+            var timeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n!proxies:2\n"
+                + "0,0,linear,30,30,prtrX,0\n0,0,linear,60,60,prtrY,0\n"
+                + "0,2,linear,_,160,prtrD,0\n", chart, 120);
+            var current = Play.GimmickProxySampler.Sample(timeline, 500, true, true);
+            var old = Play.GimmickProxySampler.Sample(timeline, 500, true, false);
+            var m = View.ProxyCompositeView.ComposeAngleTrapezoidMatrix(30f, 60f, 240f);
+            var zero = View.ProxyCompositeView.ComposeAngleTrapezoidMatrix(30f, 60f, 0f);
+            var negative = View.ProxyCompositeView.ComposeAngleTrapezoidMatrix(30f, 60f, -240f);
+            Vector3 point = View.ProxyCompositeView.ComposeAffineMatrix(current[0].Transform)
+                .MultiplyPoint(new Vector3(87f, 92f, 0f));
+            float w = 1f + (40f * Mathf.Sqrt(3f) * 0.5f + 5f) / 240f;
+            return current[0].Transform.TrapezoidUsesAngles && current[0].Transform.TrapezoidDistance == 240f
+                && current[1].Transform.TrapezoidDistance == 320f && !old[0].Transform.TrapezoidUsesAngles
+                && Near(m.m00, 0.5f) && Near(m.m11, Mathf.Sqrt(3f) * 0.5f)
+                && Math.Abs(point.x - (160f + 20f / w)) < 0.001f
+                && Math.Abs(point.y - (82f + 5f * Mathf.Sqrt(3f) / w)) < 0.001f
+                && zero.m30 == 0f && zero.m31 == 0f && zero.m00 == m.m00 && zero.m11 == m.m11
+                && negative.m30 == -m.m30 && negative.m31 == -m.m31;
+        }
+
+        static void CheckGimmickMpf(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj___gimmick\n" +
+                "!proxies:8\n" +
+                "0,0,linear,1,1,pra,0\n" +
+                "0,0,linear,1,1,pra,1\n" +
+                "0,0,linear,1,1,pra,2\n" +
+                "0,0,linear,1,1,pra,3\n" +
+                "0,0,linear,1,1,pra,4\n" +
+                "0,0,linear,1,1,pra,5\n" +
+                "0,0,linear,1,1,pra,6\n" +
+                "0,0,linear,1,1,pra,7\n" +
+                "0,0,linear,5,5,prvib,-1\n" +
+                "0,0,linear,20,20,spinradiusx,-1\n" +
+                "0,0,linear,0.4,0.4,spinradiusz,-1\n" +
+                "0,0,linear,1,1,fakezy,-1\n" +
+                "0,0,linear,1,1,fakezyb,-1\n" +
+                "0,0,linear,1,1,float,-1\n" +
+                "0,0,linear,0.5,0.5,wiggly,-1\n" +
+                "mpf\n" +
+                "0,999,quake\n" +
+                "180,276,spin3D\n" +
+                "324,420,wiggle\n" +
+                "420,640,swirl\n",
+                chart, 120);
+
+            var quakeA = Play.GimmickProxySampler.Sample(timeline, 1000, false);
+            var quakeB = Play.GimmickProxySampler.Sample(timeline, 1000, false);
+            var spin = Play.GimmickProxySampler.Sample(timeline, 100000, false);
+            double delta = quakeA[0].Transform.OffsetX;
+            bool parsed = timeline.PerFrameEvents.Count == 4
+                && timeline.PerFrameEvents[0].Name == "quake"
+                && timeline.PerFrameEvents[1].Name == "spin3D";
+            bool quakeOk = Math.Abs(delta) <= 5.0001
+                && Near(quakeA[0].Transform.OffsetX, quakeB[0].Transform.OffsetX)
+                && quakeA[7] != null;
+            bool spinOk = Math.Abs(spin[0].Transform.ScaleX - 1f) > 1e-4f
+                || Math.Abs(spin[0].Transform.ScaleY - 1f) > 1e-4f
+                || Math.Abs(spin[0].Transform.OffsetX) > 1e-4f;
+            bool ok = parsed && quakeOk && spinOk;
+            sb.AppendLine($"GIMMICK MPF events={timeline.PerFrameEvents.Count} "
+                + $"quake={quakeA[0].Transform.OffsetX:F4} parsed={parsed} "
+                + $"spin={spinOk}");
+            sb.AppendLine("gimmick mpf checks failed=" + (ok ? 0 : 1));
         }
 
         static void CheckRenderPriority(StringBuilder sb)
@@ -1889,16 +4020,22 @@ namespace InfinityCreating.EditorTools
             int[] ascending =
             {
                 View.RenderPriority.ParticleMask,
+                View.RenderPriority.BackgroundParticle,
                 View.RenderPriority.MaskedStars,
                 View.RenderPriority.AngelstarMode0,
-                View.RenderPriority.BackgroundParticle,
                 View.RenderPriority.GlowBack,
                 View.RenderPriority.GlowFront,
                 View.RenderPriority.AngelstarMode1,
+                View.RenderPriority.SideTrail,
+                View.RenderPriority.SideThing,
+                View.RenderPriority.SideSpark,
+                View.RenderPriority.Slash,
+                View.RenderPriority.DfGrid,
                 View.RenderPriority.Track,
                 View.RenderPriority.PressedHold,
                 View.RenderPriority.GradientStars,
                 View.RenderPriority.HoldOverlay,
+                View.RenderPriority.Text,
                 View.RenderPriority.AngelstarMode2,
                 View.RenderPriority.BloodBar,
                 View.RenderPriority.Note,
@@ -1913,6 +4050,23 @@ namespace InfinityCreating.EditorTools
                 ordered &= ascending[i - 1] < ascending[i];
 
             bool vspLayers = View.RenderPriority.Track < 0
+                && View.RenderPriority.BackgroundParticle
+                    < View.RenderPriority.AngelstarMode0
+                && View.RenderPriority.SideTrail
+                    > View.RenderPriority.AngelstarMode1
+                && View.RenderPriority.SideTrail
+                    < View.RenderPriority.SideThing
+                && View.RenderPriority.SideThing
+                    < View.RenderPriority.SideSpark
+                && View.RenderPriority.SideSpark
+                    < View.RenderPriority.Slash
+                && View.RenderPriority.Fireworks == -250
+                && View.RenderPriority.Fireworks > View.RenderPriority.Slash
+                && View.RenderPriority.Fireworks < View.RenderPriority.Track
+                && View.RenderPriority.Track < View.RenderPriority.DrivenLine
+                && View.RenderPriority.DrivenLine < View.RenderPriority.HoldOverlay
+                && View.RenderPriority.HoldOverlay < View.RenderPriority.Text
+                && View.RenderPriority.Text < View.RenderPriority.AngelstarMode2
                 && 0 < View.RenderPriority.AngelstarMode2
                 && View.RenderPriority.AngelstarMode2 < View.RenderPriority.BloodBar
                 && View.RenderPriority.BloodBar < View.RenderPriority.Note
@@ -1938,10 +4092,20 @@ namespace InfinityCreating.EditorTools
                                    < View.RenderPriority.StableNoteDepth(0, 0, 0)
                 && View.RenderPriority.StableNoteDepth(0, 0, 2)
                                    < View.RenderPriority.StableNoteDepth(0, 0, 0);
-            if (!ordered || !vspLayers || !holds || !clamps || !lanes || !stableDepth) fail++;
+            bool autoplayIndependent =
+                Near(View.HudView.AutoplayIndicatorAlpha(
+                    new View.HudState { Autoplay = true, UiAlpha = 0f,
+                        ChromeAlpha = 0f }), 1f)
+                && Near(View.HudView.AutoplayIndicatorAlpha(
+                    new View.HudState { Autoplay = false, UiAlpha = 1f,
+                        ChromeAlpha = 1f }), 0f);
+            if (!ordered || !vspLayers || !holds || !clamps || !lanes || !stableDepth
+                || !autoplayIndependent)
+                fail++;
 
             sb.AppendLine($"RENDER PRIORITY ordered={ordered} vsp={vspLayers} "
-                          + $"holds={holds} clamp={clamps} lanes={lanes} stable={stableDepth}");
+                          + $"holds={holds} clamp={clamps} lanes={lanes} stable={stableDepth} "
+                          + $"autoplay={autoplayIndependent}");
             sb.AppendLine("render priority checks failed=" + fail);
         }
 

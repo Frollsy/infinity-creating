@@ -55,15 +55,29 @@ namespace InfinityCreating
         App.AppSettings settings = new App.AppSettings();
         PlayfieldView view;
         BackgroundParticleView backgroundParticles;
+        readonly ParticleGlowView particleGlow = new ParticleGlowView();
+        readonly BackgroundZoomView backgroundZoom = new BackgroundZoomView();
+        readonly DistortedBackgroundView distortedBackground = new DistortedBackgroundView();
+        GimmickPlauditeBurstLayer plauditeBurstLayer;
         GimmickImageView gimmickImages;
+        GimmickCheckerLayer checkerLayer;
+        GimmickSlashLayer slashLayer;
+        GimmickSideThingLayer sideThingLayer;
+        GimmickDfLayer dfLayer;
+        GimmickStarLayer starLayer;
+        GimmickFireworkLayer fireworkLayer;
+        GimmickNativeOverlayView nativeOverlay;
+        TextLayer textLayer;
         ProxyCompositeView proxyComposite;
         SkinProvider skin;
         Camera cam;
         readonly HudView hud = new HudView();
         HudSpriteView hudWorld;
         readonly MainMenuView mainMenuView = new MainMenuView();
+        readonly MenuAtmosphere menuAtmosphere = new MenuAtmosphere();
         readonly SongSelectView songSelectView = new SongSelectView();
         readonly SettingsView settingsView = new SettingsView();
+        readonly MenuTransition menuTransition = new MenuTransition();
         readonly PauseView pauseView = new PauseView();
         readonly ResultsView resultsView = new ResultsView();
         readonly List<Vector2Int> displayResolutions = new List<Vector2Int>(16);
@@ -80,16 +94,26 @@ namespace InfinityCreating
 
         App.AudioClock audioClock;
         Audio.TrackPlayer track;
-        Play.NoteMotionSnapshot noteMotion;
-        IReadOnlyList<Play.ImageMotionSnapshot> imageMotion = Array.Empty<Play.ImageMotionSnapshot>();
+        readonly Play.NoteMotionSnapshot noteMotion = new Play.NoteMotionSnapshot();
         string debugCapturePath;
         double debugCaptureAtMs = -1.0;
         bool debugCaptureStarted;
+        bool automatedCapture;
+        bool traceFrameSpikes;
+        bool traceNoteClock;
+        double traceNoteClockLastMs = double.NaN;
+        int traceNoteClockSamples;
 
         // ------------------------------------------------------------------ setup
         void Awake()
         {
-            Application.runInBackground = false;
+            string captureAtText = CommandLineValue("-captureAt");
+            string capturePathText = CommandLineValue("-capturePath");
+            automatedCapture = App.CaptureArguments.TryParse(
+                captureAtText, capturePathText, out debugCaptureAtMs);
+            traceFrameSpikes = HasCommandLineFlag("-traceFrameSpikes");
+            traceNoteClock = HasCommandLineFlag("-traceNoteClock");
+            Application.runInBackground = automatedCapture;
             Application.targetFrameRate = MenuFrameRate;
             QualitySettings.vSyncCount = 0;
             QualitySettings.maxQueuedFrames = 2;
@@ -127,8 +151,19 @@ namespace InfinityCreating
             if (sparkFrames[0] == null) sparkFrames = ProceduralSkinAssets.SparkFrames();
             view.HitFx = new HitParticles(transform, sparkFrames, dustFrames);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
+            plauditeBurstLayer = new GimmickPlauditeBurstLayer(transform, skin);
             gimmickImages = new GimmickImageView(transform, skin);
-            proxyComposite = new ProxyCompositeView();
+            checkerLayer = new GimmickCheckerLayer(transform, skin);
+            slashLayer = new GimmickSlashLayer(transform);
+            sideThingLayer = new GimmickSideThingLayer(transform, skin);
+            dfLayer = new GimmickDfLayer(transform, skin);
+            starLayer = new GimmickStarLayer(transform, skin);
+            fireworkLayer = new GimmickFireworkLayer(transform, skin);
+            nativeOverlay = new GimmickNativeOverlayView(skin);
+            textLayer = new TextLayer(transform, ContentRoot);
+            proxyComposite = new ProxyCompositeView(skin);
+            proxyComposite.PostProcessEnabled = !HasCommandLineFlag("-no-proxy-postprocess");
+            proxyComposite.TrapezoidEnabled = !HasCommandLineFlag("-no-proxy-trapezoid");
             view.Gimmicks = proxyComposite;
 
             string chartsRoot = ResolveChartsRoot(customSongsRoot);
@@ -139,6 +174,7 @@ namespace InfinityCreating
 
             app = new App.AppController(chartsRoot, audioClock) { Log = Debug.Log };
             app.ChartStarted += OnChartStarted;
+            app.PlaybackJumped += OnPlaybackJumped;
             Debug.Log($"[Infinity/Creating] charts root = {chartsRoot}  songs = {app.Songs.Count}  skin = {skinMode}");
         }
 
@@ -148,8 +184,6 @@ namespace InfinityCreating
             app.Autoplay = settings.Autoplay;
             app.LeadInMs = leadInMs;
             debugCapturePath = CommandLineValue("-capturePath");
-            if (double.TryParse(CommandLineValue("-captureAt"), out double captureAt))
-                debugCaptureAtMs = captureAt;
             string forcedSong = CommandLineValue("-song");
             string forcedDifficulty = CommandLineValue("-difficulty");
             bool hasLast = FindSong(lastPlayedFolder) != null;
@@ -332,7 +366,11 @@ namespace InfinityCreating
         // ----------------------------------------------------------------- update
         void Update()
         {
+            menuTransition.Advance(Time.unscaledTime);
+            long traceStart = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            long traceAllocStart = traceFrameSpikes ? GC.GetAllocatedBytesForCurrentThread() : 0;
             HandleKeys();
+            long traceInput = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             var session = app.Session;
             if (session == null) return;
@@ -351,10 +389,10 @@ namespace InfinityCreating
             }
 
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
-            noteMotion = Play.NoteMotionSampler.Sample(
-                app.Vsm, app.VisualTimeMs, settings.NoteSpeed);
-            imageMotion = Play.ImageMotionSampler.Sample(
-                app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+            Play.NoteMotionSampler.SampleInto(
+                noteMotion, app.Vsm, app.VisualTimeMs, settings.NoteSpeed);
+            TraceNoteClock();
+            long traceGame = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             if (app.JudgedThisFrame) EmitHitParticles();
 
@@ -366,29 +404,153 @@ namespace InfinityCreating
             bool proxyAllowed = inPlay && !audioLoading && app.IsRunning;
             bool proxyActive = proxyComposite.BeginFrame(app.Vsm, app.VisualTimeMs,
                 string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
-                    StringComparison.OrdinalIgnoreCase), proxyAllowed);
+                    StringComparison.OrdinalIgnoreCase), proxyAllowed, app.NewTrapezoidCalculation);
+            long traceProxy = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             cam.targetTexture = proxyActive ? proxyComposite.CaptureTexture : null;
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
+            plauditeBurstLayer.SetVisible(inPlay);
             gimmickImages.SetVisible(inPlay);
-            bool showHud = inPlay && !audioLoading && app.IsRunning && !proxyActive;
+            checkerLayer.SetVisible(inPlay);
+            slashLayer.SetVisible(inPlay);
+            sideThingLayer.SetVisible(inPlay);
+            dfLayer.SetVisible(inPlay);
+            starLayer.SetVisible(inPlay);
+            fireworkLayer.SetVisible(inPlay);
+            textLayer.SetVisible(inPlay);
+            // Gameplay chrome belongs to application_surface in the original and is therefore
+            // included in proxy crops. Combo/judgement use Draw GUI and stay fixed.
+            bool showHud = inPlay && !audioLoading && app.IsRunning;
             hudWorld.SetVisible(showHud);
-            if (showHud) hudWorld.Render(BuildHud());
+            if (showHud) hudWorld.Render(BuildHud(), includeFixedJudgement: !proxyActive);
+            long traceHud = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            long traceEffects = 0;
+            long traceBackground = 0;
+            long tracePlayfield = 0;
+            long traceImages = 0;
+            long traceText = 0;
             if (inPlay)
             {
                 view.HitFx?.Update(app.VisualTimeMs);
                 view.HitBoxes?.Update(app.VisualTimeMs);
+                traceEffects = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 backgroundParticles.Render(app.VisualTimeMs, app.ChartStartMs);
+                particleGlow.Render(cam, transform, app.Vsm, app.VisualTimeMs,
+                    proxyComposite.PostProcessEnabled && settings.BackgroundParticleDensity > 0);
+                plauditeBurstLayer.Render(app.Vsm, app.VisualTimeMs);
+                traceBackground = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                view.SetSkinFrame(app.Vsm, app.VisualTimeMs, app.SkinChangeEnabled);
                 view.Render(app.VisualTimeMs, noteMotion);
-                gimmickImages.Render(imageMotion);
+                tracePlayfield = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+                traceImages = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                checkerLayer.Render(app.Vsm, app.VisualTimeMs);
+                slashLayer.Render(app.Vsm, app.VisualTimeMs);
+                sideThingLayer.Render(app.Vsm, app.VisualTimeMs);
+                dfLayer.Render(app.Vsm, app.VisualTimeMs);
+                starLayer.Render(app.Vsm, app.VisualTimeMs);
+                fireworkLayer.Render(app.Vsm, app.VisualTimeMs);
+                textLayer.Render(app.Vsm, app.VisualTimeMs);
                 view.EndFrame();
-                if (!debugCaptureStarted && debugCaptureAtMs >= 0 &&
+                distortedBackground.Render(cam, transform, skin, backgroundParticles, app.Vsm,
+                    app.VisualTimeMs, proxyComposite.PostProcessEnabled && app.DistortBackgroundEnabled,
+                    app.JacketGlowEnabled);
+                backgroundZoom.Render(cam, transform, proxyComposite.PostProcessEnabled
+                    ? proxyComposite.PostProcess.ZoomIntensity : 0f);
+                traceText = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (proxyActive && !proxyComposite.Composition.BlackBackground)
+                    CaptureProxyBackground(showHud);
+                if (!debugCaptureStarted && automatedCapture &&
+                    !string.IsNullOrEmpty(debugCapturePath) && debugCaptureAtMs >= 0 &&
                     app.VisualTimeMs >= debugCaptureAtMs)
                 {
                     debugCaptureStarted = true;
                     StartCoroutine(CaptureDebugFrameAndQuit());
                 }
             }
+            if (!inPlay)
+            {
+                particleGlow.Hide();
+                backgroundZoom.Hide();
+                distortedBackground.Hide();
+            }
+            if (traceFrameSpikes)
+            {
+                long traceEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+                double total = ElapsedMs(traceStart, traceEnd);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - traceAllocStart;
+                if (total >= 14.0 || allocated >= 1024)
+                {
+                    long traceRenderEnd = traceText == 0 ? traceEnd : traceText;
+                    Debug.Log("[Infinity/Creating] slow frame "
+                        + $"t={app.VisualTimeMs:F1}ms total={total:F2} "
+                        + $"input={ElapsedMs(traceStart, traceInput):F2} "
+                        + $"game={ElapsedMs(traceInput, traceGame):F2} "
+                        + $"proxy={ElapsedMs(traceGame, traceProxy):F2} "
+                        + $"hud={ElapsedMs(traceProxy, traceHud):F2} "
+                        + $"effects={ElapsedMs(traceHud, traceEffects):F2} "
+                        + $"background={ElapsedMs(traceEffects, traceBackground):F2} "
+                        + $"playfield={ElapsedMs(traceBackground, tracePlayfield):F2} "
+                        + $"images={ElapsedMs(tracePlayfield, traceImages):F2} "
+                        + $"checker+text={ElapsedMs(traceImages, traceRenderEnd):F2} "
+                        + $"post={ElapsedMs(traceRenderEnd, traceEnd):F2} "
+                        + $"alloc={allocated}B");
+                }
+            }
+        }
+
+        static double ElapsedMs(long start, long end)
+            => (end - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        void TraceNoteClock()
+        {
+            if (!traceNoteClock || traceNoteClockSamples >= 240) return;
+            double current = app.VisualTimeMs;
+            if (current < 0.0)
+            {
+                traceNoteClockLastMs = current;
+                return;
+            }
+            if (double.IsFinite(traceNoteClockLastMs))
+            {
+                double delta = current - traceNoteClockLastMs;
+                Debug.Log($"[Infinity/Creating] note clock sample={traceNoteClockSamples} "
+                    + $"time={current:F3}ms delta={delta:F3}ms");
+                traceNoteClockSamples++;
+            }
+            traceNoteClockLastMs = current;
+        }
+
+        void CaptureProxyBackground(bool showHud)
+        {
+            // Render a background-only frame before the normal camera pass. The full gameplay
+            // capture remains the proxy source; only the opt-in non-black mode consumes this RT.
+            view.SetVisible(false);
+            view.HitFx?.SetVisible(false);
+            view.HitBoxes?.SetVisible(false);
+            hudWorld.SetVisible(false);
+            gimmickImages.SetBackgroundOnly(true);
+            checkerLayer.SetBackgroundOnly(true);
+            starLayer.SetBackgroundOnly(true);
+            textLayer.SetVisible(false);
+            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+
+            cam.targetTexture = proxyComposite.BackgroundTexture;
+            cam.Render();
+
+            view.SetVisible(true);
+            view.HitFx?.SetVisible(true);
+            view.HitBoxes?.SetVisible(true);
+            gimmickImages.SetBackgroundOnly(false);
+            checkerLayer.SetBackgroundOnly(false);
+            starLayer.SetBackgroundOnly(false);
+            gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs);
+            textLayer.SetVisible(true);
+            textLayer.Render(app.Vsm, app.VisualTimeMs);
+            hudWorld.SetVisible(showHud);
+            if (showHud)
+                hudWorld.Render(BuildHud(), includeFixedJudgement: false);
+            cam.targetTexture = proxyComposite.CaptureTexture;
         }
 
         System.Collections.IEnumerator CaptureDebugFrameAndQuit()
@@ -511,6 +673,15 @@ namespace InfinityCreating
 
         void OnApplicationFocus(bool focused)
         {
+            Debug.Log($"[Infinity/Creating] focus={focused} state={app?.State} "
+                + $"running={app?.IsRunning} loading={audioLoading} capture={automatedCapture}");
+            if (automatedCapture)
+            {
+                hasFocus = true;
+                AudioListener.pause = false;
+                UpdateActiveFrameRate();
+                return;
+            }
             if (focused)
             {
                 hasFocus = true;
@@ -536,11 +707,26 @@ namespace InfinityCreating
 
         void OnDestroy()
         {
+            menuAtmosphere.Dispose();
             proxyComposite?.Dispose();
+            particleGlow.Dispose();
+            backgroundZoom.Dispose();
+            distortedBackground.Dispose();
+            textLayer?.Dispose();
+            view?.DisposeSkins();
         }
 
         void OnApplicationPause(bool paused)
         {
+            Debug.Log($"[Infinity/Creating] pause={paused} state={app?.State} "
+                + $"running={app?.IsRunning} loading={audioLoading} capture={automatedCapture}");
+            if (automatedCapture)
+            {
+                hasFocus = true;
+                AudioListener.pause = false;
+                UpdateActiveFrameRate();
+                return;
+            }
             if (paused)
             {
                 OnApplicationFocus(false);
@@ -567,6 +753,11 @@ namespace InfinityCreating
                 : MenuFrameRate;
         }
 
+        void OnApplicationQuit()
+        {
+            Debug.Log("[Infinity/Creating] application quitting");
+        }
+
         void OnChartStarted(SongEntry song, string difficulty)
         {
             // a new chart = a new timeline: anything still flying belongs to the previous one
@@ -574,7 +765,16 @@ namespace InfinityCreating
             view.HitBoxes?.Clear();
             backgroundParticles?.Clear();
             backgroundParticles?.ConfigureJacket(app.JacketCatalog, app.Vsm, app.ChartStartMs);
+            plauditeBurstLayer?.SetChart(app.Vsm);
+            plauditeBurstLayer?.ConfigureJacket(app.JacketCatalog, app.Vsm);
+            starLayer?.ConfigureJacket(app.JacketCatalog, app.Vsm);
             gimmickImages?.SetCatalog(app.Vsp);
+            checkerLayer?.SetChart(app.Vsm);
+            slashLayer?.SetChart(app.Vsm);
+            sideThingLayer?.SetChart(app.Vsm);
+            dfLayer?.SetChart(app.Vsm);
+            starLayer?.SetChart(app.Vsm);
+            textLayer?.SetCatalog(app.Text);
             proxyComposite?.Clear();
             lastPlayedFolder = song.FolderRel;
             lastPlayedDifficulty = difficulty;
@@ -582,19 +782,56 @@ namespace InfinityCreating
             // hold the playhead until the clip is decoded, otherwise the intro would be skipped
             audioLoading = true;
             app.SetPaused(true);
-            StartCoroutine(LoadAudioFor(song, app.Session));
+            StartCoroutine(LoadAudioFor(song, app.Session, app.JacketCatalog));
+        }
+
+        void OnPlaybackJumped(double targetMs)
+        {
+            track.PlayFrom(targetMs);
+            audioClock.Rebase(targetMs);
+
+            view.HitFx?.Clear();
+            view.HitBoxes?.Clear();
+            backgroundParticles?.Clear();
+            plauditeBurstLayer?.SetChart(app.Vsm);
+            checkerLayer?.SetChart(app.Vsm);
+            slashLayer?.SetChart(app.Vsm);
+            sideThingLayer?.SetChart(app.Vsm);
+            dfLayer?.SetChart(app.Vsm);
+            starLayer?.SetChart(app.Vsm);
+            proxyComposite?.Clear();
+
+            Debug.Log($"[Infinity/Creating] jumpto_beat target={targetMs:F1}ms "
+                + $"audio={track.PositionMs:F1}ms playing={track.IsPlaying}");
         }
 
         /// <summary>
         /// Loads the chart's music.ogg and hands the playhead over to the audio device once it is
         /// ready. The clock stays frozen until then, so the chart and the sound start together.
         /// </summary>
-        System.Collections.IEnumerator LoadAudioFor(SongEntry song, Play.PlaySession expectedSession)
+        System.Collections.IEnumerator LoadAudioFor(SongEntry song, Play.PlaySession expectedSession,
+            BackgroundJacketCatalog jacketCatalog)
         {
             audioClock.AudioDriven = false;
             track.Unload();
             string path = Audio.TrackPlayer.PathFor(app.ChartsRoot, song.FolderRel);
             yield return track.Load(path);
+
+            int jacketsBefore = skin.CachedJacketCount;
+            var jacketTimer = System.Diagnostics.Stopwatch.StartNew();
+            int jacketPaths = 0;
+            if (jacketCatalog != null)
+            {
+                foreach (string jacketPath in jacketCatalog.JacketPaths)
+                {
+                    if (app.State != App.AppState.Play ||
+                        !ReferenceEquals(app.Session, expectedSession))
+                        break;
+                    jacketPaths++;
+                    yield return skin.PreloadJacket(jacketPath);
+                }
+            }
+            jacketTimer.Stop();
 
             if (app.State != App.AppState.Play || !ReferenceEquals(app.Session, expectedSession))
             {
@@ -616,6 +853,11 @@ namespace InfinityCreating
                 Debug.Log($"[Infinity/Creating] audio {song.FolderRel}  {track.LengthMs / 1000.0:F1}s  start={app.NowMs:F0}ms");
             else
                 Debug.Log($"[Infinity/Creating] audio missing for {song.FolderRel}, running silent");
+            if (jacketPaths > 0)
+                Debug.Log($"[Infinity/Creating] jackets {song.FolderRel} "
+                    + $"paths={jacketPaths} cached={skin.CachedJacketCount} "
+                    + $"added={skin.CachedJacketCount - jacketsBefore} "
+                    + $"preload={jacketTimer.ElapsedMilliseconds}ms");
         }
 
         /// <summary>One-shot audio/playhead drift probe at 1s, 2s and 3s of chart time (diagnostics only).</summary>
@@ -633,28 +875,56 @@ namespace InfinityCreating
         // --------------------------------------------------------------------- UI
         void OnGUI()
         {
+            bool menu = app.State == App.AppState.MainMenu ||
+                        app.State == App.AppState.SongSelect || app.State == App.AppState.Settings;
+            if (!menu)
+            {
+                DrawUi();
+                return;
+            }
+
+            try
+            {
+                menuTransition.BeginGui();
+                menuAtmosphere.DrawBackground();
+                DrawUi();
+            }
+            finally
+            {
+                menuTransition.EndGui();
+            }
+        }
+
+        void NavigateMenu(Action navigate, bool returning = false)
+        {
+            menuTransition.Request(navigate, Time.unscaledTime, returning);
+        }
+
+        void DrawUi()
+        {
             switch (app.State)
             {
                 case App.AppState.MainMenu:
                 {
                     SongEntry last = FindSong(lastPlayedFolder);
-                    mainMenuView.Draw(last, lastPlayedDifficulty, skin, last != null, app.LastError,
-                        () => OpenSongSelect(false),
-                        () => OpenSongSelect(true),
-                        () => app.OpenSettings(),
+                    mainMenuView.Draw(menuAtmosphere, last, lastPlayedDifficulty, skin, last != null, app.LastError,
+                        () => NavigateMenu(() => OpenSongSelect(false)),
+                        () => NavigateMenu(() => OpenSongSelect(true)),
+                        () => NavigateMenu(app.OpenSettings),
                         QuitApplication);
                     break;
                 }
 
                 case App.AppState.SongSelect:
-                    songSelectView.Draw(app.Songs, app.SongIndex, app.DiffIndex, skin, app.LastError,
+                    songSelectView.Draw(menuAtmosphere, app.Songs, app.SongIndex, app.DiffIndex, skin, app.LastError,
                         app.SelectSong, app.SelectDifficulty, () => app.StartPlay(),
-                        () => app.OpenMainMenu(), () => app.OpenSettings(), RefreshLibraryFromDisk);
+                        () => NavigateMenu(app.OpenMainMenu, true),
+                        () => NavigateMenu(app.OpenSettings), RefreshLibraryFromDisk);
                     break;
 
                 case App.AppState.Settings:
                 {
-                    var result = settingsView.Draw(settings, displayResolutions);
+                    var result = settingsView.Draw(menuAtmosphere, settings, displayResolutions);
                     ApplySettingsResult(result);
                     break;
                 }
@@ -678,15 +948,28 @@ namespace InfinityCreating
                             if (Event.current.type == EventType.Repaint)
                             {
                                 proxyComposite.Draw();
+                                nativeOverlay.Draw(app.Vsm, app.VisualTimeMs,
+                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0);
+                                dfLayer.DrawFixed(app.Vsm, app.VisualTimeMs);
                                 view.HitFx?.DrawFixedComboDust();
-                                hud.Draw(BuildHud());
+                                if (hudWorld.HasArt)
+                                    hud.DrawFixed(BuildHud());
+                                else
+                                    hud.Draw(BuildHud());
                             }
                         }
-                        else if (!hudWorld.HasArt)
+                        else
                         {
                             if (Event.current.type == EventType.Repaint)
-                                hud.Draw(BuildHud());
+                            {
+                                if (!hudWorld.HasArt) hud.Draw(BuildHud());
+                                nativeOverlay.Draw(app.Vsm, app.VisualTimeMs,
+                                    app.Vsm?.BeatAtTime(app.VisualTimeMs) ?? 0.0);
+                                dfLayer.DrawFixed(app.Vsm, app.VisualTimeMs);
+                            }
                         }
+                        if (Event.current.type == EventType.Repaint)
+                            nativeOverlay.DrawEndBlip(app.Vsm, app.VisualTimeMs);
                     }
                     else
                     {
@@ -726,7 +1009,7 @@ namespace InfinityCreating
                 if (displayChanged) ApplyDisplaySettings();
             }
             if (result.Commit) SaveSettings();
-            if (result.Command == SettingsCommand.Back) app.CloseSettings();
+            if (result.Command == SettingsCommand.Back) NavigateMenu(app.CloseSettings, true);
         }
 
         void HandlePauseAction(PauseAction action)
@@ -779,6 +1062,10 @@ namespace InfinityCreating
                 VisualOffsetMs = settings.VisualOffsetMs,
                 UiAlpha = app.Vsm != null
                     ? (float)Math.Clamp(app.Vsm.ValueAt("uialpha", app.VisualTimeMs, 1.0), 0.0, 1.0)
+                    : 1f,
+                ChromeAlpha = proxyComposite != null && proxyComposite.Active
+                    && !hudWorld.HasArt
+                    ? proxyComposite.Composition.ChromeAlpha
                     : 1f,
                 ComboAlpha = 1f,
                 HideCombo = app.Vsm != null &&
