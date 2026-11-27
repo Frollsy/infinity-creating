@@ -3231,12 +3231,20 @@ namespace InfinityCreating.EditorTools
                     sb.AppendLine("ImageMotion '_' first-event defaults failed");
                 }
 
+                // imgskewx is implemented, so a declared image's skew track is silent; only an
+                // undeclared image id is reported.
+                int warningsBefore = catalog.CompatibilityWarnings.Count;
                 catalog.AddTimelineDiagnostics(VsmTimeline.Parse(
                     "0,0,linear,0,0,imgskewx_a,-1\n" +
                     "0,0,linear,0,0,imgx_missing,-1\n", chart, 120));
-                bool diagnosticsOk = catalog.CompatibilityWarnings.Any(w => w.Contains("imgskewx"))
-                                     && catalog.CompatibilityWarnings.Any(w => w.Contains("missing"));
-                if (!diagnosticsOk) { fail++; sb.AppendLine("VSP compatibility diagnostics failed"); }
+                var freshWarnings = catalog.CompatibilityWarnings.Skip(warningsBefore).ToList();
+                bool diagnosticsOk = !freshWarnings.Any(w => w.Contains("imgskewx"))
+                                     && freshWarnings.Any(w => w.Contains("missing"));
+                if (!diagnosticsOk)
+                {
+                    fail++;
+                    sb.AppendLine("VSP compatibility diagnostics failed");
+                }
 
                 string localPath = Path.Combine(root, "ENCORE.vsp");
                 File.WriteAllText(localPath, "#Layer\nfront,5\n#Image\nfront:\nstatic,c,c.png,1\n");
