@@ -61,14 +61,16 @@ Windows 1.0.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RE
 | 选曲 UI | ✅ 列表式选曲、搜索、难度过滤、曲名/BPM 排序、曲绘缓存和键盘/鼠标导航 |
 | note motion mods | ✅ 基础滚动、`xoffset(+ind) / beat / noterot / notealp(+ind) / freeze / drawuntil` 已接 |
 | 动态背景粒子 | ✅ `particlexpower / particleypower` 的 60Hz 累计位移，以及 `pburstleft/right + pburstspeed` 已接 |
-| `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
+| `.vsp / img*` 图片 | ✅ 静态图、横向动画条带、平移/旋转/缩放/斜切（`imgskewx_` / `imgskewy_`，走 `InfinityCreating/VspSprite` 剪切着色器）/颜色/alpha/帧索引和时间偏移已接；图片按 VSP 层优先级排序 |
 | GMK 全局图层 | ✅ 轨道、按住 Hold、note、打击特效、背景粒子和 VSP 图片共用一套绘制优先级 |
 | Gameplay HUD 图层 | ✅ 分数、曲名、难度、combo 和判定字改为世界空间 SpriteRenderer；VSP `1001` 可覆盖 |
 | 谱面文本 | ✅ `<diff>_text_<id>.txt` 与旧版 `<diff>_text.txt`；beat 切换、特殊字符、每 ID 的位置/旋转/颜色/alpha/缩放/间距/宽度/对齐已接；文本进入 proxy capture，公共包无原版字体时使用系统字体 fallback |
 | 帧率 / 垂直同步 | ✅ 显示设置使用原版 FPS 档位和 VSync 开关，并持久化到存档 |
-| Legacy proxy | 🟡 已完成 RenderTexture 捕获、裁切、平移、缩放、旋转、alpha、mask/feather、sine、梯形投影、最终合成与后处理；后续继续补专项 native UI/粒子 |
-| 其它 VSM 演出 | 🟡 plaudite 专项粒子、`imgskew*` 仍未接；`.vsv` 使用恒等映射并告警 |
-| 皮肤 | ⬜ 只做 normal；`NoteSkinFull` 的 stopmotion / extendnova / stargazers 未接 |
+| Legacy proxy | 🟡 已完成 RenderTexture 捕获、裁切、平移、缩放、旋转、alpha、mask/feather、sine、梯形投影、最终合成与后处理 |
+| 其它 VSM 演出 | 🟡 `plaudite_pburst`、`imgskew*` 已接；`.vsv` 仍使用恒等映射并告警 |
+| 自定义 MPF（`cmpf/`） | ✅ 词法/解析/字节码 VM、`::Init:: / ::Main:: / ::Finish::` 区间调度、白名单函数与 `#RISK_LEVEL` 权限、`call_callback_mod` 全部回调型 gimmick、`log_mpf.*` / `mpfruntime.*` 日志与屏幕错误提示 |
+| gimmick 值存储 | ✅ `ModValueStore` 覆盖层（store → 时间轴 → 出厂默认），全部采样器统一走 `ModRead` |
+| 皮肤 | ✅ `changeskin` 值 0..3 = normal / stopmotion / extendnova / stargazers（受 `ENABLE_SKIN_CHANGE` 门控）；`chorus_greenleft_overlay` 提供 Allison 轨道覆盖层与左侧绿色调 |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
 
 > 完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)；
