@@ -61,17 +61,18 @@ namespace InfinityCreating.View
             if (!value) HideFrom(0);
         }
 
-        public void Render(in HudState state)
+        public void Render(in HudState state, bool includeFixedJudgement = true)
         {
             used = 0;
             if (!visible || overlay == null) return;
-            float uiAlpha = Mathf.Clamp01(state.UiAlpha);
+            float uiAlpha = Mathf.Clamp01(state.UiAlpha) * Mathf.Clamp01(state.ChromeAlpha);
             if (uiAlpha > 0f)
             {
                 DrawChrome(state, uiAlpha);
             }
+            DrawAutoplay(state);
 
-            if (!state.HideCombo)
+            if (includeFixedJudgement && !state.HideCombo)
                 DrawJudgement(state, Mathf.Clamp01(state.ComboAlpha));
             HideFrom(used);
         }
@@ -101,10 +102,15 @@ namespace InfinityCreating.View
                 Alpha(Color.white, uiAlpha));
             DrawTexture(skin.DifficultyNumber(state.DifficultyNumberFrame),
                 300f, 169f, 14f, 6f, Alpha(Color.white, uiAlpha));
-            if (state.Autoplay)
-                DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f,
-                    Alpha(Color.white, uiAlpha));
+        }
 
+        void DrawAutoplay(in HudState state)
+        {
+            float alpha = HudView.AutoplayIndicatorAlpha(in state);
+            if (alpha <= 0f) return;
+            // cc_Draw_64 draws the autoplay badge outside the mod_uialpha-gated HUD body.
+            DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f,
+                new Color(1f, 1f, 1f, alpha));
         }
 
         void DrawSongLine(in HudState state, float uiAlpha)

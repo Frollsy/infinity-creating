@@ -31,6 +31,7 @@ namespace InfinityCreating.View
         readonly Transform root;
         readonly List<Box> pool = new List<Box>();
         readonly Sprite pixel;
+        bool visible = true;
 
         public HitBoxLayer(Transform parent, int capacity = 24)
         {
@@ -62,6 +63,13 @@ namespace InfinityCreating.View
                 foreach (var b in pool) if (b.Alive) return true;
                 return false;
             }
+        }
+
+        public void SetVisible(bool value)
+        {
+            visible = value;
+            if (root != null && root.gameObject.activeSelf != value)
+                root.gameObject.SetActive(value);
         }
 
         /// <summary>Emits one indicator at a grid position (x, y) with the judgement's colour.</summary>

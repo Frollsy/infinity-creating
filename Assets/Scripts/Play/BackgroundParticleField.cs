@@ -135,12 +135,13 @@ namespace InfinityCreating.Play
         public const double LifetimeMs = LifetimeTicks * TickMs;
         public const double EmissionIntervalMs = EmissionIntervalTicks * TickMs;
         public const float SpeedPerTick = 1.5f;
-        public const float DefaultPower = 0.5f;
+        // cc_Create_0 overrides both global modifiers to zero for gameplay.
+        public const float DefaultPower = 0f;
         public const double BurstLifetimeMs = 4000.0;
 
-        // The original cc defaults are both 0.5. They are in GameMaker's Y-down space.
-        public const float DriftXPerTick = 0.5f;
-        public const float DriftYPerTick = 0.5f;
+        // cc_Create_0 overrides both power modifiers to zero unless the chart writes them.
+        public const float DriftXPerTick = 0f;
+        public const float DriftYPerTick = 0f;
 
         public const float CullLeft = -50f;
         public const float CullRight = 370f;

@@ -75,6 +75,7 @@ namespace InfinityCreating.View
         readonly List<FixedParticle> fixedPool = new List<FixedParticle>();
         readonly Sprite[] sparks;    // sp_noteparticle 0..4
         readonly Sprite[] dust;      // pt_diamonddust 0..3
+        bool visible = true;
 
         public HitParticles(Transform parent, Sprite[] sparkFrames, Sprite[] dustShapes, int capacity = 900)
         {
@@ -101,6 +102,13 @@ namespace InfinityCreating.View
                 foreach (var p in pool) if (p.Alive) return true;
                 return false;
             }
+        }
+
+        public void SetVisible(bool value)
+        {
+            visible = value;
+            if (root != null && root.gameObject.activeSelf != value)
+                root.gameObject.SetActive(value);
         }
 
         // ------------------------------------------------------------------ emit

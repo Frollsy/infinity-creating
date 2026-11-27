@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using SkinPart = InfinityCreating.View.NoteSkinView.Part;
 
 namespace InfinityCreating.View
 {
@@ -68,6 +69,16 @@ namespace InfinityCreating.View
         readonly Sprite[][] bumperSets = { new Sprite[3], new Sprite[3], new Sprite[3] };
         Sprite laneOverlaySprite;   // sp_noteLaneOverlay   (16x20)
         Sprite holdOverlaySprite;   // sp_holdnote_overlay  (93x36)
+        SpriteRenderer laneOverlayRenderer;
+        SpriteRenderer greenLaneOverlay;
+        readonly NoteSkinView noteSkins = new NoteSkinView();
+        readonly MaterialPropertyBlock skinProperties = new MaterialPropertyBlock();
+        Material skinBlendMaterial;
+        Material defaultNoteMaterial;
+        SpriteRenderer holdOverlayRenderer;
+        SpriteRenderer judgeLineRenderer;
+        readonly List<SpriteRenderer> laneFallbackRenderers = new List<SpriteRenderer>();
+        readonly List<Color> laneFallbackColors = new List<Color>();
         SpriteRenderer drivenLine;
         readonly List<SpriteRenderer> pool = new List<SpriteRenderer>();
         int used;
@@ -121,6 +132,7 @@ namespace InfinityCreating.View
                 var go = new GameObject("n" + i);
                 go.transform.SetParent(root, false);
                 var sr = go.AddComponent<SpriteRenderer>();
+                if (i == 0) defaultNoteMaterial = sr.sharedMaterial;
                 sr.sortingOrder = RenderPriority.Note;
                 go.SetActive(false);
                 pool.Add(sr);
@@ -146,6 +158,7 @@ namespace InfinityCreating.View
                 sr.color = Color.white;
                 sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3(160f, 90f, 0);
+                laneOverlayRenderer = sr;
             }
 
             // Judgement zone: original sp_holdnote_overlay (93x36) joins the bottom of the
@@ -159,6 +172,7 @@ namespace InfinityCreating.View
                 sr.color = Color.white;
                 sr.sortingOrder = RenderPriority.HoldOverlay;
                 sr.transform.position = new Vector3(160.5f, holdOverlaySprite.rect.height * 0.5f, 0);
+                holdOverlayRenderer = sr;
             }
 
             // lane separators: only needed when the original overlay art is missing
@@ -173,6 +187,7 @@ namespace InfinityCreating.View
                 sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3(x, midY, 0);
                 sr.transform.localScale = new Vector3(1f, height, 1f);
+                AddLaneFallback(sr, line);
             }
 
             // bumper seams (slightly brighter, they are playable tracks)
@@ -186,6 +201,7 @@ namespace InfinityCreating.View
                 sr.sortingOrder = RenderPriority.Track;
                 sr.transform.position = new Vector3((float)XOf(4 + b), midY, 0);
                 sr.transform.localScale = new Vector3(1.5f, height, 1f);
+                AddLaneFallback(sr, new Color(0.14f, 0.14f, 0.14f, 1f));
             }
 
             // judge line: the original is the top white row of sp_holdnote_overlay, which is
@@ -200,6 +216,7 @@ namespace InfinityCreating.View
                 jlSr.sortingOrder = RenderPriority.HoldOverlay;
                 jl.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
                 jl.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2), 1f, 1f);
+                judgeLineRenderer = jlSr;
             }
 
             // obj_laneoverlay_Draw_0: when driven is nonzero the original draws an additional
@@ -209,10 +226,18 @@ namespace InfinityCreating.View
             drivenLine = driven.AddComponent<SpriteRenderer>();
             drivenLine.sprite = whiteSprite;
             drivenLine.color = Color.white;
-            drivenLine.sortingOrder = RenderPriority.Track;
+            // obj_laneoverlay_Draw_0 draws this after draw_self(), so it must not share
+            // the exact same sorting order as the lane overlay.
+            drivenLine.sortingOrder = RenderPriority.DrivenLine;
             drivenLine.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
             drivenLine.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2 - 11), 1f, 1f);
             driven.gameObject.SetActive(false);
+        }
+
+        void AddLaneFallback(SpriteRenderer renderer, Color color)
+        {
+            laneFallbackRenderers.Add(renderer);
+            laneFallbackColors.Add(color);
         }
 
         static Sprite MakeWhiteSprite()
@@ -292,6 +317,7 @@ namespace InfinityCreating.View
             if (root == null) return;
             used = 0;
             AdvanceVisibleWindow();
+            UpdateOverlayAlpha(motion);
             UpdateDrivenLine(motion);
             float judgeLineY = (float)(180.0 - motion.JudgementLineY);
 
@@ -328,6 +354,7 @@ namespace InfinityCreating.View
                 int side = n.Lane >= 2 ? 1 : 0;
                 var chipArt = chipSprites[side];
                 var holdArt = holdBodySprites[side];
+                float green = side == 0 ? noteSkins.Green : 0f;
 
                 if (n.Kind == Play.NoteKind.Hold && n.End > n.Ms)
                 {
@@ -357,7 +384,8 @@ namespace InfinityCreating.View
                         float h = bodyTop - bodyBottom;
                         float mid = (bodyTop + bodyBottom) * 0.5f;
                         if (holdArt != null)
-                            DrawArt(holdArt, x, mid, 1f, h, holdOrder, holdTint);
+                            DrawSkinned(SkinPart.Body, side, holdArt, green, x, mid,
+                                1f, h, holdOrder, holdTint);
                         else
                             DrawQuad(x, mid, (float)HoldBodyWidth, h,
                                 new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), holdOrder);
@@ -365,9 +393,9 @@ namespace InfinityCreating.View
 
                     if (!activeHold && !headConsumed &&
                         IsHoldEndCapAboveJudgeLine(180f - headGm, judgeLineY))
-                        DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, alpha);
+                        DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, alpha, SkinPart.Head);
                     if (IsHoldEndCapAboveJudgeLine(tailAnchorY, judgeLineY))
-                        DrawHeadTail(x, tailAnchorY, holdOrder, side, alpha);
+                        DrawHeadTail(x, tailAnchorY, holdOrder, side, alpha, SkinPart.Tail);
                     continue;
                 }
 
@@ -375,7 +403,8 @@ namespace InfinityCreating.View
                 {
                     case Play.NoteKind.Chip:
                         if (chipArt != null)
-                            DrawArt(chipArt, x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                            DrawSkinned(SkinPart.Chip, side, chipArt, green,
+                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
                             DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
@@ -394,7 +423,8 @@ namespace InfinityCreating.View
                         break;
                     case Play.NoteKind.MineKey:
                         if (mineSprite != null)
-                            DrawArt(mineSprite, x, y - rotOffsetY, 1f, 1f,
+                            DrawSkinned(SkinPart.Mine, 0, mineSprite, green,
+                                x, y - rotOffsetY, 1f, 1f,
                                 RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
@@ -487,6 +517,44 @@ namespace InfinityCreating.View
                     160.5f, (float)(180.0 - motion.JudgementLineY), 0f);
         }
 
+        void UpdateOverlayAlpha(Play.NoteMotionSnapshot motion)
+        {
+            float backgroundAlpha = Mathf.Clamp01((float)motion.BackgroundAlpha);
+            float holdOverlayAlpha = Mathf.Clamp01((float)motion.HoldOverlayAlpha);
+
+            if (laneOverlayRenderer != null)
+                laneOverlayRenderer.color = new Color(1f, 1f, 1f, backgroundAlpha);
+            for (int i = 0; i < laneFallbackRenderers.Count; i++)
+            {
+                Color color = laneFallbackColors[i];
+                color.a *= backgroundAlpha;
+                laneFallbackRenderers[i].color = color;
+            }
+
+            if (holdOverlayRenderer != null)
+                holdOverlayRenderer.color = new Color(1f, 1f, 1f, holdOverlayAlpha);
+            if (judgeLineRenderer != null)
+                judgeLineRenderer.color = new Color(0.95f, 0.95f, 0.95f, holdOverlayAlpha);
+
+            if (greenLaneOverlay == null && noteSkins.Green > 0f)
+            {
+                var art = skin.GimmickNoteSprite("sp_laneOverlay_allison_0");
+                if (art != null)
+                {
+                    greenLaneOverlay = new GameObject("Allison Lane Overlay").AddComponent<SpriteRenderer>();
+                    greenLaneOverlay.transform.SetParent(root, false);
+                    greenLaneOverlay.transform.position = new Vector3(160f, 90f, 0f);
+                    greenLaneOverlay.sortingOrder = RenderPriority.Track + 1;
+                    greenLaneOverlay.sprite = art;
+                }
+            }
+            if (greenLaneOverlay != null)
+            {
+                greenLaneOverlay.enabled = noteSkins.Green > 0f;
+                greenLaneOverlay.color = new Color(1f, 1f, 1f, noteSkins.Green);
+            }
+        }
+
         /// <summary>
         /// Draws a bumper note. <paramref name="set"/> selects the original sprite set:
         /// 0 = sp_note_bumper_normal, 1 = sp_note_bumper_timing_normal, 2 = sp_note_bumper_mine_normal.
@@ -504,7 +572,9 @@ namespace InfinityCreating.View
                 // the mine frames are 45px wide with origin x=22 (from data.win).
                 float originX = set == 2 ? 22f : 53f;
                 float offset = frame.rect.width * 0.5f - originX;
-                DrawArt(frame, x + offset, y, 1f, 1f, order, tint ?? Color.white, rotationDeg);
+                var part = set == 0 ? SkinPart.Bumper : set == 1 ? SkinPart.Timing : SkinPart.BumperMine;
+                DrawSkinned(part, index, frame, index == 0 ? noteSkins.Green : 0f,
+                    x + offset, y, 1f, 1f, order, tint ?? Color.white, rotationDeg);
                 return;
             }
 
@@ -537,25 +607,70 @@ namespace InfinityCreating.View
         }
 
         /// <summary>Draws a sprite at its native size (PPU=1 闂?1 unit per pixel) with an optional tint.</summary>
-        void DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order,
+        SpriteRenderer DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order,
             Color? tint = null, float rotationDeg = 0f)
         {
             var sr = Take();
-            if (sr == null) return;
+            if (sr == null) return null;
             sr.sprite = sp;
             sr.color = tint ?? Color.white;
             sr.transform.position = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
             sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
             sr.sortingOrder = order;
+            return sr;
+        }
+
+        public void SetSkinFrame(VsmTimeline timeline, double timeMs, bool enabled)
+            => noteSkins.Sample(timeline, timeMs, enabled);
+
+        public void DisposeSkins()
+        {
+            if (skinBlendMaterial != null) UnityEngine.Object.Destroy(skinBlendMaterial);
+        }
+
+        void DrawSkinned(SkinPart part, int frame, Sprite normal, float green, float x, float y,
+            float scaleX, float scaleY, int order, Color tint, float rotation = 0f)
+        {
+            var source = noteSkins.Select(skin, noteSkins.Skin, part, frame, normal);
+            var target = green > 0f ? noteSkins.Select(skin, 4, part, frame, source) : source;
+            if (source == target || green >= 1f)
+            {
+                DrawArt(target, x, y, scaleX, scaleY, order, tint, rotation);
+                return;
+            }
+
+            if (skinBlendMaterial == null)
+            {
+                var shader = Shader.Find("InfinityCreating/NoteSkinBlend");
+                if (shader == null || !shader.isSupported)
+                {
+                    DrawArt(source, x, y, scaleX, scaleY, order, tint, rotation);
+                    return;
+                }
+                skinBlendMaterial = new Material(shader);
+            }
+
+            float width = Mathf.Max(source.rect.width, target.rect.width);
+            float height = Mathf.Max(source.rect.height, target.rect.height);
+            var renderer = DrawArt(whiteSprite, x, y, width * scaleX, height * scaleY, order, tint, rotation);
+            if (renderer == null) return;
+            renderer.sharedMaterial = skinBlendMaterial;
+            skinProperties.SetTexture("_SourceSkin", source.texture);
+            skinProperties.SetTexture("_TargetSkin", target.texture);
+            skinProperties.SetVector("_SourceScale", new Vector4(width / source.rect.width, height / source.rect.height));
+            skinProperties.SetVector("_TargetScale", new Vector4(width / target.rect.width, height / target.rect.height));
+            skinProperties.SetFloat("_SkinMix", green);
+            renderer.SetPropertyBlock(skinProperties);
         }
 
         /// <summary>Hold head/tail: the normal skin reuses the chip sprite for both (GML: lane_sprites[1]/[3]).</summary>
-        void DrawHeadTail(float x, float y, int order, int side, float alpha)
+        void DrawHeadTail(float x, float y, int order, int side, float alpha, SkinPart part)
         {
             var art = chipSprites[side];
             Color tint = new Color(1f, 1f, 1f, alpha);
-            if (art != null) DrawArt(art, x, y, 1f, 1f, order, tint);
+            if (art != null)
+                DrawSkinned(part, side, art, side == 0 ? noteSkins.Green : 0f, x, y, 1f, 1f, order, tint);
             else DrawQuad(x, y, (float)LaneWidth, (float)NoteHeight, tint, order);
         }
 
@@ -563,6 +678,11 @@ namespace InfinityCreating.View
         {
             if (used >= pool.Count) return null;
             var sr = pool[used++];
+            if (skinBlendMaterial != null && sr.sharedMaterial == skinBlendMaterial)
+            {
+                sr.sharedMaterial = defaultNoteMaterial;
+                sr.SetPropertyBlock(null);
+            }
             sr.gameObject.SetActive(true);
             sr.transform.localRotation = Quaternion.identity;
             return sr;

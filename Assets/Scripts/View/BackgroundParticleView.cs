@@ -19,6 +19,7 @@ namespace InfinityCreating.View
         readonly List<SpriteRenderer> pool = new List<SpriteRenderer>(256);
         readonly Material jacketMaterial;
         Texture2D jacketTexture;
+        public Texture2D JacketTexture => jacketTexture;
         BackgroundJacketCatalog jacketCatalog;
         VsmTimeline timeline;
         BackgroundParticlePowerTrack powerTrack;
@@ -81,6 +82,7 @@ namespace InfinityCreating.View
         /// </summary>
         public void Render(double nowMs, double chartStartMs)
         {
+            if (visible) UpdateJacketTexture(nowMs);
             if (!visible || density == BackgroundParticleField.Disabled ||
                 !double.IsFinite(nowMs) || !double.IsFinite(chartStartMs))
             {
@@ -92,7 +94,6 @@ namespace InfinityCreating.View
             long first = BackgroundParticleField.FirstLiveEmission(chartStartMs, nowMs);
             long last = BackgroundParticleField.LastStartedEmission(chartStartMs, nowMs);
             int perEmission = BackgroundParticleField.ParticlesPerEmission(density);
-            UpdateJacketTexture(nowMs);
             double particleAlpha = timeline == null ? 1.0 : timeline.ValueAt("particle_alpha", nowMs, 1.0);
             double rainbow = timeline == null ? 0.0 : timeline.ValueAt("rainbow", nowMs, 0.0);
             float alphaScale = (float)Math.Clamp(particleAlpha, 0.0, 1.0);
@@ -162,6 +163,7 @@ namespace InfinityCreating.View
             while (pool.Count < required)
             {
                 var sr = new GameObject("bgp" + pool.Count).AddComponent<SpriteRenderer>();
+                sr.gameObject.layer = ParticleGlowView.SourceLayer;
                 sr.transform.SetParent(root, false);
                 sr.sortingOrder = RenderPriority.BackgroundParticle;
                 if (jacketMaterial != null) sr.sharedMaterial = jacketMaterial;
@@ -183,8 +185,14 @@ namespace InfinityCreating.View
             }
             if (next == jacketTexture) return;
             jacketTexture = next;
+            UseRawParticles(false);
+        }
+
+        public void UseRawParticles(bool raw)
+        {
             if (jacketMaterial != null)
-                jacketMaterial.SetTexture("_JacketTex", jacketTexture != null ? jacketTexture : Texture2D.whiteTexture);
+                jacketMaterial.SetTexture("_JacketTex", raw || jacketTexture == null
+                    ? Texture2D.whiteTexture : jacketTexture);
         }
 
         /// <summary>Drops the current frame; the next Render deterministically rebuilds it.</summary>

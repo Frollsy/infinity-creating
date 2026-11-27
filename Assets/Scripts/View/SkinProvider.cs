@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace InfinityCreating.View
 {
@@ -34,15 +36,39 @@ namespace InfinityCreating.View
         readonly Sprite[] holdOverlay = new Sprite[1];
         readonly Texture2D[] judge = new Texture2D[6];
         readonly Texture2D[] combo = new Texture2D[10];
+        readonly Texture2D[] ramPlane = new Texture2D[61];
+        readonly Texture2D[] ramNative = new Texture2D[7];
+        readonly Texture2D[] angelstarChecker = new Texture2D[3];
+        readonly Texture2D[] stars = new Texture2D[4];
+        Texture2D fireworkStar;
+        readonly Texture2D[] fireworkParticles = new Texture2D[4];
+        Texture2D sidebar3;
+        Texture2D sidebar4;
+        readonly Texture2D[] loreleiSides = new Texture2D[2];
+        Texture2D sideTrailParticle;
+        Texture2D astellionSpark;
+        Texture2D dfGrid;
+        Texture2D dfSideLine;
+        Texture2D zeroBlip;
+        Texture2D zeroSaturday;
+        readonly Texture2D[] staticNoise = new Texture2D[4];
+        Texture2D screenWhiteFlash;
+        Texture2D screenOutsideCover;
+        Texture2D screenTrackCover;
+        Texture2D screenFullCover;
         readonly Sprite[] dust = new Sprite[4];
         readonly Sprite[] noteParticles = new Sprite[5];
+        Texture2D proxyPostProcessNoise;
+        Texture2D filmNoise;
+        Texture2D underwaterNoise;
+        Texture2D backgroundHeatHazeNoise;
         sealed class JacketCacheEntry
         {
             public Texture2D Texture;
             public long Bytes;
         }
 
-        const long DefaultJacketBudget = 128L * 1024 * 1024;
+        const long DefaultJacketBudget = 192L * 1024 * 1024;
         const long DefaultThumbnailBudget = 32L * 1024 * 1024;
         const long DefaultChartImageBudget = 128L * 1024 * 1024;
         readonly Dictionary<string, JacketCacheEntry> chartJackets =
@@ -53,6 +79,8 @@ namespace InfinityCreating.View
         readonly LinkedList<string> thumbnailLru = new LinkedList<string>();
         readonly HashSet<string> failedJackets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Texture2D> chartImages =
+            new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, Texture2D> readableJackets =
             new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
         readonly LinkedList<string> chartImageLru = new LinkedList<string>();
         readonly HashSet<string> failedChartImages =
@@ -92,6 +120,19 @@ namespace InfinityCreating.View
         public Sprite HoldBody(int side) => LoadSprite(holdBody, side, "Play/sp_note_hold_normal_" + side);
 
         public Sprite Mine() => LoadSprite(mine, 0, "Play/sp_note_chip_mine_normal_0");
+
+        public Sprite GimmickNoteSprite(string name)
+        {
+            if (!LoadExternalArt) return null;
+            string path = "Play/NoteSkins/" + name;
+            if (spriteCache.TryGetValue(path, out var cached)) return cached;
+            var texture = LoadTexture(path);
+            var sprite = texture == null ? null : Sprite.Create(texture,
+                new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f),
+                1f, 0, SpriteMeshType.FullRect);
+            spriteCache[path] = sprite;
+            return sprite;
+        }
 
         /// <summary>Bumper sprite; <paramref name="set"/> 0 = normal, 1 = timing, 2 = mine.</summary>
         public Sprite Bumper(int set, int index)
@@ -133,6 +174,482 @@ namespace InfinityCreating.View
             return combo[i];
         }
 
+        /// <summary>sp_ram_plane animation frames 0..60.</summary>
+        public Texture2D RamPlane(int frame)
+        {
+            frame = Mathf.Clamp(frame, 0, 60);
+            if (ramPlane[frame] == null && LoadExternalArt)
+                ramPlane[frame] = LoadTexture("Play/sp_ram_plane_" + frame);
+            return ramPlane[frame];
+        }
+
+        /// <summary>RAM's car/cat/presidential sequence, indexed 1..7 like the GML.</summary>
+        public Texture2D RamNativeImage(int index)
+        {
+            index = Mathf.Clamp(index, 1, 7);
+            int slot = index - 1;
+            if (ramNative[slot] == null && LoadExternalArt)
+            {
+                string[] names = { "car1", "car2", "car3", "car4", "cat",
+                    "presidential", "presidential" };
+                ramNative[slot] = LoadTexture("Play/sp_ram_" + names[slot] + "_0");
+            }
+            return ramNative[slot];
+        }
+
+        public Texture2D ZeroBlip()
+        {
+            if (zeroBlip == null && LoadExternalArt)
+                zeroBlip = LoadTexture("Play/sp_00_blip_0");
+            return zeroBlip;
+        }
+
+        public Texture2D StargazerEndBlip()
+            => LoadTexture("Play/sp_sg_endblip_0", true, true);
+
+        public Texture2D BackgroundHeatHazeNoise()
+        {
+            if (backgroundHeatHazeNoise != null) return backgroundHeatHazeNoise;
+            backgroundHeatHazeNoise = LoadTexture("Play/_filter_heathaze_noise_sprite_0", true, true)
+                ?? CreateProxyNoiseFallback(64);
+            backgroundHeatHazeNoise.filterMode = FilterMode.Bilinear;
+            return backgroundHeatHazeNoise;
+        }
+
+        public Texture2D ZeroSaturday()
+        {
+            if (zeroSaturday == null && LoadExternalArt)
+                zeroSaturday = LoadTexture("Play/sp_00_saturday_0");
+            return zeroSaturday;
+        }
+
+        public Texture2D DfGrid()
+        {
+            if (dfGrid == null && LoadExternalArt)
+                dfGrid = LoadTexture("Play/sp_df_grid_0");
+            if (dfGrid == null) dfGrid = CreateDfGridFallback();
+            return dfGrid;
+        }
+
+        public Texture2D DfSideLine()
+        {
+            if (dfSideLine == null && LoadExternalArt)
+                dfSideLine = LoadTexture("Play/sp_df_sideline_0");
+            if (dfSideLine == null) dfSideLine = CreateDfSideLineFallback();
+            return dfSideLine;
+        }
+
+        public Texture2D ScreenWhiteFlash()
+        {
+            if (screenWhiteFlash == null && LoadExternalArt)
+                screenWhiteFlash = LoadTexture(Play.GimmickScreenCover.WhiteFlashAsset);
+            if (screenWhiteFlash == null) screenWhiteFlash = CreateSolidTexture(320, 180);
+            return screenWhiteFlash;
+        }
+
+        /// <summary>sp_cover2: the screen mask outside the note lanes.</summary>
+        public Texture2D ScreenOutsideCover()
+        {
+            if (screenOutsideCover == null && LoadExternalArt)
+                screenOutsideCover = LoadTexture(Play.GimmickScreenCover.Cover2Asset);
+            if (screenOutsideCover == null)
+                screenOutsideCover = CreateScreenCoverFallback(2);
+            return screenOutsideCover;
+        }
+
+        /// <summary>sp_cover3: the note-lane screen mask.</summary>
+        public Texture2D ScreenTrackCover()
+        {
+            if (screenTrackCover == null && LoadExternalArt)
+                screenTrackCover = LoadTexture(Play.GimmickScreenCover.Cover3Asset);
+            if (screenTrackCover == null)
+                screenTrackCover = CreateScreenCoverFallback(3);
+            return screenTrackCover;
+        }
+
+        /// <summary>cover1 deliberately uses sp_cover4, the full-screen mask.</summary>
+        public Texture2D ScreenFullCover()
+        {
+            if (screenFullCover == null && LoadExternalArt)
+                screenFullCover = LoadTexture(Play.GimmickScreenCover.Cover1Asset);
+            if (screenFullCover == null)
+                screenFullCover = CreateScreenCoverFallback(4);
+            return screenFullCover;
+        }
+
+        public Texture2D StaticNoiseFrame(int frame)
+        {
+            frame = ((frame % staticNoise.Length) + staticNoise.Length)
+                % staticNoise.Length;
+            if (staticNoise[frame] == null && LoadExternalArt)
+                staticNoise[frame] = LoadTexture("Play/sp_static_" + frame);
+            if (staticNoise[frame] == null)
+                staticNoise[frame] = CreateStaticNoiseFallback(frame);
+            return staticNoise[frame];
+        }
+
+        public Texture2D StarFrame(int frame)
+        {
+            frame = Mathf.Clamp(frame, 0, stars.Length - 1);
+            if (stars[frame] == null && LoadExternalArt)
+                stars[frame] = LoadTexture("Play/sp_sk_star_" + frame);
+            if (stars[frame] == null) stars[frame] = CreateStarFallback(frame);
+            return stars[frame];
+        }
+
+        /// <summary>sc_firework's launching star. It is a separate native 14x14 sprite.</summary>
+        public Texture2D FireworkStar()
+        {
+            if (fireworkStar == null && LoadExternalArt)
+                fireworkStar = LoadReadableTexture("Play/sp_sc_firework_star_0");
+            if (fireworkStar == null) fireworkStar = CreateStarFallback(0);
+            return fireworkStar;
+        }
+
+        /// <summary>sc_firework's four native 9x9 fragment shapes.</summary>
+        public Texture2D FireworkParticle(int frame)
+        {
+            frame = Mathf.Clamp(frame, 0, fireworkParticles.Length - 1);
+            if (fireworkParticles[frame] == null && LoadExternalArt)
+                fireworkParticles[frame] =
+                    LoadReadableTexture("Play/sp_sc_firework_particle_" + frame);
+            if (fireworkParticles[frame] == null)
+                fireworkParticles[frame] = CreateFireworkParticleFallback(frame);
+            return fireworkParticles[frame];
+        }
+
+        public Texture2D Sidebar3()
+        {
+            if (sidebar3 == null && LoadExternalArt)
+                sidebar3 = LoadTexture("Play/sp_sidebar3_0");
+            if (sidebar3 == null) sidebar3 =
+                CreateSideStripFallback("Sidebar3_fallback", 255, 255, 255);
+            return sidebar3;
+        }
+
+        public Texture2D Sidebar4()
+        {
+            if (sidebar4 == null && LoadExternalArt)
+                sidebar4 = LoadTexture("Play/sp_sidebar4_0");
+            if (sidebar4 == null) sidebar4 =
+                CreateSideStripFallback("Sidebar4_fallback", 255, 255, 255);
+            return sidebar4;
+        }
+
+        public Texture2D LoreleiSide(int frame)
+        {
+            frame = Mathf.Clamp(frame, 0, loreleiSides.Length - 1);
+            if (loreleiSides[frame] == null && LoadExternalArt)
+                loreleiSides[frame] =
+                    LoadTexture("Play/sp_lorelei_sidething_" + frame);
+            if (loreleiSides[frame] == null)
+                loreleiSides[frame] = CreateSideStripFallback(
+                    "LoreleiSide_fallback_" + frame,
+                    frame == 0 ? (byte)70 : (byte)255,
+                    frame == 0 ? (byte)210 : (byte)72,
+                    frame == 0 ? (byte)255 : (byte)72);
+            return loreleiSides[frame];
+        }
+
+        public Texture2D SideTrailParticle()
+        {
+            if (sideTrailParticle == null && LoadExternalArt)
+                sideTrailParticle = LoadTexture("Play/sp_particle_0");
+            if (sideTrailParticle == null)
+                sideTrailParticle = CreateRadialFallback("SideParticle_fallback", 32, false);
+            return sideTrailParticle;
+        }
+
+        public Texture2D AstellionSpark()
+        {
+            if (astellionSpark == null && LoadExternalArt)
+                astellionSpark = LoadTexture("Play/sp_ast_particle_0");
+            if (astellionSpark == null)
+                astellionSpark = CreateRadialFallback("AstellionSpark_fallback", 34, true);
+            return astellionSpark;
+        }
+
+        static Texture2D CreateStarFallback(int frame)
+        {
+            const int size = 14;
+            var pixels = new Color32[size * size];
+            int radius = frame switch { 0 => 2, 1 => 3, 2 => 4, _ => 2 };
+            int center = size / 2;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = Math.Abs(x - center);
+                    int dy = Math.Abs(y - center);
+                    bool on = dx + dy <= radius ||
+                        dx <= 1 && dy <= radius ||
+                        dy <= 1 && dx <= radius;
+                    pixels[y * size + x] = on
+                        ? new Color32(255, 255, 255, 255)
+                        : new Color32(0, 0, 0, 0);
+                }
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "StarFallback_" + frame,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            // Firework compositing samples this fallback on the CPU as well.
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        static Texture2D CreateFireworkParticleFallback(int frame)
+        {
+            const int size = 9;
+            var pixels = new Color32[size * size];
+            int center = size / 2;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = Math.Abs(x - center);
+                    int dy = Math.Abs(y - center);
+                    bool on = frame switch
+                    {
+                        0 => dx == 0 || dy == 0 || dx == dy,
+                        1 => dx + dy <= 3,
+                        2 => (dx == 0 || dy == 0) && dx + dy <= 4,
+                        _ => dx + dy == 4 || dx == 0 && dy <= 2 || dy == 0 && dx <= 2,
+                    };
+                    pixels[y * size + x] = on
+                        ? new Color32(255, 255, 255, 255)
+                        : new Color32(0, 0, 0, 0);
+                }
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "FireworkParticleFallback_" + frame,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        static Texture2D CreateSideStripFallback(string name,
+            byte red, byte green, byte blue)
+        {
+            const int width = 120;
+            const int height = 180;
+            var pixels = new Color32[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                float vertical = 1f - Mathf.Abs(y - height * 0.5f) / (height * 0.55f);
+                for (int x = 0; x < width; x++)
+                {
+                    float edge = 1f - Mathf.Abs(x - width * 0.72f) / (width * 0.28f);
+                    float alpha = Mathf.Clamp01(vertical * edge);
+                    pixels[y * width + x] = new Color32(red, green, blue,
+                        (byte)Mathf.RoundToInt(alpha * 255f));
+                }
+            }
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = name,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateRadialFallback(string name, int size, bool ring)
+        {
+            var pixels = new Color32[size * size];
+            float center = (size - 1) * 0.5f;
+            float radius = size * 0.46f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float distance = Vector2.Distance(
+                        new Vector2(x, y), new Vector2(center, center)) / radius;
+                    float alpha = ring
+                        ? Mathf.Clamp01(1f - Mathf.Abs(distance - 0.72f) * 7f)
+                        : Mathf.Clamp01(1f - distance);
+                    pixels[y * size + x] = new Color32(255, 255, 255,
+                        (byte)Mathf.RoundToInt(alpha * 255f));
+                }
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = name,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateDfSideLineFallback()
+        {
+            var pixels = new Color32[180];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = new Color32(255, 255, 255, 255);
+            var texture = new Texture2D(1, 180, TextureFormat.RGBA32, false)
+            {
+                name = "DfSideLineFallback",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateSolidTexture(int width, int height)
+        {
+            var pixels = new Color32[width * height];
+            var white = new Color32(255, 255, 255, 255);
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = white;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "screen_white_fallback",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateScreenCoverFallback(int cover)
+        {
+            const int width = 320;
+            const int height = 180;
+            var pixels = new Color32[width * height];
+            var clear = new Color32(255, 255, 255, 0);
+            var opaque = new Color32(255, 255, 255, 255);
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    bool inTrack = x >= 113 && x < 239 && y < 165;
+                    bool covered = cover == 4 || (cover == 3 ? inTrack : !inTrack);
+                    pixels[y * width + x] = covered ? opaque : clear;
+                }
+            }
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "sp_cover" + cover + "_fallback",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateStaticNoiseFallback(int frame)
+        {
+            const int size = 64;
+            var pixels = new Color32[size * size];
+            uint state = (uint)(0x5EEDC0DEu + frame * 0x9E3779B9u);
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                byte value = (byte)((state >> 24) & 0xFF);
+                pixels[i] = new Color32(value, value, value, 255);
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "sp_static_" + frame + "_fallback",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        static Texture2D CreateDfGridFallback()
+        {
+            var pixels = new Color32[320 * 180];
+            for (int y = 0; y < 180; y++)
+            {
+                for (int x = 0; x < 320; x++)
+                {
+                    bool line = (x + y) % 12 == 0 || (x - y + 1200) % 12 == 0;
+                    pixels[y * 320 + x] = line
+                        ? new Color32(210, 210, 210, 190)
+                        : new Color32(0, 0, 0, 0);
+                }
+            }
+            var texture = new Texture2D(320, 180, TextureFormat.RGBA32, false)
+            {
+                name = "DfGridFallback",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        /// <summary>
+        /// o_angelstar_checker frames: 0 is opaque black, 1 is a filled white tile, and 2 is the
+        /// hollow first-refresh tile. Placeholder builds keep the same opaque-black behavior.
+        /// </summary>
+        public Texture2D AngelstarCheckerFrame(int frame)
+        {
+            frame = Mathf.Clamp(frame, 0, angelstarChecker.Length - 1);
+            if (angelstarChecker[frame] == null && LoadExternalArt)
+                angelstarChecker[frame] =
+                    LoadReadableTexture("Play/sp_angelstar_checker_" + frame);
+            if (angelstarChecker[frame] == null)
+                angelstarChecker[frame] = CreateAngelstarCheckerFallback(frame);
+            return angelstarChecker[frame];
+        }
+
+        static Texture2D CreateAngelstarCheckerFallback(int frame)
+        {
+            const int size = 10;
+            var pixels = new Color32[size * size];
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i] = new Color32(0, 0, 0, 255);
+
+            if (frame == 1)
+            {
+                for (int y = 1; y <= 8; y++)
+                    for (int x = 1; x <= 8; x++)
+                        pixels[y * size + x] = new Color32(255, 255, 255, 255);
+            }
+            else if (frame == 2)
+            {
+                for (int i = 1; i <= 8; i++)
+                {
+                    pixels[1 * size + i] = new Color32(255, 255, 255, 255);
+                    pixels[8 * size + i] = new Color32(255, 255, 255, 255);
+                    pixels[i * size + 1] = new Color32(255, 255, 255, 255);
+                    pixels[i * size + 8] = new Color32(255, 255, 255, 255);
+                }
+            }
+
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "AngelstarCheckerFallback_" + frame,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            // The checker compositor copies these tile pixels into its 320x180 surface.
+            texture.Apply(false, false);
+            return texture;
+        }
+
         /// <summary>Note spark frames (sp_noteparticle 0..4); the frame itself carries the colour.</summary>
         public Sprite NoteParticle(int frame)
         {
@@ -145,6 +662,70 @@ namespace InfinityCreating.View
         {
             int s = Mathf.Clamp(shape, 0, 3);
             return LoadSprite(dust, s, "Play/sp_dust_" + s);
+        }
+
+        /// <summary>
+        /// sp_noise2_0 sampled by the Custom Gimmicks final-screen shaders. Extracted artwork is
+        /// used when Content/Play contains it; public builds get the same deterministic channel
+        /// layout from a generated texture.
+        /// </summary>
+        public Texture2D ProxyPostProcessNoise()
+        {
+            if (proxyPostProcessNoise != null) return proxyPostProcessNoise;
+            if (LoadExternalArt)
+                proxyPostProcessNoise = InfoTexture("Play/sp_noise2_0");
+            if (proxyPostProcessNoise == null)
+                proxyPostProcessNoise = CreateProxyNoiseFallback();
+            proxyPostProcessNoise.wrapMode = TextureWrapMode.Repeat;
+            proxyPostProcessNoise.filterMode = FilterMode.Point;
+            return proxyPostProcessNoise;
+        }
+
+        public Texture2D FilmNoise()
+        {
+            if (filmNoise != null) return filmNoise;
+            if (LoadExternalArt)
+                filmNoise = InfoTexture("Play/_filter_old_film_texture_0");
+            if (filmNoise == null) filmNoise = CreateProxyNoiseFallback(64);
+            filmNoise.wrapMode = TextureWrapMode.Repeat;
+            filmNoise.filterMode = FilterMode.Bilinear;
+            return filmNoise;
+        }
+
+        public Texture2D UnderwaterNoise()
+        {
+            if (underwaterNoise != null) return underwaterNoise;
+            // This texture is part of the algorithm, including in placeholder skin mode.
+            underwaterNoise = LoadTexture("Play/_filter_underwater_noise_sprite_0", true, true)
+                ?? CreateProxyNoiseFallback(256);
+            underwaterNoise.wrapMode = TextureWrapMode.Repeat;
+            underwaterNoise.filterMode = FilterMode.Bilinear;
+            return underwaterNoise;
+        }
+
+        static Texture2D CreateProxyNoiseFallback(int size = 128)
+        {
+            var pixels = new Color32[size * size];
+            uint state = 0x6D2B79F5u;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                byte x = (byte)(state & 0xFF);
+                byte y = (byte)((state >> 8) & 0xFF);
+                byte z = (byte)((state >> 16) & 0xFF);
+                pixels[i] = new Color32(x, y, z, 255);
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "ProxyPostProcessNoiseFallback",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Point,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
         }
 
         /// <summary>
@@ -288,6 +869,7 @@ namespace InfinityCreating.View
         public Texture2D Jacket(string path)
         {
             if (string.IsNullOrEmpty(path) || !LoadExternalArt) return null;
+            path = QualifiedPath(path);
             if (chartJackets.TryGetValue(path, out var cached))
             {
                 Touch(jacketLru, path);
@@ -309,15 +891,7 @@ namespace InfinityCreating.View
                     failedJackets.Add(path);
                     return null;
                 }
-                var entry = new JacketCacheEntry
-                {
-                    Texture = texture,
-                    Bytes = (long)texture.width * texture.height * 4,
-                };
-                chartJackets[path] = entry;
-                jacketBytes += entry.Bytes;
-                jacketLru.AddLast(path);
-                TrimJacketCache(path);
+                CacheJacket(path, texture);
                 return texture;
             }
             catch (Exception ex)
@@ -328,11 +902,107 @@ namespace InfinityCreating.View
             }
         }
 
+        /// <summary>
+        /// Decodes one chart jacket off the gameplay frame so rapid custom_jacket sequences do not
+        /// synchronously read and decode multi-megabyte PNG files during play.
+        /// </summary>
+        public IEnumerator PreloadJacket(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !LoadExternalArt) yield break;
+            path = QualifiedPath(path);
+            if (chartJackets.ContainsKey(path) || failedJackets.Contains(path) || !File.Exists(path))
+                yield break;
+
+            string uri = new Uri(path).AbsoluteUri;
+            using (var request = UnityWebRequestTexture.GetTexture(uri, true))
+            {
+                yield return request.SendWebRequest();
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    failedJackets.Add(path);
+                    Debug.LogWarning($"[Infinity/Creating] jacket preload failed: {path} ({request.error})");
+                    yield break;
+                }
+
+                Texture2D texture = DownloadHandlerTexture.GetContent(request);
+                if (texture == null)
+                {
+                    failedJackets.Add(path);
+                    yield break;
+                }
+                texture.name = "Jacket_" + Path.GetFileNameWithoutExtension(path);
+                texture.filterMode = FilterMode.Bilinear;
+                texture.wrapMode = TextureWrapMode.Clamp;
+                CacheJacket(path, texture);
+            }
+        }
+
+        void CacheJacket(string path, Texture2D texture)
+        {
+            var entry = new JacketCacheEntry
+            {
+                Texture = texture,
+                Bytes = (long)texture.width * texture.height * 4,
+            };
+            chartJackets[path] = entry;
+            jacketBytes += entry.Bytes;
+            jacketLru.AddLast(path);
+            TrimJacketCache(path);
+        }
+
+        static string QualifiedPath(string path)
+            => Path.IsPathFullyQualified(path) ? path : Path.GetFullPath(path);
+
         /// <summary>The eleven built-in plaudite jacket masks bundled as dev Content.</summary>
         public Texture2D BuiltinJacket(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
             return InfoTexture("Play/JacketMasks/song_" + name + "_0");
+        }
+
+        public Texture2D ReadableJacket(in BackgroundJacketSelection selection)
+        {
+            if (!LoadExternalArt) return null;
+            string key;
+            string path;
+            if (selection.Kind == BackgroundJacketKind.Builtin)
+            {
+                key = "builtin:" + selection.Builtin;
+                path = Path.Combine(contentRoot, "Play", "JacketMasks",
+                    "song_" + selection.Builtin + "_0.png");
+            }
+            else
+            {
+                path = selection.Path;
+                key = string.IsNullOrEmpty(path) ? string.Empty :
+                    Path.GetFullPath(path);
+            }
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(path) ||
+                !File.Exists(path))
+                return null;
+            if (readableJackets.TryGetValue(key, out var cached)) return cached;
+            try
+            {
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false)
+                {
+                    name = "MaskJacket_" + Path.GetFileNameWithoutExtension(path),
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+                if (!texture.LoadImage(File.ReadAllBytes(path), false))
+                {
+                    DestroyTexture(texture);
+                    return null;
+                }
+                readableJackets[key] = texture;
+                return texture;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[Infinity/Creating] readable jacket mask failed: "
+                    + path + " (" + ex.Message + ")");
+                return null;
+            }
         }
 
         public void ClearChartJacketCache()
@@ -341,8 +1011,11 @@ namespace InfinityCreating.View
                 if (entry.Texture != null) DestroyTexture(entry.Texture);
             foreach (var texture in chartThumbnails.Values)
                 if (texture != null) DestroyTexture(texture);
+            foreach (var texture in readableJackets.Values)
+                if (texture != null) DestroyTexture(texture);
             chartJackets.Clear();
             chartThumbnails.Clear();
+            readableJackets.Clear();
             jacketLru.Clear();
             thumbnailLru.Clear();
             failedJackets.Clear();
@@ -405,8 +1078,14 @@ namespace InfinityCreating.View
         }
 
         Texture2D LoadTexture(string relativePath)
+            => LoadTexture(relativePath, true);
+
+        Texture2D LoadReadableTexture(string relativePath)
+            => LoadTexture(relativePath, false);
+
+        Texture2D LoadTexture(string relativePath, bool markNonReadable, bool requiredEffectAsset = false)
         {
-            if (!LoadExternalArt) return null;
+            if (!LoadExternalArt && !requiredEffectAsset) return null;
             if (textureCache.TryGetValue(relativePath, out var cached)) return cached;
 
             string path = Path.Combine(contentRoot,
@@ -425,7 +1104,7 @@ namespace InfinityCreating.View
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
                 };
-                if (!texture.LoadImage(File.ReadAllBytes(path), true))
+                if (!texture.LoadImage(File.ReadAllBytes(path), markNonReadable))
                 {
                     DestroyTexture(texture);
                     textureCache[relativePath] = null;

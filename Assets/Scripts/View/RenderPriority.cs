@@ -12,16 +12,27 @@ namespace InfinityCreating.View
     public static class RenderPriority
     {
         public const int ParticleMask = -1000;
+        public const int BackgroundParticle = -800;
         public const int MaskedStars = -749;
+        public const int PlauditeBurst = -701;
         public const int AngelstarMode0 = -720;
-        public const int BackgroundParticle = -700;
         public const int GlowBack = -600;
         public const int GlowFront = -500;
         public const int AngelstarMode1 = -301;
+        public const int SideTrail = -261;
+        public const int SideThing = -260;
+        public const int SideSpark = -259;
+        public const int Slash = -255;
+        public const int Fireworks = -250;
+        public const int DfGrid = -250;
+        public const int DfWhiteBackground = DfGrid;
+        public const int DfSideLine = DfGrid;
         public const int Track = -200;
+        public const int DrivenLine = Track + 1;
         public const int PressedHold = -150;
         public const int GradientStars = -101;
         public const int HoldOverlay = 0;
+        public const int Text = 10;
         public const int AngelstarMode2 = 50;
         public const int BloodBar = 200;
         public const int Note = 350;

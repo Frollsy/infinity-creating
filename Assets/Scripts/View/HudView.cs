@@ -25,6 +25,7 @@ namespace InfinityCreating.View
         public double VisualOffsetMs;
         public int Acrit, Crit, Great, Good, Miss, NoteCount;
         public float UiAlpha;
+        public float ChromeAlpha;
         public float ComboAlpha;
         public bool HideCombo;
 
@@ -52,6 +53,10 @@ namespace InfinityCreating.View
         /// <summary>Art source (judgement word + combo numerals). Null = procedural fallback.</summary>
         public SkinProvider Skin { get; set; }
         public string ContentRoot { get; set; }
+
+        /// <summary>The autoplay badge has its own original draw path and ignores uialpha.</summary>
+        public static float AutoplayIndicatorAlpha(in HudState state)
+            => state.Autoplay ? 1f : 0f;
 
         BitmapFont credits;   // fnt_credits: the score numerals
         BitmapFont body;      // default_font (fnt_monacovs): song / artist
@@ -93,7 +98,14 @@ namespace InfinityCreating.View
 
         public void Draw(in HudState s)
         {
-            if (s.UiAlpha > 0f) DrawChrome(in s);
+            if (s.UiAlpha > 0f && s.ChromeAlpha > 0f) DrawChrome(in s);
+            DrawAutoplay(in s);
+            if (!s.HideCombo) DrawJudgement(in s);
+        }
+
+        /// <summary>Draws only the Draw-GUI portion retained above proxy post-processing.</summary>
+        public void DrawFixed(in HudState s)
+        {
             if (!s.HideCombo) DrawJudgement(in s);
         }
 
@@ -106,7 +118,7 @@ namespace InfinityCreating.View
         {
             float g = Screen.height / 180f;
             float ox = (Screen.width - 320f * g) * 0.5f;
-            float ui = Mathf.Clamp01(s.UiAlpha);
+            float ui = Mathf.Clamp01(s.UiAlpha) * Mathf.Clamp01(s.ChromeAlpha);
 
             GUI.color = new Color(1f, 1f, 1f, ui);
 
@@ -187,15 +199,23 @@ namespace InfinityCreating.View
             if (numbers != null)
                 GUI.DrawTexture(Grid(300f, 169f, 14f, 6f, g, ox), numbers, ScaleMode.StretchToFill, true);
 
-            // ---- FC / AC / autoplay badge (bottom right of the score window)
-            if (s.Autoplay)
-            {
-                var fc = Skin != null ? Skin.FcBadge(2) : null;
-                if (fc != null)
-                    GUI.DrawTexture(Grid(311f, 32f, 7f, 13f, g, ox), fc, ScaleMode.StretchToFill, true);
-            }
-
             GUI.color = new Color(1f, 1f, 1f, ui);
+        }
+
+        void DrawAutoplay(in HudState s)
+        {
+            if (!s.Autoplay) return;
+            // cc_Draw_64 draws this indicator outside the mod_uialpha-gated HUD body.
+            float g = Screen.height / 180f;
+            float ox = (Screen.width - 320f * g) * 0.5f;
+            var fc = Skin != null ? Skin.FcBadge(2) : null;
+            if (fc == null) return;
+            float alpha = AutoplayIndicatorAlpha(in s);
+            if (alpha <= 0f) return;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            GUI.DrawTexture(Grid(311f, 32f, 7f, 13f, g, ox), fc,
+                ScaleMode.StretchToFill, true);
+            GUI.color = Color.white;
         }
 
         /// <summary>
