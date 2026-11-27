@@ -35,12 +35,11 @@ namespace InfinityCreating.View
             revealSelectedNext = true;
         }
 
-        public void Draw(IReadOnlyList<SongEntry> songs, int selectedSongIndex, int selectedDifficultyIndex,
+        public void Draw(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, int selectedSongIndex, int selectedDifficultyIndex,
             SkinProvider skin, string externalError, Action<int> selectSong, Action<int> selectDifficulty,
             Action play, Action back, Action settings, Action refreshLibrary)
         {
-            ui.Begin();
-            ui.Backdrop();
+            ui.Begin(atmosphere);
             errorMessage = externalError ?? string.Empty;
 
             var backRect = ui.At(120, 66, 150, 58);
@@ -70,7 +69,7 @@ namespace InfinityCreating.View
 
             var jacketRect = ui.At(1020, 226, 330, 330);
             var detailPanel = ui.At(990, 190, 810, 760);
-            ui.PanelRect(detailPanel, new Color(0.05f, 0.065f, 0.09f, 0.95f), ModernUi.Line);
+            ui.PanelRect(detailPanel, ModernUi.MenuPanel, ModernUi.Line);
 
             DrawSearchAndFilters();
             List<SongEntry> filtered = query.Apply(songs);
@@ -81,7 +80,7 @@ namespace InfinityCreating.View
                 revealSelectedNext = false;
             }
 
-            DrawSongList(songs, filtered, selectedSongIndex, skin, selectSong);
+            DrawSongList(atmosphere, songs, filtered, selectedSongIndex, skin, selectSong);
             if (filtered.Count == 0)
             {
                 DrawNoResults();
@@ -133,7 +132,7 @@ namespace InfinityCreating.View
         void DrawSearchAndFilters()
         {
             var panel = ui.At(120, 190, 810, 760);
-            ui.PanelRect(panel, new Color(0.05f, 0.065f, 0.09f, 0.95f), ModernUi.Line);
+            ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
 
             var searchRect = ui.At(148, 218, 510, 58);
             ui.PanelRect(searchRect, ModernUi.PanelRaised, focus == FocusZone.Search ? ModernUi.Cyan : ModernUi.Line,
@@ -169,7 +168,7 @@ namespace InfinityCreating.View
             ui.Label("难度筛选", ui.At(148, 294, 150, 28), 15f, ModernUi.TextDim);
         }
 
-        void DrawSongList(IReadOnlyList<SongEntry> songs, List<SongEntry> filtered, int selectedSongIndex,
+        void DrawSongList(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, List<SongEntry> filtered, int selectedSongIndex,
             SkinProvider skin, Action<int> selectSong)
         {
             DrawFilterChips(songs);
@@ -192,9 +191,7 @@ namespace InfinityCreating.View
                 bool selected = song.FolderRel == (songs.Count > selectedSongIndex && selectedSongIndex >= 0
                     ? songs[selectedSongIndex].FolderRel : string.Empty);
                 bool hover = rect.Contains(Event.current.mousePosition);
-                ui.PanelRect(rect, selected ? new Color(0.11f, 0.17f, 0.23f, 0.98f)
-                                           : (hover ? ModernUi.PanelRaised : ModernUi.Panel),
-                    selected ? ModernUi.Cyan : ModernUi.Line, selected ? 2f : 1f);
+                atmosphere.DrawGlass(rect, selected || hover, true, selected);
                 bool rowClicked = GUI.Button(rect, GUIContent.none, GUIStyle.none);
                 if (rowClicked)
                 {

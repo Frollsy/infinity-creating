@@ -17,6 +17,9 @@ namespace InfinityCreating.App
         double baseMs;
         double pausedMs;
         bool running;
+        double smoothedMs;
+        double lastRawAudioMs;
+        bool smoothingInitialized;
 
         public AudioClock(Func<double> dspSeconds)
         {
@@ -31,7 +34,15 @@ namespace InfinityCreating.App
             get
             {
                 if (!running) return pausedMs;
-                return AudioDriven ? baseMs + (dspSeconds() - originDsp) * 1000.0 : baseMs;
+                if (!AudioDriven) return baseMs;
+                double raw = RawAudioMs;
+                if (!smoothingInitialized)
+                {
+                    smoothingInitialized = true;
+                    smoothedMs = raw;
+                    lastRawAudioMs = raw;
+                }
+                return smoothedMs;
             }
         }
 
@@ -43,6 +54,7 @@ namespace InfinityCreating.App
             pausedMs = startMs;
             originDsp = dspSeconds();
             running = true;
+            smoothingInitialized = false;
         }
 
         public void Pause()
@@ -50,6 +62,7 @@ namespace InfinityCreating.App
             if (!running) return;
             pausedMs = NowMs;
             running = false;
+            smoothingInitialized = false;
         }
 
         public void Resume()
@@ -58,6 +71,7 @@ namespace InfinityCreating.App
             baseMs = pausedMs;
             originDsp = dspSeconds();
             running = true;
+            smoothingInitialized = false;
         }
 
         public void Seek(double ms)
@@ -65,6 +79,7 @@ namespace InfinityCreating.App
             baseMs = ms;
             pausedMs = ms;
             originDsp = dspSeconds();
+            smoothingInitialized = false;
         }
 
         /// <summary>
@@ -73,12 +88,45 @@ namespace InfinityCreating.App
         /// </summary>
         public void Rebase(double ms) => Seek(ms);
 
-        /// <summary>Only used when <see cref="AudioDriven"/> is false.</summary>
+        /// <summary>
+        /// Advances the continuous visual clock. Unity's dspTime commonly updates once per
+        /// audio buffer (for example 1024 samples = 21.33ms at 48kHz); exposing that directly
+        /// makes notes hold for several frames and then jump. The smoothed clock advances by
+        /// frame delta and only applies a bounded correction when the audio sample changes.
+        /// </summary>
         public void Advance(double deltaMs)
         {
-            if (!running || AudioDriven) return;
-            baseMs += deltaMs;
-            pausedMs = baseMs;
+            if (!running || !double.IsFinite(deltaMs)) return;
+            if (!AudioDriven)
+            {
+                baseMs += deltaMs;
+                pausedMs = baseMs;
+                return;
+            }
+
+            double raw = RawAudioMs;
+            if (!smoothingInitialized)
+            {
+                smoothingInitialized = true;
+                smoothedMs = raw;
+                lastRawAudioMs = raw;
+                pausedMs = smoothedMs;
+                return;
+            }
+
+            smoothedMs += Math.Clamp(deltaMs, 0.0, 250.0);
+            if (raw > lastRawAudioMs + 0.0001)
+            {
+                double error = raw - smoothedMs;
+                if (Math.Abs(error) > 80.0)
+                    smoothedMs = raw;
+                else
+                    smoothedMs += Math.Clamp(error, -0.25, 0.25);
+                lastRawAudioMs = raw;
+            }
+            pausedMs = smoothedMs;
         }
+
+        double RawAudioMs => baseMs + (dspSeconds() - originDsp) * 1000.0;
     }
 }

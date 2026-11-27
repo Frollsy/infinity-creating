@@ -14,9 +14,13 @@ namespace InfinityCreating.View
         public const float DesignWidth = 1920f;
         public const float DesignHeight = 1080f;
 
+        // Scoped by Game.OnGUI so animation and hit rectangles use the same coordinates.
+        internal static float PageOffsetX;
+
         public static readonly Color Background = new Color32(0x0B, 0x0E, 0x14, 0xFF);
         public static readonly Color Panel = new Color32(0x13, 0x18, 0x22, 0xFF);
         public static readonly Color PanelRaised = new Color32(0x19, 0x20, 0x2C, 0xFF);
+        public static readonly Color MenuPanel = new Color(0.035f, 0.04f, 0.05f, 0.84f);
         public static readonly Color Line = new Color32(0x2B, 0x35, 0x45, 0xFF);
         public static readonly Color Cyan = new Color32(0x78, 0xD7, 0xFF, 0xFF);
         public static readonly Color Magenta = new Color32(0xFF, 0x58, 0xA8, 0xFF);
@@ -27,13 +31,15 @@ namespace InfinityCreating.View
         readonly Dictionary<string, GUIStyle> styles = new Dictionary<string, GUIStyle>();
         Font regularFont;
         Font boldFont;
+        MenuAtmosphere atmosphere;
 
         public float Scale { get; private set; } = 1f;
         public float OriginX { get; private set; }
         public float OriginY { get; private set; }
 
-        public void Begin()
+        public void Begin(MenuAtmosphere menuAtmosphere = null)
         {
+            atmosphere = menuAtmosphere;
             Scale = Mathf.Max(0.01f, Mathf.Min(Screen.width / DesignWidth, Screen.height / DesignHeight));
             OriginX = (Screen.width - DesignWidth * Scale) * 0.5f;
             OriginY = (Screen.height - DesignHeight * Scale) * 0.5f;
@@ -42,7 +48,8 @@ namespace InfinityCreating.View
 
         public Rect At(float x, float y, float width, float height)
         {
-            return new Rect(OriginX + x * Scale, OriginY + y * Scale, width * Scale, height * Scale);
+            return new Rect(OriginX + x * Scale + PageOffsetX, OriginY + y * Scale,
+                width * Scale, height * Scale);
         }
 
         public int Px(float value) => Mathf.RoundToInt(value * Scale);
@@ -109,6 +116,17 @@ namespace InfinityCreating.View
         {
             Event ev = Event.current;
             bool hover = enabled && rect.Contains(ev.mousePosition);
+            if (atmosphere != null)
+            {
+                var visual = rect;
+                if (hover) visual = new Rect(rect.x - rect.width * 0.0125f, rect.y - rect.height * 0.0125f,
+                    rect.width * 1.025f, rect.height * 1.025f);
+                atmosphere.DrawGlass(visual, focused || hover, enabled, primary);
+                Label(text, visual, size, enabled ? (hover ? Cyan : Text) : TextDim,
+                    primary, TextAnchor.MiddleCenter);
+                return GUI.Button(rect, GUIContent.none, GUIStyle.none) && enabled;
+            }
+
             Color fill = primary ? new Color(Cyan.r * 0.20f, Cyan.g * 0.25f, Cyan.b * 0.31f, 0.95f)
                                  : (hover ? PanelRaised : Panel);
             if (!enabled) fill = new Color(0.07f, 0.08f, 0.11f, 0.8f);

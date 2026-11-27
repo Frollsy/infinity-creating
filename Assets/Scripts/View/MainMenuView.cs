@@ -6,13 +6,13 @@ namespace InfinityCreating.View
     public sealed class MainMenuView
     {
         readonly ModernUi ui = new ModernUi();
+        readonly float[] hoverScale = { 1f, 1f, 1f, 1f };
         int focus;
 
-        public void Draw(SongEntry lastPlayed, string difficulty, SkinProvider skin, bool hasLast,
+        public void Draw(MenuAtmosphere atmosphere, SongEntry lastPlayed, string difficulty, SkinProvider skin, bool hasLast,
             string error, Action continueAction, Action songSelectAction, Action settingsAction, Action exitAction)
         {
             ui.Begin();
-            ui.Backdrop();
 
             ui.Label("INFINITY / CREATING", ui.At(118, 72, 1100, 82), 54f, ModernUi.Text, true);
             ui.Label("VIVID STASIS 自定义谱面播放器", ui.At(124, 156, 900, 40), 22f, ModernUi.TextDim);
@@ -21,8 +21,9 @@ namespace InfinityCreating.View
 
             ui.Label("上次游玩", ui.At(120, 246, 300, 34), 19f, ModernUi.Cyan, true);
             var card = ui.At(120, 294, 980, 470);
-            ui.PanelRect(card, new Color(0.055f, 0.07f, 0.095f, 0.94f), ModernUi.Line);
-            Color side = ModernUi.Magenta;
+            ui.PanelRect(card, ModernUi.MenuPanel,
+                new Color(1f, 1f, 1f, 0.15f));
+            Color side = Color.white;
             GUI.color = side;
             GUI.DrawTexture(ui.At(120, 294, 5, 470), Texture2D.whiteTexture);
             GUI.color = Color.white;
@@ -60,8 +61,20 @@ namespace InfinityCreating.View
                 if (rect.Contains(Event.current.mousePosition) &&
                     (Event.current.type == EventType.MouseMove || Event.current.type == EventType.MouseDown))
                     focus = i;
-                bool focused = focus == i;
-                if (ui.Button(rect, labels[i], focused, i == 0 && enabled[i], enabled[i], i == 0 ? 28f : 25f))
+                bool hovered = enabled[i] && rect.Contains(Event.current.mousePosition);
+                float target = hovered ? 1.035f : 1f;
+                if (Event.current.type == EventType.Repaint)
+                    hoverScale[i] = Mathf.MoveTowards(hoverScale[i], target,
+                        Time.unscaledDeltaTime * 0.22f);
+                float scale = hoverScale[i];
+                var visual = new Rect(rect.center.x - rect.width * scale * 0.5f,
+                    rect.center.y - rect.height * scale * 0.5f,
+                    rect.width * scale, rect.height * scale);
+                atmosphere.DrawGlass(visual, focus == i, enabled[i]);
+                ui.Label(labels[i], visual, i == 0 ? 28f : 25f,
+                    enabled[i] ? Color.white : new Color(1f, 1f, 1f, 0.35f),
+                    i == 0, TextAnchor.MiddleCenter);
+                if (GUI.Button(rect, GUIContent.none, GUIStyle.none) && enabled[i])
                 {
                     Activate(i, enabled, continueAction, songSelectAction, settingsAction, exitAction);
                     Event.current.Use();

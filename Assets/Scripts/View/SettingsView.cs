@@ -41,10 +41,9 @@ namespace InfinityCreating.View
         static readonly string[] SectionNames = { "游玩", "键位", "音频", "显示" };
         static readonly string[] BackgroundParticleNames = { "不显示", "强（默认）", "中", "弱" };
 
-        public SettingsResult Draw(App.AppSettings current, IReadOnlyList<Vector2Int> resolutions)
+        public SettingsResult Draw(MenuAtmosphere atmosphere, App.AppSettings current, IReadOnlyList<Vector2Int> resolutions)
         {
-            ui.Begin();
-            ui.Backdrop();
+            ui.Begin(atmosphere);
 
             var result = new SettingsResult { Settings = current.Clone() };
             result.Settings.Clamp();
@@ -73,7 +72,7 @@ namespace InfinityCreating.View
         void DrawNavigation(App.AppSettings settings)
         {
             var panel = ui.At(120, 220, 320, 730);
-            ui.PanelRect(panel, new Color(0.055f, 0.07f, 0.095f, 0.94f), ModernUi.Line);
+            ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
             ui.Label("分类", ui.At(154, 252, 220, 34), 17f, ModernUi.TextDim, true);
             for (int i = 0; i < SectionNames.Length; i++)
             {
@@ -102,7 +101,7 @@ namespace InfinityCreating.View
         void DrawContent(SettingsResult result, IReadOnlyList<Vector2Int> resolutions)
         {
             var panel = ui.At(480, 220, 1320, 730);
-            ui.PanelRect(panel, new Color(0.065f, 0.08f, 0.11f, 0.94f), ModernUi.Line);
+            ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
             ui.Label(SectionNames[(int)section], ui.At(526, 258, 500, 52), 31f, ModernUi.Text, true);
             ui.Label(SectionDescription(), ui.At(528, 310, 1080, 34), 17f, ModernUi.TextDim);
 
@@ -531,7 +530,7 @@ namespace InfinityCreating.View
 
         void DrawRowBackground(Rect row, bool focused)
         {
-            ui.PanelRect(row, focused ? new Color(0.10f, 0.14f, 0.19f, 0.96f) : ModernUi.Panel,
+            ui.PanelRect(row, focused ? new Color(0.10f, 0.14f, 0.19f, 0.78f) : ModernUi.MenuPanel,
                 focused ? ModernUi.Cyan : ModernUi.Line, focused ? 2f : 1f);
         }
 

@@ -32,6 +32,8 @@ namespace InfinityCreating.App
 
         /// <summary>Raised after a chart has been loaded and the clock restarted (audio hooks in here).</summary>
         public event Action<SongEntry, string> ChartStarted;
+        /// <summary>Raised after jumpto_beat has moved the clock; the audio layer seeks to the same ms.</summary>
+        public event Action<double> PlaybackJumped;
 
         public AppController(string chartsRoot, ITimeSource clock = null)
         {
@@ -64,6 +66,7 @@ namespace InfinityCreating.App
         public VscChart Chart { get; private set; }
         public VsmTimeline Vsm { get; private set; }
         public VspCatalog Vsp { get; private set; }
+        public TextCatalog Text { get; private set; }
         public BackgroundJacketCatalog JacketCatalog { get; private set; }
         public Play.PlaySession Session { get; private set; }
         /// <summary>Effective playback/results end: the later of the chart and loaded music.</summary>
@@ -114,6 +117,12 @@ namespace InfinityCreating.App
 
         /// <summary>Time of the last note event (used to decide when the chart is over).</summary>
         public double LastNoteMs { get; private set; }
+        public double LastPlaybackJumpMs { get; private set; } = double.NaN;
+        public bool MusicControlEnabled { get; private set; } = true;
+        public bool SkinChangeEnabled { get; private set; }
+        public bool DistortBackgroundEnabled { get; private set; } = true;
+        public bool JacketGlowEnabled { get; private set; }
+        public bool NewTrapezoidCalculation { get; private set; }
         public string LastError { get; private set; }
         public AppState SettingsReturnState => settingsReturnState;
         public string LibraryRefreshMessage { get; private set; }
@@ -138,7 +147,21 @@ namespace InfinityCreating.App
             if (!string.IsNullOrEmpty(preferSong))
             {
                 int i = songs.FindIndex(s => s.FolderRel.Equals(preferSong, StringComparison.OrdinalIgnoreCase));
+                if (i < 0 && !string.IsNullOrEmpty(preferDifficulty))
+                {
+                    int slash = preferSong.LastIndexOf('/');
+                    if (slash > 0 && preferSong.Substring(slash + 1)
+                            .Equals(preferDifficulty, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string folder = preferSong.Substring(0, slash);
+                        i = songs.FindIndex(s =>
+                            s.FolderRel.Equals(folder, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
                 if (i >= 0) songIndex = i;
+                else
+                    Log?.Invoke($"[Infinity/Creating] requested song not found: {preferSong}; "
+                        + $"using {CurrentSong?.FolderRel}");
             }
             if (!string.IsNullOrEmpty(preferDifficulty))
             {
@@ -188,7 +211,13 @@ namespace InfinityCreating.App
                 var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
                 var vsp = VspCatalog.LoadForChart(chartPath);
                 vsp.AddTimelineDiagnostics(vsm);
+                var text = TextCatalog.Load(chartPath, diff);
                 var jackets = BackgroundJacketCatalog.Load(song, diff);
+                bool musicControlEnabled = ReadGimmickFlag(chartPath, diff, "ENABLE_MUSIC_CONTROL", true);
+                bool skinChangeEnabled = ReadGimmickFlag(chartPath, diff, "ENABLE_SKIN_CHANGE", false);
+                bool distortBackgroundEnabled = ReadGimmickFlag(chartPath, diff, "ENABLE_DISTORT_BG", true);
+                bool jacketGlowEnabled = ReadGimmickFlag(chartPath, diff, "JACKET_GLOW", false);
+                bool newTrapezoidCalculation = ReadGimmickFlag(chartPath, diff, "NEW_PRTRX_CALCULATION", false);
 
                 double maxT = 0;
                 foreach (var e in chart.Events)
@@ -205,11 +234,18 @@ namespace InfinityCreating.App
                 Chart = chart;
                 Vsm = vsm;
                 Vsp = vsp;
+                Text = text;
                 JacketCatalog = jackets;
                 Session = session;
                 ChartEndMs = maxT;
                 MusicEndMs = 0;
                 LastNoteMs = maxT;
+                LastPlaybackJumpMs = double.NaN;
+                MusicControlEnabled = musicControlEnabled;
+                SkinChangeEnabled = skinChangeEnabled;
+                DistortBackgroundEnabled = distortBackgroundEnabled;
+                JacketGlowEnabled = jacketGlowEnabled;
+                NewTrapezoidCalculation = newTrapezoidCalculation;
                 LastError = null;
 
                 // Original start position (cc_Create_0:109): always a pre-roll, with another
@@ -223,11 +259,13 @@ namespace InfinityCreating.App
                 JudgedThisFrame = false;
                 State = AppState.Play;
 
-                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} vspImages={Vsp.Images.Count} jacketMode={JacketCatalog.Mode}");
+                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} vspImages={Vsp.Images.Count} textFiles={Text.LoadedFiles} textTracks={Text.Tracks.Count} jacketMode={JacketCatalog.Mode}");
                 foreach (string warning in Vsm.CompatibilityWarnings)
                     Log?.Invoke("[Infinity/Creating] VSM compatibility: " + warning);
                 foreach (string warning in Vsp.CompatibilityWarnings)
                     Log?.Invoke("[Infinity/Creating] VSP compatibility: " + warning);
+                foreach (string warning in Text.Warnings)
+                    Log?.Invoke("[Infinity/Creating] text warning: " + warning);
                 ChartStarted?.Invoke(song, diff);
                 return true;
             }
@@ -413,7 +451,22 @@ namespace InfinityCreating.App
 
             if (clock.IsRunning)
             {
+                double previousMs = clock.NowMs;
                 clock.Advance(deltaMs);
+                double currentMs = clock.NowMs;
+                if (MusicControlEnabled &&
+                    Play.JumptoBeatGimmick.TryFindCrossing(
+                        Vsm, previousMs, currentMs, out var jump))
+                {
+                    clock.Seek(jump.TargetMs);
+                    Session.SeekForDebug(jump.TargetMs - TimingOffsetMs);
+                    LastPlaybackJumpMs = jump.TargetMs;
+                    LastJudge = -1;
+                    LastJudgeAt = 0.0;
+                    JudgedThisFrame = false;
+                    PlaybackJumped?.Invoke(jump.TargetMs);
+                    return;
+                }
             }
             if (!clock.IsRunning) return;
 
@@ -448,6 +501,28 @@ namespace InfinityCreating.App
                     System.Globalization.CultureInfo.InvariantCulture, out double v) && v > 1)
                 return v;
             return 120;
+        }
+
+        static bool ReadGimmickFlag(string chartPath, string difficulty, string key, bool fallback)
+        {
+            try
+            {
+                string directory = Path.GetDirectoryName(chartPath);
+                if (string.IsNullOrEmpty(directory)) return fallback;
+                string specific = Path.Combine(directory,
+                    (difficulty ?? string.Empty) + "_cgmk_config.json");
+                string global = Path.Combine(directory, "cgmk_config.json");
+                string config = File.Exists(specific)
+                    ? specific
+                    : File.Exists(global) ? global : null;
+                if (config == null) return fallback;
+                string value = ChartLibrary.ReadJsonString(config, key);
+                return bool.TryParse(value, out bool enabled) ? enabled : fallback;
+            }
+            catch
+            {
+                return fallback;
+            }
         }
     }
 }
