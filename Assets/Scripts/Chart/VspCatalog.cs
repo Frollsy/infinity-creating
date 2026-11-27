@@ -363,9 +363,6 @@ namespace InfinityCreating
             foreach (var e in timeline.Events)
             {
                 if (e.Proxy != -1 || !TryImageMod(e.Name, out string kind, out string id)) continue;
-                if (kind == "imgskewx" || kind == "imgskewy")
-                    AddCompatibilityOnce("Image track '" + e.Name
-                        + "' is parsed but imgskewx/imgskewy rendering is intentionally deferred.");
                 if (Find(id) == null) missing.Add(id);
                 seen.Add(e.Name);
             }

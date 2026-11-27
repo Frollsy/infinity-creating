@@ -20,11 +20,18 @@ namespace InfinityCreating.View
         int motionCount;
         bool visible = true;
         bool backgroundOnly;
+        Material shearMaterial;
+        MaterialPropertyBlock shearBlock;
+        bool shearShaderMissing;
+
+        const string ShearShaderName = "InfinityCreating/VspSprite";
+        static readonly int ShearMatrixId = Shader.PropertyToID("_ShearM");
 
         sealed class Entry
         {
             public SpriteRenderer Renderer;
             public Sprite[] Frames;
+            public Material Material;
         }
 
         public GimmickImageView(Transform parent, SkinProvider skinProvider)
@@ -43,6 +50,7 @@ namespace InfinityCreating.View
             skin?.ClearChartImageCache();
             if (catalog == null) return;
             EnsureMotionBuffer(catalog.Images.Count);
+            EnsureShearMaterial();
 
             foreach (var image in catalog.Images)
             {
@@ -78,7 +86,24 @@ namespace InfinityCreating.View
                 renderer.sprite = frames[0];
                 renderer.sortingOrder = RenderPriority.ClampVsp(image.LayerPriority);
                 renderer.enabled = false;
-                entries.Add(image, new Entry { Renderer = renderer, Frames = frames });
+
+                // A per-image material keeps _MainTex bound to this strip, so the shear shader does
+                // not depend on sprite-side texture binding.
+                Material material = null;
+                if (shearMaterial != null)
+                {
+                    material = new Material(shearMaterial) { name = "VspSprite_" + image.Id };
+                    material.mainTexture = texture;
+                    renderer.sharedMaterial = material;
+                    ownedObjects.Add(material);
+                }
+
+                entries.Add(image, new Entry
+                {
+                    Renderer = renderer,
+                    Frames = frames,
+                    Material = material,
+                });
                 ownedObjects.Add(go);
             }
             SetVisible(visible);
@@ -125,12 +150,65 @@ namespace InfinityCreating.View
                 (float)image.X,
                 (float)(180.0 - image.Y),
                 -order * 0.0001f);
-            transform.localRotation = Quaternion.Euler(0f, 0f, (float)-image.Rotation);
-            transform.localScale = new Vector3(
-                (float)(image.Width / Math.Max(1.0, image.FramePixelWidth)),
-                (float)(image.Height / Math.Max(1.0, image.FramePixelHeight)),
-                1f);
+
+            if (entry.Material != null)
+            {
+                // Scale, shear and rotation all live in the shader matrix, which is the only way
+                // to reproduce imgskewx_/imgskewy_ (a Unity TRS transform cannot express shear).
+                transform.localRotation = Quaternion.identity;
+                transform.localScale = Vector3.one;
+                shearBlock ??= new MaterialPropertyBlock();
+                shearBlock.Clear();
+                shearBlock.SetVector(ShearMatrixId, ShearMatrix(image));
+                entry.Renderer.SetPropertyBlock(shearBlock);
+            }
+            else
+            {
+                transform.localRotation = Quaternion.Euler(0f, 0f, (float)-image.Rotation);
+                transform.localScale = new Vector3(
+                    (float)(image.Width / Math.Max(1.0, image.FramePixelWidth)),
+                    (float)(image.Height / Math.Max(1.0, image.FramePixelHeight)),
+                    1f);
+            }
             entry.Renderer.enabled = true;
+        }
+
+        /// <summary>
+        /// Reproduces the world matrix from o_csm_sprite_drawer_Draw_0.gml:
+        ///   x' = fsx*(cos - skewy*sin)*u + fsy*(skewx*cos - sin)*v
+        ///   y' = fsx*(sin + skewy*cos)*u + fsy*(skewx*sin + cos)*v
+        /// which is scale, then shear, then rotation. The GameMaker result is Y-down, so the row
+        /// signs are flipped back into Unity's Y-up space; with zero skew this is rotation by
+        /// -Rotation, matching the plain transform path.
+        /// </summary>
+        static Vector4 ShearMatrix(ImageMotionSnapshot image)
+        {
+            double scaleX = image.Width / Math.Max(1.0, image.FramePixelWidth);
+            double scaleY = image.Height / Math.Max(1.0, image.FramePixelHeight);
+            double radians = image.Rotation * Math.PI / 180.0;
+            double cos = Math.Cos(radians);
+            double sin = Math.Sin(radians);
+            double skewX = image.SkewX;
+            double skewY = image.SkewY;
+            return new Vector4(
+                (float)(scaleX * (cos - skewY * sin)),
+                (float)(-scaleY * (skewX * cos - sin)),
+                (float)(-scaleX * (sin + skewY * cos)),
+                (float)(scaleY * (skewX * sin + cos)));
+        }
+
+        void EnsureShearMaterial()
+        {
+            if (shearMaterial != null || shearShaderMissing) return;
+            var shader = Shader.Find(ShearShaderName);
+            if (shader == null)
+            {
+                shearShaderMissing = true;
+                Debug.LogWarning("[Infinity/Creating] shader " + ShearShaderName
+                    + " missing; imgskewx_/imgskewy_ fall back to a plain transform");
+                return;
+            }
+            shearMaterial = new Material(shader) { name = "VspSprite" };
         }
 
         void ClearRenderers()
