@@ -1,14 +1,15 @@
-using System;
+﻿using System;
 
 namespace InfinityCreating.App
 {
     /// <summary>
     /// Clock driven by the audio device (<c>AudioSettings.dspTime</c>) instead of frame deltas.
     ///
-    /// <para>While a clip is playing the chart time is <c>base + (dsp - origin) * 1000</c>, so the
-    /// playhead follows the sound card and never drifts. <see cref="AudioDriven"/> can be turned off
-    /// for silent charts (or while a clip is still loading), in which case <see cref="Advance"/>
-    /// accumulates frame deltas like <see cref="SongClock"/>.</para>
+    /// <para>While a clip is playing the chart time is
+    /// <c>base + (dsp - origin) * 1000 * speed</c>, so the playhead follows the sound card and
+    /// never drifts. <see cref="AudioDriven"/> can be turned off for silent charts (or while a
+    /// clip is still loading), in which case <see cref="Advance"/> accumulates frame deltas like
+    /// <see cref="SongClock"/>. <see cref="Speed"/> carries the custom gimmick <c>playspeed</c>.</para>
     /// </summary>
     public sealed class AudioClock : ITimeSource
     {
@@ -20,6 +21,7 @@ namespace InfinityCreating.App
         double smoothedMs;
         double lastRawAudioMs;
         bool smoothingInitialized;
+        double speed = 1.0;
 
         public AudioClock(Func<double> dspSeconds)
         {
@@ -47,6 +49,24 @@ namespace InfinityCreating.App
         }
 
         public bool IsRunning => running;
+
+        /// <summary>Chart-time multiplier; see <see cref="InfinityCreating.Play.PlaySpeedGimmick"/>.</summary>
+        public double Speed => speed;
+
+        /// <summary>
+        /// Re-anchors the clock on the current position and changes the multiplier, so the playhead
+        /// does not jump when a <c>playspeed</c> event fires.
+        /// </summary>
+        public void SetSpeed(double value)
+        {
+            if (!double.IsFinite(value) || value <= 0.0) return;
+            double now = NowMs;
+            speed = value;
+            baseMs = now;
+            pausedMs = now;
+            originDsp = dspSeconds();
+            smoothingInitialized = false;
+        }
 
         public void Start(double startMs)
         {
@@ -99,7 +119,7 @@ namespace InfinityCreating.App
             if (!running || !double.IsFinite(deltaMs)) return;
             if (!AudioDriven)
             {
-                baseMs += deltaMs;
+                baseMs += deltaMs * speed;
                 pausedMs = baseMs;
                 return;
             }
@@ -114,7 +134,7 @@ namespace InfinityCreating.App
                 return;
             }
 
-            smoothedMs += Math.Clamp(deltaMs, 0.0, 250.0);
+            smoothedMs += Math.Clamp(deltaMs, 0.0, 250.0) * speed;
             if (raw > lastRawAudioMs + 0.0001)
             {
                 double error = raw - smoothedMs;
@@ -127,6 +147,6 @@ namespace InfinityCreating.App
             pausedMs = smoothedMs;
         }
 
-        double RawAudioMs => baseMs + (dspSeconds() - originDsp) * 1000.0;
+        double RawAudioMs => baseMs + (dspSeconds() - originDsp) * 1000.0 * speed;
     }
 }

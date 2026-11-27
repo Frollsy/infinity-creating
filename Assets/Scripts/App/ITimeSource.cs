@@ -25,5 +25,18 @@ namespace InfinityCreating.App
         /// <see cref="NowMs"/> from the audio device instead.
         /// </summary>
         void Advance(double deltaMs);
+
+        /// <summary>
+        /// Chart-time multiplier used by the Custom Gimmicks <c>playspeed</c> gmk. 1 is normal
+        /// playback. The audio layer matches this value with its pitch, so sound and playhead stay
+        /// together while the multiplier is not 1.
+        /// </summary>
+        double Speed { get; }
+
+        /// <summary>
+        /// Changes <see cref="Speed"/> without moving the playhead. Implementations re-anchor so
+        /// <see cref="NowMs"/> is continuous across the change.
+        /// </summary>
+        void SetSpeed(double value);
     }
 }

@@ -28,6 +28,16 @@ namespace InfinityCreating.Audio
             source.volume = Mathf.Clamp01(volume);
         }
 
+        /// <summary>
+        /// Matches the clip pitch to the chart speed set by the <c>playspeed</c> gmk. Chart time and
+        /// clip position advance at the same rate, so <see cref="PlayFrom"/> keeps working unchanged.
+        /// </summary>
+        public void SetSpeed(float speed)
+        {
+            source.pitch = Mathf.Clamp(speed,
+                (float)Play.PlaySpeedGimmick.MinSpeed, (float)Play.PlaySpeedGimmick.MaxSpeed);
+        }
+
         public TrackPlayer(GameObject host)
         {
             source = host.AddComponent<AudioSource>();

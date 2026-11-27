@@ -175,6 +175,7 @@ namespace InfinityCreating
             app = new App.AppController(chartsRoot, audioClock) { Log = Debug.Log };
             app.ChartStarted += OnChartStarted;
             app.PlaybackJumped += OnPlaybackJumped;
+            app.PlaybackSpeedChanged += OnPlaybackSpeedChanged;
             Debug.Log($"[Infinity/Creating] charts root = {chartsRoot}  songs = {app.Songs.Count}  skin = {skinMode}");
         }
 
@@ -806,6 +807,17 @@ namespace InfinityCreating
         }
 
         /// <summary>
+        /// playspeed changed the chart multiplier; the clip pitch follows so the sound stays locked
+        /// to the playhead. The clock was already re-anchored by the controller.
+        /// </summary>
+        void OnPlaybackSpeedChanged(double speed)
+        {
+            track.SetSpeed((float)speed);
+            Debug.Log($"[Infinity/Creating] playspeed x{speed:F2} "
+                + $"audio={track.PositionMs:F1}ms playhead={app.NowMs:F1}ms");
+        }
+
+        /// <summary>
         /// Loads the chart's music.ogg and hands the playhead over to the audio device once it is
         /// ready. The clock stays frozen until then, so the chart and the sound start together.
         /// </summary>
@@ -843,6 +855,7 @@ namespace InfinityCreating
             track.SetVolume(settings.MusicVolume / 100f);
             app.SetMusicDurationMs(track.LengthMs);
             audioClock.AudioDriven = track.HasClip;
+            track.SetSpeed((float)app.MusicSpeed);
             track.PlayFrom(app.NowMs);
             audioClock.Rebase(app.NowMs);
             driftStep = 0;

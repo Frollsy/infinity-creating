@@ -34,6 +34,8 @@ namespace InfinityCreating.App
         public event Action<SongEntry, string> ChartStarted;
         /// <summary>Raised after jumpto_beat has moved the clock; the audio layer seeks to the same ms.</summary>
         public event Action<double> PlaybackJumped;
+        /// <summary>Raised after playspeed has changed <see cref="MusicSpeed"/>; the audio layer sets its pitch.</summary>
+        public event Action<double> PlaybackSpeedChanged;
 
         public AppController(string chartsRoot, ITimeSource clock = null)
         {
@@ -118,6 +120,12 @@ namespace InfinityCreating.App
         /// <summary>Time of the last note event (used to decide when the chart is over).</summary>
         public double LastNoteMs { get; private set; }
         public double LastPlaybackJumpMs { get; private set; } = double.NaN;
+
+        /// <summary>
+        /// Current song speed set by the <c>playspeed</c> gmk. Multiplies chart time and the audio
+        /// pitch together; 1 is normal playback and it resets on every chart load.
+        /// </summary>
+        public double MusicSpeed { get; private set; } = 1.0;
         public bool MusicControlEnabled { get; private set; } = true;
         public bool SkinChangeEnabled { get; private set; }
         public bool DistortBackgroundEnabled { get; private set; } = true;
@@ -254,6 +262,9 @@ namespace InfinityCreating.App
                 double startSec = Math.Min(firstNoteMs / 1000.0 - 1.5, 0.0) - countInSeconds;
                 ChartStartMs = startSec * 1000.0;
                 clock.Start(ChartStartMs);
+                // playspeed is scoped to one chart run; a reload must start from normal speed.
+                MusicSpeed = 1.0;
+                clock.SetSpeed(1.0);
                 LastJudge = -1;
                 LastJudgeAt = 0;
                 JudgedThisFrame = false;
@@ -454,6 +465,16 @@ namespace InfinityCreating.App
                 double previousMs = clock.NowMs;
                 clock.Advance(deltaMs);
                 double currentMs = clock.NowMs;
+
+                // playspeed fires as a callback; every event crossed in this frame composes.
+                if (MusicControlEnabled &&
+                    Play.PlaySpeedGimmick.TryFindCrossings(
+                        Vsm, previousMs, currentMs, out double speedFactor, out int speedLine))
+                {
+                    ApplyMusicSpeed(MusicSpeed * speedFactor, speedLine);
+                    currentMs = clock.NowMs;
+                }
+
                 if (MusicControlEnabled &&
                     Play.JumptoBeatGimmick.TryFindCrossing(
                         Vsm, previousMs, currentMs, out var jump))
@@ -489,8 +510,23 @@ namespace InfinityCreating.App
                 clock.Pause();
         }
 
-        public bool IsComplete => Session != null && JudgedCount >= Session.NoteCount;
+        /// <summary>
+        /// Applies a new song speed to the clock and tells the audio layer to match its pitch.
+        /// Out-of-range values are clamped so the playhead and the sound cannot separate.
+        /// </summary>
+        void ApplyMusicSpeed(double value, int sourceLine)
+        {
+            if (!double.IsFinite(value) || value <= 0.0) return;
+            double clamped = Play.PlaySpeedGimmick.ClampSpeed(value);
+            MusicSpeed = clamped;
+            clock.SetSpeed(clamped);
+            PlaybackSpeedChanged?.Invoke(clamped);
+            if (Math.Abs(clamped - value) > 1e-9)
+                Log?.Invoke($"[Infinity/Creating] playspeed clamped {value:F3} -> {clamped:F3} "
+                    + $"(line {sourceLine})");
+        }
 
+        public bool IsComplete => Session != null && JudgedCount >= Session.NoteCount;
         public int JudgedCount => Session == null
             ? 0
             : Session.Acrit + Session.Crit + Session.Great + Session.Good + Session.Miss;

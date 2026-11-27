@@ -3514,6 +3514,8 @@ namespace InfinityCreating.EditorTools
         {
             public double NowMs { get; set; }
             public bool IsRunning => true;
+            public double Speed { get; private set; } = 1.0;
+            public void SetSpeed(double value) { Speed = value; }
             public void Start(double startMs) { NowMs = startMs; }
             public void Pause() { }
             public void Resume() { }
