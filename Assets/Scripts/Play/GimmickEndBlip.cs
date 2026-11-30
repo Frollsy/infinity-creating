@@ -33,20 +33,6 @@ namespace InfinityCreating.Play
         }
 
         static double LatestStart(VsmTimeline timeline, string name, double timeMs)
-        {
-            var spawn = Latest(timeline, name, timeMs);
-            return spawn == null ? double.NegativeInfinity : spawn.StartMs;
-        }
-
-        static VsmEvent Latest(VsmTimeline timeline, string name, double timeMs)
-        {
-            var plain = timeline.LatestEventAt(name, timeMs);
-            var callback = timeline.LatestEventAt("!" + name, timeMs);
-            return IsLater(callback, plain) ? callback : plain;
-        }
-
-        static bool IsLater(VsmEvent candidate, VsmEvent other)
-            => candidate != null && (other == null || candidate.StartMs > other.StartMs ||
-                (candidate.StartMs == other.StartMs && candidate.Order > other.Order));
+            => timeline.LatestEventAt(name, timeMs)?.StartMs ?? double.NegativeInfinity;
     }
 }

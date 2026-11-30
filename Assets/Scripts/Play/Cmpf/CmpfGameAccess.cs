@@ -30,8 +30,8 @@ namespace InfinityCreating.Play.Cmpf
 
     /// <summary>
     /// Escape hatch for the RISK-level read functions get_game_var_global / get_game_var_instance.
-    /// The port does not implement every vivid/stasis global, so lookup reports failure instead of
-    /// inventing a value.
+    /// False means the original value is unavailable. The provider can supply a typed fallback;
+    /// an undefined fallback lets the host use numeric zero and log the lookup.
     /// </summary>
     public interface ICmpfGameVars
     {

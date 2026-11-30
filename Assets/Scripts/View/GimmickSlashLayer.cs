@@ -88,7 +88,7 @@ namespace InfinityCreating.View
             }
         }
 
-        public void Render(VsmTimeline value, double timeMs)
+        public void Render(VsmTimeline value, double timeMs, bool storedAnyColorSlash = false)
         {
             if (!ReferenceEquals(timeline, value)) SetChart(value);
             if (timeline == null || !double.IsFinite(timeMs))
@@ -111,8 +111,9 @@ namespace InfinityCreating.View
             if (timeMs > previousMs)
             {
                 SpawnCrossedCallbacks(timeMs);
-                SpawnActiveAnyColor(previousMs, timeMs);
+                if (!storedAnyColorSlash) SpawnActiveAnyColor(previousMs, timeMs);
             }
+            if (storedAnyColorSlash) SpawnAnyColor(timeMs, 1, CurrentAnyColor(timeMs));
             previousMs = timeMs;
             UpdateInstances(timeMs);
         }
@@ -145,10 +146,10 @@ namespace InfinityCreating.View
 
         void SpawnActiveAnyColor(double previous, double current)
         {
-            bool active = timeline.HasActiveEventAt("slash_anycol", current);
-            bool crossed = timeline.HasEventStartBetween("slash_anycol", previous, current);
+            bool active = timeline.HasActiveEventAt(SlashGimmick.AnyColorFlag, current);
+            bool crossed = timeline.HasEventStartBetween(SlashGimmick.AnyColorFlag, previous, current);
             if (!active && !crossed) return;
-            if (Play.ModRead.At(Mods, timeline, "slash_anycol", current, 0.0) <= 0.0) return;
+            if (Play.ModRead.At(Mods, timeline, SlashGimmick.AnyColorFlag, current, 0.0) <= 0.0) return;
             SpawnAnyColor(current, 1, CurrentAnyColor(current));
         }
 

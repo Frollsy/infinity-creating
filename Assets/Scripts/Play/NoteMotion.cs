@@ -146,6 +146,213 @@ namespace InfinityCreating.Play
         internal readonly double[] laneXOffset = new double[NoteMotion.LaneCount];
         internal readonly double[] laneNoteAlpha = new double[NoteMotion.LaneCount];
 
+        // .vsc timinggroup state. Position 0 is the main timeline; GroupIdAt maps a position to the
+        // chart's explicit id, which is what "...groupN" track names use.
+        double[] groupSpeed = Array.Empty<double>();
+        int[] groupIds = Array.Empty<int>();
+        string[] groupSuffix = Array.Empty<string>();
+        double[] groupXOffset = Array.Empty<double>();
+        double[] groupYOffset = Array.Empty<double>();
+        double[] groupXOffsetB = Array.Empty<double>();
+        double[] groupYOffsetB = Array.Empty<double>();
+        double[] groupAlpha = Array.Empty<double>();
+        double[] groupRotation = Array.Empty<double>();
+        double[] groupScroll = Array.Empty<double>();
+        double[] groupVelocity = Array.Empty<double>();
+
+        // Lane x group deltas/factors: index = groupIndex * LaneCount + lane.
+        double[] groupLaneXOffset = Array.Empty<double>();
+        double[] groupLaneYOffset = Array.Empty<double>();
+        double[] groupLaneXOffsetB = Array.Empty<double>();
+        double[] groupLaneYOffsetB = Array.Empty<double>();
+        double[] groupLaneAlpha = Array.Empty<double>();
+        double[] groupLaneScroll = Array.Empty<double>();
+        string[] groupLaneXOffsetName = Array.Empty<string>();
+        string[] groupLaneYOffsetName = Array.Empty<string>();
+        string[] groupLaneXOffsetBName = Array.Empty<string>();
+        string[] groupLaneYOffsetBName = Array.Empty<string>();
+        string[] groupLaneAlphaName = Array.Empty<string>();
+        string[] groupLaneScrollName = Array.Empty<string>();
+        int groupCount;
+
+        /// <summary>At least one group always exists (the main timeline).</summary>
+        public int GroupCount => groupCount <= 0 ? 1 : groupCount;
+
+        public int GroupIdAt(int index)
+            => index >= 0 && index < groupCount ? groupIds[index] : 0;
+
+        int IndexOfGroup(int groupId)
+        {
+            if (groupCount <= 0) return -1;
+            if (groupId == 0) return 0;
+            for (int i = 0; i < groupCount; i++)
+                if (groupIds[i] == groupId) return i;
+            return -1;
+        }
+
+        double GroupValue(double[] values, int groupId, double fallback)
+        {
+            int index = IndexOfGroup(groupId);
+            return index >= 0 && index < values.Length ? values[index] : fallback;
+        }
+
+        public double GroupSpeed(int groupId) => GroupValue(groupSpeed, groupId, 1.0);
+        public double GroupXOffset(int groupId) => GroupValue(groupXOffset, groupId, 0.0);
+        public double GroupYOffset(int groupId) => GroupValue(groupYOffset, groupId, 0.0);
+        public double GroupXOffsetB(int groupId) => GroupValue(groupXOffsetB, groupId, 0.0);
+        public double GroupYOffsetB(int groupId) => GroupValue(groupYOffsetB, groupId, 0.0);
+        public double GroupAlpha(int groupId) => GroupValue(groupAlpha, groupId, 1.0);
+        public double GroupRotation(int groupId) => GroupValue(groupRotation, groupId, 0.0);
+        public double GroupScrollFactor(int groupId) => GroupValue(groupScroll, groupId, 1.0);
+        public double GroupVelocityFactor(int groupId) => GroupValue(groupVelocity, groupId, 1.0);
+
+        double GroupLaneValue(double[] values, int groupId, int lane, double fallback)
+        {
+            int group = IndexOfGroup(groupId);
+            if (group < 0 || lane < 0 || lane >= NoteMotion.LaneCount) return fallback;
+            int index = group * NoteMotion.LaneCount + lane;
+            return index < values.Length ? values[index] : fallback;
+        }
+
+        public double GroupLaneXOffset(int groupId, int lane)
+            => GroupLaneValue(groupLaneXOffset, groupId, lane, 0.0);
+        public double GroupLaneYOffset(int groupId, int lane)
+            => GroupLaneValue(groupLaneYOffset, groupId, lane, 0.0);
+        public double GroupLaneXOffsetB(int groupId, int lane)
+            => GroupLaneValue(groupLaneXOffsetB, groupId, lane, 0.0);
+        public double GroupLaneYOffsetB(int groupId, int lane)
+            => GroupLaneValue(groupLaneYOffsetB, groupId, lane, 0.0);
+        public double GroupLaneAlpha(int groupId, int lane)
+            => GroupLaneValue(groupLaneAlpha, groupId, lane, 1.0);
+        public double GroupLaneScroll(int groupId, int lane)
+            => GroupLaneValue(groupLaneScroll, groupId, lane, 1.0);
+
+        /// <summary>Copies the chart's group table; a null chart clears it back to the main group.</summary>
+        public void SetGroups(VscChart chart)
+        {
+            groupCount = chart?.Groups.Count ?? 0;
+            EnsureGroupArrays(groupCount);
+            for (int i = 0; i < groupCount; i++)
+            {
+                var source = chart.Groups[i];
+                groupIds[i] = source.Id;
+                groupSpeed[i] = source.Speed;
+                groupSuffix[i] = source.Id > 0 ? GroupModSuffix.Suffix(source.Id) : null;
+                ResetGroupValues(i);
+
+                string suffix = groupSuffix[i];
+                for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
+                {
+                    int slot = i * NoteMotion.LaneCount + lane;
+                    if (string.IsNullOrEmpty(suffix))
+                    {
+                        groupLaneXOffsetName[slot] = null;
+                        groupLaneYOffsetName[slot] = null;
+                        groupLaneXOffsetBName[slot] = null;
+                        groupLaneYOffsetBName[slot] = null;
+                        groupLaneAlphaName[slot] = null;
+                        groupLaneScrollName[slot] = null;
+                        continue;
+                    }
+                    groupLaneXOffsetName[slot] = "xoffsetind" + lane + suffix;
+                    groupLaneYOffsetName[slot] = "yoffsetind" + lane + suffix;
+                    groupLaneXOffsetBName[slot] = "xoffsetindb" + lane + suffix;
+                    groupLaneYOffsetBName[slot] = "yoffsetindb" + lane + suffix;
+                    groupLaneAlphaName[slot] = "notealpind" + lane + suffix;
+                    groupLaneScrollName[slot] = "scrollind" + lane + suffix;
+                }
+            }
+        }
+
+        void EnsureGroupArrays(int count)
+        {
+            if (groupSpeed.Length < count) Array.Resize(ref groupSpeed, count);
+            if (groupIds.Length < count) Array.Resize(ref groupIds, count);
+            if (groupSuffix.Length < count) Array.Resize(ref groupSuffix, count);
+            if (groupXOffset.Length < count) Array.Resize(ref groupXOffset, count);
+            if (groupYOffset.Length < count) Array.Resize(ref groupYOffset, count);
+            if (groupXOffsetB.Length < count) Array.Resize(ref groupXOffsetB, count);
+            if (groupYOffsetB.Length < count) Array.Resize(ref groupYOffsetB, count);
+            if (groupAlpha.Length < count) Array.Resize(ref groupAlpha, count);
+            if (groupRotation.Length < count) Array.Resize(ref groupRotation, count);
+            if (groupScroll.Length < count) Array.Resize(ref groupScroll, count);
+            if (groupVelocity.Length < count) Array.Resize(ref groupVelocity, count);
+
+            int laneSlots = count * NoteMotion.LaneCount;
+            if (groupLaneXOffset.Length < laneSlots) Array.Resize(ref groupLaneXOffset, laneSlots);
+            if (groupLaneYOffset.Length < laneSlots) Array.Resize(ref groupLaneYOffset, laneSlots);
+            if (groupLaneXOffsetB.Length < laneSlots) Array.Resize(ref groupLaneXOffsetB, laneSlots);
+            if (groupLaneYOffsetB.Length < laneSlots) Array.Resize(ref groupLaneYOffsetB, laneSlots);
+            if (groupLaneAlpha.Length < laneSlots) Array.Resize(ref groupLaneAlpha, laneSlots);
+            if (groupLaneScroll.Length < laneSlots) Array.Resize(ref groupLaneScroll, laneSlots);
+            if (groupLaneXOffsetName.Length < laneSlots) Array.Resize(ref groupLaneXOffsetName, laneSlots);
+            if (groupLaneYOffsetName.Length < laneSlots) Array.Resize(ref groupLaneYOffsetName, laneSlots);
+            if (groupLaneXOffsetBName.Length < laneSlots) Array.Resize(ref groupLaneXOffsetBName, laneSlots);
+            if (groupLaneYOffsetBName.Length < laneSlots) Array.Resize(ref groupLaneYOffsetBName, laneSlots);
+            if (groupLaneAlphaName.Length < laneSlots) Array.Resize(ref groupLaneAlphaName, laneSlots);
+            if (groupLaneScrollName.Length < laneSlots) Array.Resize(ref groupLaneScrollName, laneSlots);
+        }
+
+        void ResetGroupValues(int index)
+        {
+            groupXOffset[index] = 0.0;
+            groupYOffset[index] = 0.0;
+            groupXOffsetB[index] = 0.0;
+            groupYOffsetB[index] = 0.0;
+            groupAlpha[index] = 1.0;
+            groupRotation[index] = 0.0;
+            groupScroll[index] = 1.0;
+            groupVelocity[index] = 1.0;
+            for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
+                ResetGroupLaneValues(index * NoteMotion.LaneCount + lane);
+        }
+
+        void ResetGroupLaneValues(int index)
+        {
+            groupLaneXOffset[index] = 0.0;
+            groupLaneYOffset[index] = 0.0;
+            groupLaneXOffsetB[index] = 0.0;
+            groupLaneYOffsetB[index] = 0.0;
+            groupLaneAlpha[index] = 1.0;
+            groupLaneScroll[index] = 1.0;
+        }
+
+        /// <summary>Reads every "...groupN" track once per frame (identity when absent).</summary>
+        internal void SampleGroupMods(VsmTimeline timeline, ModValueStore store, double timeMs)
+        {
+            for (int i = 0; i < groupCount; i++)
+            {
+                ResetGroupValues(i);
+                string suffix = groupSuffix[i];
+                if (string.IsNullOrEmpty(suffix)) continue;
+                groupXOffset[i] = ModRead.At(store, timeline, "xoffset" + suffix, timeMs, 0.0);
+                groupYOffset[i] = ModRead.At(store, timeline, "yoffset" + suffix, timeMs, 0.0);
+                groupXOffsetB[i] = ModRead.At(store, timeline, "xoffsetb" + suffix, timeMs, 0.0);
+                groupYOffsetB[i] = ModRead.At(store, timeline, "yoffsetb" + suffix, timeMs, 0.0);
+                groupAlpha[i] = ModRead.At(store, timeline, "notealp" + suffix, timeMs, 1.0);
+                groupRotation[i] = ModRead.At(store, timeline, "noterot" + suffix, timeMs, 0.0);
+                groupScroll[i] = ModRead.At(store, timeline, "scrollspeed" + suffix, timeMs, 1.0);
+                groupVelocity[i] = ModRead.At(store, timeline, "velocity" + suffix, timeMs, 1.0);
+
+                for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
+                {
+                    int slot = i * NoteMotion.LaneCount + lane;
+                    groupLaneXOffset[slot] = ModRead.At(store, timeline,
+                        groupLaneXOffsetName[slot], timeMs, 0.0);
+                    groupLaneYOffset[slot] = ModRead.At(store, timeline,
+                        groupLaneYOffsetName[slot], timeMs, 0.0);
+                    groupLaneXOffsetB[slot] = ModRead.At(store, timeline,
+                        groupLaneXOffsetBName[slot], timeMs, 0.0);
+                    groupLaneYOffsetB[slot] = ModRead.At(store, timeline,
+                        groupLaneYOffsetBName[slot], timeMs, 0.0);
+                    groupLaneAlpha[slot] = ModRead.At(store, timeline,
+                        groupLaneAlphaName[slot], timeMs, 1.0);
+                    groupLaneScroll[slot] = ModRead.At(store, timeline,
+                        groupLaneScrollName[slot], timeMs, 1.0);
+                }
+            }
+        }
+
         public double BeatsPerSecond => Bpm / 60.0;
 
         /// <summary>Original TARGET_Y_POS(): 144 - driven * bps * scrollspeed * velocity * 22.</summary>
@@ -157,40 +364,66 @@ namespace InfinityCreating.Play
         public double LaneBoostTime(int lane) => laneBoostTime[lane];
         public double LaneBoostDistance(int lane) => laneBoostDistance[lane];
         public double LaneXOffset(int lane) => laneXOffset[lane];
-        public double Alpha(int lane) => laneNoteAlpha[lane];
+        public double Alpha(int lane) => Alpha(lane, 0);
 
-        public double ScrollForLane(int lane) => ScrollSpeed * LaneScroll(lane) * Velocity;
+        /// <summary>Note alpha for a lane in a timinggroup (includes "...groupN" notealp).</summary>
+        public double Alpha(int lane, int groupId)
+            => laneNoteAlpha[lane] * GroupAlpha(groupId) * GroupLaneAlpha(groupId, lane);
 
-        public double X(double distance, int lane) =>
-            NoteMotion.XFromValues(Beat, distance, LaneXOffset(lane), BeatMotion);
+        /// <summary>Noterot plus the group's "...groupN" rotation delta.</summary>
+        public double Rotation(int groupId) => NoteRotation + GroupRotation(groupId);
+
+        public double ScrollForLane(int lane) => ScrollForLane(lane, 0);
+
+        /// <summary>Effective scroll for a lane in a timinggroup (group 0 = no change).</summary>
+        public double ScrollForLane(int lane, int groupId)
+            => ScrollSpeed * LaneScroll(lane) * Velocity * GroupSpeed(groupId)
+                * GroupScrollFactor(groupId) * GroupVelocityFactor(groupId)
+                * GroupLaneScroll(groupId, lane);
+
+        public double X(double distance, int lane) => X(distance, lane, 0);
+
+        public double X(double distance, int lane, int groupId) =>
+            NoteMotion.XFromValues(Beat, distance,
+                LaneXOffset(lane) + GroupXOffset(groupId) + GroupXOffsetB(groupId)
+                + GroupLaneXOffset(groupId, lane) + GroupLaneXOffsetB(groupId, lane),
+                BeatMotion);
 
         /// <summary>GameMaker-space Y before the Unity y-axis mirroring.</summary>
-        public double Y(double distance, int lane)
+        public double Y(double distance, int lane) => Y(distance, lane, 0);
+
+        /// <summary>GameMaker-space Y for a note that belongs to a timinggroup.</summary>
+        public double Y(double distance, int lane, int groupId)
         {
-            // The B offset shifts the sampled scroll distance before wave and boost.
-            distance -= laneSecondaryYOffset[lane];
+            // The B offsets shift the sampled scroll distance before wave and boost.
+            distance -= laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
+                + GroupLaneYOffsetB(groupId, lane);
             double y = NoteMotion.YFromScroll(
                 distance,
-                laneYOffset[lane],
+                laneYOffset[lane] + GroupYOffset(groupId) + GroupLaneYOffset(groupId, lane),
                 Driven,
                 BeatsPerSecond,
-                ScrollForLane(lane),
+                ScrollForLane(lane, groupId),
                 Wave);
             return NoteMotion.ApplyBoost(y, distance, LaneBoostTime(lane),
                 LaneBoostDistance(lane), CustomBoost);
         }
 
-        public double FutureDistance(int lane)
+        public double FutureDistance(int lane) => FutureDistance(lane, 0);
+
+        public double FutureDistance(int lane, int groupId)
         {
             return NoteMotion.FutureDistance(
                 0.0,
-                laneYOffset[lane],
+                laneYOffset[lane] + GroupYOffset(groupId) + GroupLaneYOffset(groupId, lane),
                 Driven,
                 BeatsPerSecond,
-                ScrollForLane(lane),
+                ScrollForLane(lane, groupId),
                 Wave,
                 LaneBoostTime(lane),
-                LaneBoostDistance(lane)) + laneSecondaryYOffset[lane];
+                LaneBoostDistance(lane))
+                + laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
+                + GroupLaneYOffsetB(groupId, lane);
         }
     }
 
@@ -211,14 +444,15 @@ namespace InfinityCreating.Play
         static readonly string[] LaneNoteAlphaTracks = BuildLaneTracks("notealpind");
 
         public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs,
-            double noteSpeed, ModValueStore store = null)
-            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed, store);
+            double noteSpeed, ModValueStore store = null, VscChart chart = null)
+            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed, store, chart);
 
         /// <summary>Refills one reusable snapshot; gameplay calls this version once per frame.</summary>
         public static NoteMotionSnapshot SampleInto(NoteMotionSnapshot s, VsmTimeline timeline,
-            double visualTimeMs, double noteSpeed, ModValueStore store = null)
+            double visualTimeMs, double noteSpeed, ModValueStore store = null, VscChart chart = null)
         {
             s ??= new NoteMotionSnapshot();
+            s.SetGroups(chart);
             s.TimeMs = visualTimeMs;
             s.Beat = timeline != null ? timeline.BeatAtTime(visualTimeMs) : visualTimeMs / 500.0;
             s.Bpm = timeline != null ? timeline.BpmAtTime(visualTimeMs) : 240.0;
@@ -260,6 +494,7 @@ namespace InfinityCreating.Play
             }
 
             s.ScrollSpeed = Val("scrollspeed", s.ScrollSpeed);
+            s.SampleGroupMods(timeline, store, visualTimeMs);
             s.Velocity = Val("velocity", 1.0);
             s.Driven = Val("driven", 0.0);
             s.Wave = Val("wave", 0.0);

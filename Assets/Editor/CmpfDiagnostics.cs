@@ -42,10 +42,12 @@ namespace InfinityCreating.EditorTools
             CheckRunner();
             CheckKeyMap();
             CheckChartShiftHandler();
+            CheckChartRandomSlash();
             CheckPermissions();
+            CheckGameVariables();
             Debug.Log("CMPF PASS lexer/arith/strings/flow/arrays/structs/shortcircuit/meta/"
                 + "sections/builtins/errors/host/scheduler/debug/callbacks/input/recolor/skin/runner/"
-                + "keymap/permissions=PASS");
+                + "keymap/permissions/gamevars=PASS");
         }
 
         // ------------------------------------------------------------- helpers
@@ -212,10 +214,22 @@ namespace InfinityCreating.EditorTools
             RequireEqual(Value("::Main::\nvar a = [1, 2, 3];\na[1] += 5;\nvar out = a[1];\n", "out"),
                 7, "array compound assign");
             RequireEqual(Value(
-                "::Main::\nvar a = array_create(3);\narray_push(a, 4);\nvar out = array_length(a);\n",
-                "out"), 4, "array_create and push");
-            RequireEqual(Value("::Main::\nvar a = [3, 1, 2];\narray_sort(a, 1);\nvar out = a[0];\n",
-                "out"), 1, "array_sort ascending");
+                "::Main::\nvar a = array_create(3);\nvar result = array_push(a, 4);\n"
+                + "var out = to_str(result) == \"undefined\" && array_length(a) == 4 && a[3] == 4;\n",
+                "out"), 1, "array_push mutates and returns undefined");
+            RequireEqual(Value(
+                "::Main::\nvar a = [3, 1, 2];\nvar sorted = array_sort(a, 1);\n"
+                + "var out = sorted == a && a[0] == 1 && a[2] == 3;\n",
+                "out"), 1, "array_sort sorts ascending and returns the same array");
+            RequireEqual(Value(
+                "::Main::\nvar a = [2];\nvar inserted = array_insert(a, 1, 0);\n"
+                + "array_insert(a, 3, array_length(a));\n"
+                + "var out = inserted == a && a[0] == 1 && a[2] == 3;\n",
+                "out"), 1, "array_insert accepts both ends and returns the same array");
+            Throws("::Main::\narray_insert([1], 2, -0.1);\n",
+                CmpfException.Index, "array_insert checks the lower bound before conversion");
+            Throws("::Main::\narray_insert([1], 2, 1.1);\n",
+                CmpfException.Index, "array_insert checks the upper bound before conversion");
             RequireEqual(Value("::Main::\nvar a = [1, 2];\nvar out = array_contains(a, 2);\n", "out"),
                 1, "array_contains");
             RequireEqual(Value(
@@ -234,6 +248,11 @@ namespace InfinityCreating.EditorTools
             RequireEqual(Value(
                 "::Main::\nvar s = struct_create();\nstruct_set(s, \"a\", 1);\nvar names = struct_get_names(s);\nvar out = array_length(names);\n",
                 "out"), 1, "struct get names");
+            RequireEqual(Value(
+                "::Main::\nvar s = struct_create();\nstruct_set(s, \"a\", 1);\n"
+                + "var names = struct_get_names(s, \"unused\");\n"
+                + "var out = array_length(names) == 1 && names[0] == \"a\";\n",
+                "out"), 1, "struct_get_names accepts the unused argument");
             RequireEqual(Value(
                 "::Main::\nvar s = struct_create();\nvar t = s;\nstruct_set(t, \"a\", 7);\nvar out = struct_get(s, \"a\");\n",
                 "out"), 7, "struct reference semantics");
@@ -561,19 +580,31 @@ namespace InfinityCreating.EditorTools
             RunScript(host, "::Main::\nshort_msg(\"hello\");\n");
             Require(host.Messages.Count == 1, "short_msg queued a message");
             Require(host.Messages[0].Text == "hello", "short_msg text");
-
+            RequireEqual(host.Messages[0].OffscreenFraction(1150), 0.125, "cubic slide in");
             host.Update(1500);
-            Require(host.Messages.Count == 1, "message still visible inside its lifetime");
-            host.Update(4500);
-            Require(host.Messages.Count == 0, "message expired after the lifetime");
+            RequireEqual(host.Messages[0].OffscreenFraction(1500), 0, "dialog stays at its destination");
+            host.Update(4550);
+            RequireEqual(host.Messages[0].OffscreenFraction(4550), 0.125, "cubic slide out");
+            host.Update(4800);
+            Require(host.Messages.Count == 0, "dialog expired after the slide out");
 
-            // At most four are shown; the oldest is dropped.
-            for (int i = 0; i < 6; i++)
+            // Later messages wait for a slot instead of evicting visible dialogs.
+            RunScript(host, "::Main::\nshort_msg(\"m0\");\n");
+            host.Update(4900);
+            for (int i = 1; i < 6; i++)
                 RunScript(host, "::Main::\nshort_msg(\"m" + i + "\");\n");
             Require(host.Messages.Count == CmpfMessageQueue.MaxMessages,
                 "message window is capped at " + CmpfMessageQueue.MaxMessages);
-            Require(host.Messages[host.Messages.Count - 1].Text == "m5",
-                "newest message is kept");
+            Require(host.Messages[0].Text == "m0", "first visible dialog stays in place");
+            host.Update(8600);
+            Require(host.Messages[0].Text == "m1" && host.Messages[0].Slot == 1,
+                "other dialogs keep their slots");
+            var next = host.Messages[host.Messages.Count - 1];
+            Require(next.Text == "m4" && next.Slot == 0 && next.StartedAtMs == 8600,
+                "first waiting message gets the free slot and starts its own animation");
+            host.Reset();
+            host.Update(13000);
+            Require(host.Messages.Count == 0, "chart reset clears visible and waiting messages");
         }
         // ----------------------------------------------------------- callbacks
 
@@ -645,8 +676,8 @@ namespace InfinityCreating.EditorTools
         sealed class FakeJudge : ICmpfJudge
         {
             public readonly int[] Counts = new int[5];
-            public int LastType = -1, LastCount, LastSlot = -1;
-            public double LastWindow = -1;
+            public readonly PlaySession Session = new PlaySession();
+            public int LastType = -1, LastCount;
             public bool LastEarly;
 
             public double JudgeCount(int type) => Counts[Math.Clamp(type, 0, 4)];
@@ -666,12 +697,9 @@ namespace InfinityCreating.EditorTools
             public double ScoreEx => 3 * Counts[0] + 2 * Counts[1] + Counts[2];
 
             public void SetJudgeWindow(int slot, double milliseconds)
-            {
-                LastSlot = slot;
-                LastWindow = milliseconds;
-            }
+                => Session.SetJudgeWindow(slot, milliseconds);
 
-            public void ResetJudgeWindows() => LastSlot = -2;
+            public void ResetJudgeWindows() => Session.ResetJudgeWindows();
         }
 
         static void CheckInputAndJudge()
@@ -733,11 +761,32 @@ namespace InfinityCreating.EditorTools
                 "add_judge_cnt forwards type, count and side");
             RequireEqual(judge.Counts[1], 6, "add_judge_cnt applied");
 
-            RunScript(host, highRisk + "::Main::\nset_judge_timing(1, 55);\n");
-            Require(judge.LastSlot == 1 && Math.Abs(judge.LastWindow - 55) < 1e-9,
-                "set_judge_timing forwards the window");
+            RunScript(host, highRisk + "::Main::\nset_judge_timing(1.9, 55);\n"
+                + "set_judge_timing(0, 0);\nset_judge_timing(3, -1);\nset_judge_timing(5, 99);\n");
+            RequireEqual(judge.Session.JudgeWindow(0), 0, "set_judge_timing keeps a zero window");
+            RequireEqual(judge.Session.JudgeWindow(1), 55, "set_judge_timing uses an integer index");
+            RequireEqual(judge.Session.JudgeWindow(2), 110, "set_judge_timing only writes its slot");
+            RequireEqual(judge.Session.JudgeWindow(3), -1, "set_judge_timing keeps a negative window");
+            RequireEqual(judge.Session.JudgeWindow(4), 200, "slot 5 does not widen the miss window");
+            ThrowsWith(host.Functions, highRisk + "::Main::\nset_judge_timing(-1, 55);\n",
+                CmpfException.FuncExec, "negative timing array index");
+
+            RunScript(host, highRisk + "::Main::\nset_judge_timing(1, 0);\nset_judge_timing(2, 0);\n"
+                + "set_judge_timing(3, 0);\nset_judge_timing(4, 1);\n");
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 500, Type = 0, Lane = 0 });
+            chart.Events.Add(new VscEvent { Ms = 500, Type = 2, Lane = 1, End = 750 });
+            judge.Session.Build(chart, 120);
+            judge.Session.Autoplay = true;
+            judge.Session.Update(516, null, null);
+            judge.Session.Update(766, null, null);
+            Require(judge.Session.Acrit == judge.Session.NoteCount && judge.Session.Miss == 0,
+                "autoplay still hits notes when a frame crosses a zero or one millisecond window");
+
             RunScript(host, highRisk + "::Main::\nreset_judge_timing();\n");
-            Require(judge.LastSlot == -2, "reset_judge_timing forwarded");
+            RequireEqual(judge.Session.JudgeWindow(0), 35, "reset_judge_timing restores acrit");
+            RequireEqual(judge.Session.JudgeWindow(1), 70, "reset_judge_timing restores crit");
+            RequireEqual(judge.Session.JudgeWindow(3), 150, "reset_judge_timing restores good");
 
             ThrowsWith(host.Functions, "::Main::\nvar out = get_judge_cnt(9);\n",
                 CmpfException.FuncExec, "judge type out of range");
@@ -796,6 +845,27 @@ namespace InfinityCreating.EditorTools
             // Out of range ids are refused.
             Require(!view.TriggerSkinChange(9, 200, true), "skin id out of range is refused");
             Require(!view.TriggerSkinChange(-1, 200, true), "negative skin id is refused");
+
+            const string allison = "chorus_greenleft_overlay";
+            view.Mods = new ModValueStore();
+            view.Mods.Write(allison, 0.001);
+            view.Sample(chartSkinned, 6000, true);
+            Require(view.Green > 0 && view.AllisonMix == 0,
+                "lane overlay uses raw alpha while notes stay normal below the first mark");
+            view.Mods.Write(allison, 0.5);
+            view.Sample(chartSkinned, 6010, true);
+            view.Mods.Write(allison, 0.501);
+            view.Sample(chartSkinned, 6020, true);
+            Require(view.Green > 0.5f && view.AllisonMix == 0.5f,
+                "note bake keeps its alpha until the quantized mark changes");
+            view.Mods.Write(allison, 0.999);
+            view.Sample(chartSkinned, 6030, true);
+            Require(view.Green < 1 && view.AllisonMix == 1,
+                "mark 255 switches to native Allison sprites");
+            view.Mods.Write(allison, 0);
+            view.Sample(chartSkinned, 6040, true);
+            Require(view.Green == 0 && view.AllisonMix == 0 && view.Skin == 1,
+                "zero restores the selected chart skin");
         }
         // -------------------------------------------------------------- runner
 
@@ -901,10 +971,17 @@ namespace InfinityCreating.EditorTools
                 Require(pulseStore.TryRead("cover1", out cover1), "pulse wrote");
                 RequireEqual(cover1, 999, "difficulty script ran");
 
-                // A missing script is skipped without failing the frame.
-                var missRunner = new CmpfRunner(library, new CmpfScriptHost(new ModValueStore()));
-                missRunner.Update(MpfTimeline("0,100,absent"), 1000);
+                var missHost = new CmpfScriptHost(new ModValueStore());
+                var missingLog = new List<string>();
+                var missRunner = new CmpfRunner(library, missHost) { Log = missingLog.Add };
+                VsmTimeline missTimeline = MpfTimeline("0,100,absent\n0,100,quake");
+                missRunner.Update(missTimeline, 1000);
+                missRunner.Update(missTimeline, 1500);
                 Require(missRunner.Errors.Count == 0, "a missing script is not a runtime error");
+                Require(missingLog.Count == 1 && missingLog[0] ==
+                    "[Infinity/Creating] cmpf: no script file for 'absent'", "missing file log format");
+                Require(missHost.Messages.Count == 1 && missHost.Messages[0].Text ==
+                    "script absent: [NameError] at line 0.", "one dialog for a missing script");
 
                 // An erroring script is disabled, reported once, logged to the runtime log and
                 // shown as the reference's on-screen dialog line.
@@ -927,6 +1004,16 @@ namespace InfinityCreating.EditorTools
                 Require(boomHost.Messages[0].Text ==
                     "script boom: [ZeroDivisionError] at line 2.",
                     "dialog text, got '" + boomHost.Messages[0].Text + "'");
+
+                WriteScript(scriptDir, "GLOBAL.invalid.vsmpf", "::Main::\nvar = 1;\n");
+                var invalidHost = new CmpfScriptHost(new ModValueStore());
+                var invalidRunner = new CmpfRunner(CmpfScriptLibrary.Load(root, "ENCORE"), invalidHost);
+                VsmTimeline invalidTimeline = MpfTimeline("0,100,invalid");
+                invalidRunner.Update(invalidTimeline, 1000);
+                invalidRunner.Update(invalidTimeline, 1500);
+                Require(invalidRunner.DisabledScripts == 1 && invalidHost.Messages.Count == 1
+                    && invalidHost.Messages[0].Text == "script invalid: [SyntaxError] at line 2.",
+                    "a parse failure raises a one-time dialog without running the script");
             }
             finally
             {
@@ -1005,6 +1092,63 @@ namespace InfinityCreating.EditorTools
                 "the chart's Shift+M branch produced a message");
         }
 
+        static void CheckChartRandomSlash()
+        {
+            const string song = "blastprocessing_davidjiang";
+            if (!File.Exists(Path.Combine(ChartLibrary.DefaultRoot, song, "Finale.vsm"))) return;
+
+            var clock = new SongClock();
+            var app = new AppController(ChartLibrary.DefaultRoot, clock);
+            app.CmpfHost.Input = new FakeShiftInput();
+            app.Boot(song, "Finale");
+            Require(app.StartPlay(), "blastprocessing chart loaded for randomslash");
+            Require(!app.Vsm.HasTrack(SlashGimmick.AnyColorFlag),
+                "randomslash fixture has no slash_anycol timeline track");
+
+            var parent = new GameObject("randomslash-test");
+            try
+            {
+                var layer = new View.GimmickSlashLayer(parent.transform) { Mods = app.Mods };
+                layer.SetVisible(true);
+                var noInput = new bool[4];
+                void Step(double beat)
+                {
+                    clock.Seek(app.Vsm.TimeAtBeat(beat));
+                    app.Update(0, noInput, noInput);
+                    layer.Render(app.Vsm, app.VisualTimeMs, app.AnyColorSlashRequested);
+                }
+
+                Step(133.01);
+                Require(!app.AnyColorSlashRequested, "randomslash initially waits for the next frame");
+                Step(133.02);
+                Require(app.AnyColorSlashRequested && layer.ActiveCount == 1,
+                    "randomslash spawns a slash from set_mod_val without a VSM track");
+                Require(app.Mods.TryRead("set_slash_col", out double color)
+                    && parent.GetComponentInChildren<LineRenderer>().startColor ==
+                        (Color)SlashGimmick.Color((int)color, false),
+                    "the slash uses the same frame's scripted color");
+                Step(133.1);
+                Require(!app.AnyColorSlashRequested && layer.ActiveCount == 1
+                    && app.Mods.TryRead(SlashGimmick.AnyColorFlag, out double flag) && flag == 0,
+                    "the flag is consumed once between script writes");
+                Step(133.52);
+                Require(app.AnyColorSlashRequested && layer.ActiveCount == 2,
+                    "writing 1 again can spawn a second slash");
+
+                Require(app.Restart(), "blastprocessing restarted in the low-detail fixture");
+                app.Mods.Write("textY_text1", 133);
+                Step(133.01);
+                Step(133.52);
+                Require(!app.AnyColorSlashRequested && layer.ActiveCount == 0
+                    && app.Mods.TryRead("notealp", out double alpha) && alpha == 0.95,
+                    "the original low-detail branch still skips the slashes");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(parent);
+            }
+        }
+
         /// <summary>Reports Shift held and M pressed, everything else up.</summary>
         sealed class FakeShiftInput : ICmpfInput
         {
@@ -1080,6 +1224,111 @@ namespace InfinityCreating.EditorTools
             RunScript(host, "#RISK_LEVEL = SAFE\n::Main::\nshort_msg(\"safe\");\n");
             Require(host.Messages.Count == 1, "SAFE script may call short_msg");
             Require(host.Messages[0].Text == "safe", "SAFE message text");
+        }
+
+        static void CheckGameVariables()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "cmpf-vars-" + Guid.NewGuid().ToString("N"));
+            string song = Path.Combine(root, "Pack", "Probe");
+            try
+            {
+                Directory.CreateDirectory(song);
+                File.WriteAllText(Path.Combine(song, "info.json"), "{\"chart_id\":\"probe-id\"}");
+                File.WriteAllText(Path.Combine(song, "shatterinfo.json"),
+                    "{\"chart_id\":\"probe-shatter-id\",\"difficulty_name\":\"SHATTER\"}");
+                File.WriteAllText(Path.Combine(song, "ENCORE.vsc"),
+                    "0,3,0,b:120\n100,0,0\n1000,3,0,b:180\n3000,0,1\n");
+                File.WriteAllText(Path.Combine(song, "SHATTER.vsc"), "100,0,0\n");
+                File.WriteAllText(Path.Combine(song, "ENCORE.vsm"),
+                    "!obj:obj_custom_gimmick\n1,0,linear,0.4,0.4,bgalph,-1\n");
+                File.WriteAllText(Path.Combine(song, "ENCORE_cgmk_config.json"),
+                    "{\"ENABLE_SKIN_CHANGE\":true}");
+                var clock = new SongClock();
+                var log = new List<string>();
+                var app = new AppController(root, clock) { Log = log.Add };
+                app.ApplyPlaySettings(new AppSettings
+                {
+                    TimingOffsetMs = 50,
+                    VisualOffsetMs = 25,
+                    MusicVolume = 38,
+                    NoteSpeed = 7,
+                    FrameRateIndex = 5,
+                });
+                app.Boot();
+                Require(app.StartPlay(), "game variables fixture loaded");
+                const string risk = "#RISK_LEVEL = RISK\n::Main::\n";
+                var host = app.CmpfHost;
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_global(\"gamefps\") == 144"
+                    + " && get_game_var_global(\"op_fpscap\") == 5"
+                    + " && get_game_var_global(\"op_music_volume\") == 0.38"
+                    + " && get_game_var_global(\"op_note_speed\") == 7"
+                    + " && get_game_var_global(\"ch_load\") == \"probe-id\""
+                    + " && get_game_var_global(\"df_load\") == \"ENCORE\";\n", "out"),
+                    1, "game variables use applied settings and the loaded chart");
+
+                clock.Seek(1050);
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_instance(\"cc\", \"currentms\", 0);\n", "out"),
+                    1050, "cc.currentms uses the raw song clock");
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_instance(\"cc\", \"currentbeataccurate\", 0);\n", "out"),
+                    1.95, "cc.currentbeataccurate uses the offset-adjusted beat");
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_instance(\"cc\", \"bpm\", 0) == 120"
+                    + " && get_game_var_instance(\"cc\", \"ENABLE_SKIN_CHANGE\", 0) == 1"
+                    + " && get_game_var_instance(\"cc\", \"mod_bgalph\", 0) == 0.4;\n", "out"),
+                    1, "cc exposes visual BPM, configuration and timeline mods");
+                app.Mods.Write("bgalph", 0.65);
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_instance(\"cc\", \"mod_bgalph\", 0);\n", "out"),
+                    0.65, "cc.mod_ reads the script override before the timeline");
+
+                app.AddJudgeCount(0, 1, false);
+                app.AddJudgeCount(2, 1, true);
+                app.SetJudgeWindow(0, 20);
+                RequireEqual(ValueWith(host, risk
+                    + "var windows = get_game_var_instance(\"cc\", \"timings\", 0);\n"
+                    + "var original = windows[0];\nwindows[0] = 3;\n"
+                    + "var accuracy = get_game_var_global(\"accuracy\");\n"
+                    + "var out = original == 20 && array_length(windows) == 5"
+                    + " && struct_get(accuracy, \"value\") == 87.5"
+                    + " && get_game_var_global(\"currentcombo\") == 2"
+                    + " && get_game_var_global(\"count_early_great\") == 1"
+                    + " && get_game_var_global(\"currentscore\") == 880000;\n", "out"),
+                    1, "game variables expose live judgement and scoring data");
+                RequireEqual(app.Session.JudgeWindow(0), 20, "timings is a read-only snapshot");
+
+                string fallback = risk + "var out = get_game_var_global(\"profile_field\")"
+                    + " + get_game_var_global(\"PROFILE_FIELD\")"
+                    + " + get_game_var_instance(\"cc\", \"song_speed\", 1) + 1;\n";
+                log.Clear();
+                RequireEqual(ValueWith(host, fallback, "out"), 1,
+                    "unavailable variables return zero without stopping the script");
+                Require(log.Count == 2 && log[0].Contains("global.profile_field")
+                    && log[1].Contains("cc[1].song_speed"), "one warning per unavailable lookup");
+                RequireEqual(ValueWith(host, risk
+                    + "var out = str_cat(\"x\", get_game_var_global(\"name\")) == \"x\""
+                    + " && get_game_var_global(\"battery\") == 100;\n", "out"), 1,
+                    "profile placeholders keep their original types and defaults");
+                Require(app.Restart(), "game variables fixture restarted");
+                log.Clear();
+                ValueWith(host, fallback, "out");
+                Require(log.Count == 2, "chart restart resets warning deduplication");
+                ThrowsWith(host.Functions,
+                    "::Main::\nget_game_var_instance(\"cc\", \"currentms\", 0);\n",
+                    CmpfException.Permission, "instance reads require RISK");
+                app.SelectDifficulty(1);
+                Require(app.Restart(), "game variables fixture loaded alternate difficulty");
+                RequireEqual(ValueWith(host, risk
+                    + "var out = get_game_var_global(\"ch_load\") == \"probe-shatter-id\""
+                    + " && get_game_var_global(\"df_load\") == \"SHATTER\";\n", "out"),
+                    1, "Shatter uses its difficulty-specific chart ID");
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
         }
     }
 }

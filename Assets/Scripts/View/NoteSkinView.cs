@@ -26,7 +26,11 @@ namespace InfinityCreating.View
         VsmTimeline timeline;
         bool custom;
         public int Skin { get; private set; }
+        /// <summary>Raw overlay alpha for the lane art.</summary>
         public float Green { get; private set; }
+        /// <summary>Note mix held until the original 8-bit bake mark changes.</summary>
+        public float AllisonMix { get; private set; }
+        int allisonMark;
 
         int scriptSkin = -1;
         double scriptSkinMs = double.NegativeInfinity;
@@ -59,16 +63,23 @@ namespace InfinityCreating.View
                 custom = string.Equals(timeline?.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase);
                 skinEvents.Clear();
+                allisonMark = 0;
+                AllisonMix = 0f;
                 if (custom)
                     foreach (var e in timeline.Events)
                         if (e.Proxy < 0 && e.To >= 0 && e.To <= 3 && e.To == Math.Truncate(e.To)
-                            && e.Name.TrimStart('!').Equals("changeskin", StringComparison.OrdinalIgnoreCase))
+                            && e.Name.Equals("changeskin", StringComparison.OrdinalIgnoreCase))
                             skinEvents.Add(e);
             }
 
             Skin = 0;
             Green = 0f;
-            if (!custom || !double.IsFinite(timeMs)) return;
+            if (!custom || !double.IsFinite(timeMs))
+            {
+                allisonMark = 0;
+                AllisonMix = 0f;
+                return;
+            }
             if (enabled)
             {
                 int low = 0, high = skinEvents.Count;
@@ -88,6 +99,12 @@ namespace InfinityCreating.View
             }
             double green = Play.ModRead.At(Mods, timeline, "chorus_greenleft_overlay", timeMs, 0.0);
             if (double.IsFinite(green)) Green = Mathf.Clamp01((float)green);
+            int mark = Mathf.RoundToInt(Green * 255f);
+            if (mark != allisonMark)
+            {
+                allisonMark = mark;
+                AllisonMix = mark == 0 ? 0f : mark == 255 ? 1f : Green;
+            }
         }
 
         public Sprite Select(SkinProvider skin, int id, Part part, int frame, Sprite fallback)

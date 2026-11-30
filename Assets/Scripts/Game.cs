@@ -246,11 +246,8 @@ namespace InfinityCreating
         void ApplySettings()
         {
             settings.Clamp();
-            app.TimingOffsetMs = settings.TimingOffsetMs;
-            app.VisualOffsetMs = settings.VisualOffsetMs;
-            app.NoteSpeed = settings.NoteSpeed;
+            app.ApplyPlaySettings(settings);
             view.NoteSpeed = settings.NoteSpeed;
-            app.Autoplay = settings.Autoplay;
             track.SetVolume(settings.MusicVolume / 100f);
             backgroundParticles.SetDensity(settings.BackgroundParticleDensity);
             UpdateActiveFrameRate();
@@ -405,7 +402,7 @@ namespace InfinityCreating
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
             DrainCmpfTriggers();
             Play.NoteMotionSampler.SampleInto(
-                noteMotion, app.Vsm, app.VisualTimeMs, settings.NoteSpeed, app.Mods);
+                noteMotion, app.Vsm, app.VisualTimeMs, settings.NoteSpeed, app.Mods, app.Chart);
             TraceNoteClock();
             long traceGame = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
@@ -461,7 +458,7 @@ namespace InfinityCreating
                 gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.VisualTimeMs, app.Mods);
                 traceImages = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 checkerLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
-                slashLayer.Render(app.Vsm, app.VisualTimeMs);
+                slashLayer.Render(app.Vsm, app.VisualTimeMs, app.IsRunning && app.AnyColorSlashRequested);
                 sideThingLayer.Render(app.Vsm, app.VisualTimeMs);
                 dfLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
                 starLayer.Render(app.Vsm, app.VisualTimeMs, app.Mods);
@@ -1135,7 +1132,6 @@ namespace InfinityCreating
             }
         }
 
-        /// <summary>Draws the short_msg queue: at most four small lines under the HUD.</summary>
         /// <summary>
         /// Font for the cmpf message overlay. The built-in label font has no CJK glyphs, so a
         /// chart's Chinese short_msg text would draw as nothing; take the same OS font the menus
@@ -1163,31 +1159,42 @@ namespace InfinityCreating
         void DrawCmpfMessages()
         {
             var queue = app?.CmpfHost?.Messages;
-            if (queue == null || queue.Count == 0) return;
+            if (queue == null || queue.Count == 0 || Event.current.type != EventType.Repaint) return;
 
-            float scale = Mathf.Max(1f, Screen.height / 720f);
+            // o_small_gmk_msg_dialog uses the 320 x 180 room's pixel coordinates.
+            float scale = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
+            float right = (Screen.width + 320f * scale) * 0.5f;
+            float top = (Screen.height - 180f * scale) * 0.5f;
+            float padding = 4f * scale;
+            float border = scale;
             var style = new GUIStyle(GUI.skin.label)
             {
-                fontSize = Mathf.RoundToInt(13f * scale),
-                alignment = TextAnchor.MiddleCenter,
+                fontSize = Mathf.Max(1, Mathf.RoundToInt(8f * scale)),
+                alignment = TextAnchor.UpperLeft,
+                padding = new RectOffset(),
                 wordWrap = true,
                 font = CmpfMessageFont(),
             };
             Color oldColor = GUI.color;
-            float width = 520f * scale;
-            float x = (Screen.width - width) * 0.5f;
-            float y = Screen.height * 0.08f;
             for (int i = 0; i < queue.Count; i++)
             {
-                string text = queue[i].Text;
-                float height = Mathf.Clamp(style.CalcHeight(new GUIContent(text), width),
-                    20f * scale, 60f * scale);
+                var message = queue[i];
+                var content = new GUIContent(message.Text);
+                float textWidth = Mathf.Clamp(Mathf.Ceil(style.CalcSize(content).x), 1f, 304f * scale);
+                float width = textWidth + 2f * padding;
+                float height = style.CalcHeight(content, textWidth) + 2f * padding;
+                float x = Mathf.Lerp(right - width - 8f * scale, right + 20f * scale,
+                    (float)message.OffscreenFraction(app.VisualTimeMs));
+                float y = top + (40f + 30f * message.Slot) * scale;
                 var rect = new Rect(x, y, width, height);
-                GUI.color = new Color(0f, 0f, 0f, 0.55f);
+                GUI.color = Color.white;
                 GUI.DrawTexture(rect, Texture2D.whiteTexture);
-                GUI.color = new Color(1f, 1f, 1f, 0.92f);
-                GUI.Label(rect, text, style);
-                y += height + 4f * scale;
+                GUI.color = Color.black;
+                GUI.DrawTexture(new Rect(x + border, y + border, width - 2f * border,
+                    height - 2f * border), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(x + padding, y + padding, textWidth, height - 2f * padding),
+                    content, style);
             }
             GUI.color = oldColor;
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using InfinityCreating.Play.Cmpf;
 
 namespace InfinityCreating.App
 {
@@ -25,7 +26,10 @@ namespace InfinityCreating.App
         readonly List<SongEntry> songs = new List<SongEntry>();
         int songIndex;
         int diffIndex;
+        string loadedChartId;
+        string loadedDifficulty;
         AppState settingsReturnState = AppState.MainMenu;
+        AppSettings appliedSettings = new AppSettings();
 
         /// <summary>Diagnostics sink; the Unity layer points this at <c>Debug.Log</c>.</summary>
         public Action<string> Log;
@@ -44,6 +48,7 @@ namespace InfinityCreating.App
             CmpfHost = new Play.Cmpf.CmpfScriptHost(Mods)
             {
                 GameVars = this,
+                GameVarWarning = message => Log?.Invoke(message),
                 ModDefault = ModDefaultFor,
             };
             CmpfScripts = new Play.Cmpf.CmpfRunner(Play.Cmpf.CmpfScriptLibrary.Empty(), CmpfHost)
@@ -120,6 +125,15 @@ namespace InfinityCreating.App
         /// <summary>Player op_note_speed; VSM's scrollspeed default is speed/5+1.</summary>
         public int NoteSpeed { get; set; } = 1;
 
+        public void ApplyPlaySettings(AppSettings settings)
+        {
+            appliedSettings = settings;
+            TimingOffsetMs = settings.TimingOffsetMs;
+            VisualOffsetMs = settings.VisualOffsetMs;
+            NoteSpeed = settings.NoteSpeed;
+            Autoplay = settings.Autoplay;
+        }
+
         /// <summary>Song time the renderer should draw; visuals use timing + visual offset, like the original.</summary>
         public double VisualTimeMs => clock.NowMs - TimingOffsetMs - VisualOffsetMs;
 
@@ -136,6 +150,7 @@ namespace InfinityCreating.App
         /// reclaims the key.
         /// </summary>
         public Play.ModValueStore Mods { get; } = new Play.ModValueStore();
+        public bool AnyColorSlashRequested { get; private set; }
 
         /// <summary>Whitelist functions for the custom mpf scripts, bound to <see cref="Mods"/>.</summary>
         public Play.Cmpf.CmpfScriptHost CmpfHost { get; }
@@ -266,6 +281,8 @@ namespace InfinityCreating.App
                     if (e.Type != 3) firstNoteMs = Math.Min(firstNoteMs, e.Ms);
                 if (firstNoteMs == double.MaxValue) firstNoteMs = 0.0;
 
+                loadedChartId = ReadChartId(chartPath, diff, song.FolderRel);
+                loadedDifficulty = diff;
                 Chart = chart;
                 Vsm = vsm;
                 Vsp = vsp;
@@ -292,7 +309,7 @@ namespace InfinityCreating.App
                 // playspeed is scoped to one chart run; a reload must start from normal speed.
                 MusicSpeed = 1.0;
                 clock.SetSpeed(1.0);
-                Mods.Clear();
+                ClearMods();
                 LastJudge = -1;
                 LastJudgeAt = 0;
                 JudgedThisFrame = false;
@@ -486,7 +503,6 @@ namespace InfinityCreating.App
         public void Update(double deltaMs, bool[] held, bool[] pressed)
         {
             JudgedThisFrame = false;
-            if (double.IsFinite(deltaMs) && deltaMs > 0.0) LastFrameMs = deltaMs;
             if (State != AppState.Play || Session == null) return;
 
             if (clock.IsRunning)
@@ -501,6 +517,9 @@ namespace InfinityCreating.App
                 double currentVisualMs = currentMs - TimingOffsetMs - VisualOffsetMs;
                 double previousVisualMs = previousMs - TimingOffsetMs - VisualOffsetMs;
 
+                // Clear the previous frame's consumed slash flag before timeline and script writes.
+                if (AnyColorSlashRequested) Mods.Write(Play.SlashGimmick.AnyColorFlag, 0.0);
+
                 // The timeline reclaims any stored value it is still animating before the script
                 // layer runs, so a script write stays the last word of the frame.
                 Mods.Refresh(Vsm, previousVisualMs, currentVisualMs);
@@ -508,6 +527,9 @@ namespace InfinityCreating.App
                 // stays the last word of the frame.
                 CmpfHost.Update(currentVisualMs);
                 CmpfScripts.Update(Vsm, currentVisualMs);
+                AnyColorSlashRequested =
+                    string.Equals(Vsm?.ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase)
+                    && Mods.TryRead(Play.SlashGimmick.AnyColorFlag, out double slashFlag) && slashFlag > 0.0;
 
                 // playspeed fires as a callback; every event crossed in this frame composes.
                 if (MusicControlEnabled &&
@@ -524,7 +546,7 @@ namespace InfinityCreating.App
                 {
                     clock.Seek(jump.TargetMs);
                     // Values written before the jump must not follow the playhead across it.
-                    Mods.Clear();
+                    ClearMods();
                     Session.SeekForDebug(jump.TargetMs - TimingOffsetMs);
                     LastPlaybackJumpMs = jump.TargetMs;
                     LastJudge = -1;
@@ -586,7 +608,7 @@ namespace InfinityCreating.App
             if (!double.IsFinite(targetMs)) return false;
 
             clock.Seek(targetMs);
-            Mods.Clear();
+            ClearMods();
             Session?.SeekForDebug(targetMs - TimingOffsetMs);
             LastPlaybackJumpMs = targetMs;
             LastJudge = -1;
@@ -605,7 +627,7 @@ namespace InfinityCreating.App
             if (!MusicControlEnabled || !double.IsFinite(value)) return false;
             double targetMs = seconds ? value * 1000.0 : value;
             clock.Seek(targetMs);
-            Mods.Clear();
+            ClearMods();
             Session?.SeekForDebug(targetMs - TimingOffsetMs);
             LastPlaybackJumpMs = targetMs;
             LastJudge = -1;
@@ -620,6 +642,12 @@ namespace InfinityCreating.App
             if (!MusicControlEnabled || !double.IsFinite(factor) || factor <= 0.0) return false;
             ApplyMusicSpeed(MusicSpeed * Play.PlaySpeedGimmick.Quantize(factor), -1);
             return true;
+        }
+
+        void ClearMods()
+        {
+            Mods.Clear();
+            AnyColorSlashRequested = false;
         }
 
         // --------------------------------------------------- ICmpfGameVars
@@ -642,61 +670,133 @@ namespace InfinityCreating.App
             return null;
         }
 
-        public bool TryReadGlobal(string name, out Play.Cmpf.CmpfValue value)
+        public bool TryReadGlobal(string name, out CmpfValue value)
         {
-            value = default;
-            switch ((name ?? string.Empty).ToLowerInvariant())
+            string key = (name ?? string.Empty).ToLowerInvariant();
+            switch (key)
             {
-                case "op_autoplay":
-                    value = Play.Cmpf.CmpfValue.FromNumber(Autoplay ? 1 : 0);
+                case "ch_load":
+                    value = CmpfValue.FromString(loadedChartId);
                     return true;
-                case "gamefps":
+                case "df_load":
+                    value = CmpfValue.FromString(loadedDifficulty);
+                    return true;
+                case "accuracy":
                 {
-                    double fps = LastFrameMs > 0.0001 ? 1000.0 / LastFrameMs : 60.0;
-                    value = Play.Cmpf.CmpfValue.FromNumber(Math.Round(fps));
+                    // Expose the data fields of the original RunningAverage as a snapshot.
+                    var accuracy = new CmpfStruct();
+                    accuracy.Fields["value"] = CmpfValue.FromNumber(Session?.Accuracy ?? 100);
+                    accuracy.Fields["sum"] = CmpfValue.FromNumber(Session?.AccuracySum ?? 0);
+                    accuracy.Fields["count"] = CmpfValue.FromNumber(Session?.AccuracyCount ?? 0);
+                    value = CmpfValue.FromStruct(accuracy);
                     return true;
                 }
                 case "name":
-                    value = Play.Cmpf.CmpfValue.FromString(PlayerName);
-                    return true;
+                    value = CmpfValue.FromString(PlayerName);
+                    return false;
                 case "rscore":
                 case "money":
                 case "highest_class":
-                    value = Play.Cmpf.CmpfValue.FromNumber(0.0);
-                    return true;
+                    value = CmpfValue.FromNumber(0);
+                    return false;
                 case "battery":
-                    value = Play.Cmpf.CmpfValue.FromNumber(100.0);
-                    return true;
-                default:
+                    value = CmpfValue.FromNumber(100);
                     return false;
             }
+
+            var session = Session;
+            double? number = key switch
+            {
+                "op_autoplay" => Autoplay ? 1 : 0,
+                "op_note_speed" => NoteSpeed,
+                "op_timing_offset" => TimingOffsetMs,
+                "op_visual_offset" => VisualOffsetMs,
+                "op_music_volume" => appliedSettings.MusicVolume / 100.0,
+                "op_bgparticles" => appliedSettings.BackgroundParticleDensity,
+                "op_fullscreen" => appliedSettings.Fullscreen ? 1 : 0,
+                "op_vsync" => appliedSettings.VSync ? 1 : 0,
+                "op_fpscap" => appliedSettings.FrameRateIndex,
+                "gamefps" => appliedSettings.GameplayFrameRate,
+                "paused" => State == AppState.Play && !IsRunning ? 1 : 0,
+                "notecount" => session?.NoteCount ?? 0,
+                "notevalue" => session?.NoteValue ?? 0,
+                "currentscore" => Score(false),
+                "minusscore" => Score(true),
+                "gamescore" => ScoreEx,
+                "currentcombo" => Combo,
+                "maxcombo" => MaxCombo,
+                "count_acrit" => JudgeCount(0),
+                "count_crit" => JudgeCount(1),
+                "count_great" => JudgeCount(2),
+                "count_good" => JudgeCount(3),
+                "count_miss" => JudgeCount(4),
+                "count_early_crit" => session?.EarlyCrit ?? 0,
+                "count_early_great" => session?.EarlyGreat ?? 0,
+                "count_early_good" => session?.EarlyGood ?? 0,
+                "count_early_miss" => session?.EarlyMiss ?? 0,
+                "count_late_crit" => session?.LateCrit ?? 0,
+                "count_late_great" => session?.LateGreat ?? 0,
+                "count_late_good" => session?.LateGood ?? 0,
+                "count_late_miss" => session?.LateMiss ?? 0,
+                "earlynotes" => session == null ? 0 : session.EarlyCrit + session.EarlyGreat + session.EarlyGood,
+                "latenotes" => session == null ? 0 : session.LateCrit + session.LateGreat + session.LateGood,
+                _ => null,
+            };
+            value = number.HasValue ? CmpfValue.FromNumber(number.Value) : CmpfValue.Undefined;
+            return number.HasValue;
         }
 
-        public bool TryReadInstance(string objectName, string name, int index,
-            out Play.Cmpf.CmpfValue value)
+        public bool TryReadInstance(string objectName, string name, int index, out CmpfValue value)
         {
-            value = default;
-            if (!string.Equals(objectName, "cc", StringComparison.OrdinalIgnoreCase))
+            value = CmpfValue.Undefined;
+            if (index != 0 || Session == null || Vsm == null ||
+                !string.Equals(objectName, "cc", StringComparison.OrdinalIgnoreCase))
                 return false;
-            switch ((name ?? string.Empty).ToLowerInvariant())
+            string key = (name ?? string.Empty).ToLowerInvariant();
+            if (key.StartsWith("mod_", StringComparison.Ordinal))
             {
-                case "song_speed":
-                    value = Play.Cmpf.CmpfValue.FromNumber(MusicSpeed);
-                    return true;
-                case "currentbeataccurate":
-                    value = Play.Cmpf.CmpfValue.FromNumber(
-                        Vsm != null ? Vsm.BeatAtTime(VisualTimeMs) : 0.0);
-                    return true;
-                default:
-                    return false;
+                string mod = name.Substring(4);
+                double current = Mods.Read(Vsm, mod, VisualTimeMs, double.NaN);
+                if (double.IsNaN(current)) current = ModDefaultFor(mod) ?? double.NaN;
+                if (double.IsNaN(current)) return false;
+                value = CmpfValue.FromNumber(current);
+                return true;
             }
+            if (key == "timings")
+            {
+                var windows = new CmpfArray(5);
+                for (int slot = 0; slot < 5; slot++)
+                    windows.Items.Add(CmpfValue.FromNumber(Session.JudgeWindow(slot)));
+                value = CmpfValue.FromArray(windows);
+                return true;
+            }
+            if (key == "jacket_manage_mode")
+            {
+                value = CmpfValue.FromString(JacketCatalog?.Mode);
+                return true;
+            }
+            double? number = key switch
+            {
+                "song_speed" => MusicSpeed,
+                "currentms" => NowMs,
+                "cpos" => NowMs / 1000.0,
+                "currentbeataccurate" => Vsm.BeatAtTime(VisualTimeMs),
+                "bpm" => Vsm.BpmAtTime(VisualTimeMs),
+                "bps" => Vsm.BpmAtTime(VisualTimeMs) / 60.0,
+                "notecount" => Session.NoteCount,
+                "enable_music_control" => MusicControlEnabled ? 1 : 0,
+                "enable_skin_change" => SkinChangeEnabled ? 1 : 0,
+                "enable_distort_bg" => DistortBackgroundEnabled ? 1 : 0,
+                "jacket_glow" => JacketGlowEnabled ? 1 : 0,
+                "new_prtrx_calculation" => NewTrapezoidCalculation ? 1 : 0,
+                _ => null,
+            };
+            value = number.HasValue ? CmpfValue.FromNumber(number.Value) : CmpfValue.Undefined;
+            return number.HasValue;
         }
 
         /// <summary>Profile name shown by chart scripts; the port has no profile system.</summary>
         public string PlayerName => string.Empty;
-
-        /// <summary>Last frame duration in milliseconds, used by get_game_var_global("gamefps").</summary>
-        public double LastFrameMs { get; private set; }
 
         // ------------------------------------------------------- ICmpfJudge
 
@@ -777,6 +877,22 @@ namespace InfinityCreating.App
                     System.Globalization.CultureInfo.InvariantCulture, out double v) && v > 1)
                 return v;
             return 120;
+        }
+
+        static string ReadChartId(string chartPath, string difficulty, string fallback)
+        {
+            string directory = Path.GetDirectoryName(chartPath);
+            string info = Path.Combine(directory, "info.json");
+            string shatterInfo = Path.Combine(directory, "shatterinfo.json");
+            string id = ChartLibrary.ReadJsonString(info, "chart_id");
+            string shatterDifficulty = ChartLibrary.ReadJsonString(shatterInfo, "difficulty_name");
+            if (string.IsNullOrEmpty(id) ||
+                string.Equals(shatterDifficulty, difficulty, StringComparison.OrdinalIgnoreCase))
+            {
+                string shatterId = ChartLibrary.ReadJsonString(shatterInfo, "chart_id");
+                if (!string.IsNullOrEmpty(shatterId)) return shatterId;
+            }
+            return string.IsNullOrEmpty(id) ? fallback : id;
         }
 
         static bool ReadGimmickFlag(string chartPath, string difficulty, string key, bool fallback)

@@ -144,6 +144,9 @@ namespace InfinityCreating.EditorTools
             CheckJumptoBeat(sb);
             CheckReusableSamplers(sb);
             CheckVsmJacketCompatibility(sb);
+            CheckVsmModComments(sb);
+            CheckVscTimingGroups(sb);
+            CheckGroupScopedMods(sb);
             CheckVsmCorpus(sb);
             CheckNoteMotionCorpus(sb);
             CheckVspCatalogAndImages(sb);
@@ -3005,6 +3008,238 @@ namespace InfinityCreating.EditorTools
             {
                 if (Directory.Exists(root)) Directory.Delete(root, true);
             }
+        }
+
+        static void CheckVsmModComments(StringBuilder sb)
+        {
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var timeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "!proxies:2\n"
+                + "0,0,linear,_,2,  !changeskin  ,-1\n"
+                + "0,0,linear,_,_,!sg_endblip,-1\n"
+                + "1,0,linear,_,1,changeskin,-1\n"
+                + "1,0,linear,_,_,sg_endblip,-1\n"
+                + "2,0,linear,_,3,!!changeskin,-1\n"
+                + "2,0,linear,_,_,!sg_endblip_destroy,-1\n"
+                + "3,0,linear,_,_,sg_endblip_destroy,-1\n"
+                + "4,invalid,linear,_,_,!sg_endblip,-1\n"
+                + "mpf\n"
+                + "0,1,!script\n", chart, 120);
+
+            bool directives = timeline.ObjectName == "obj_custom_gimmick" && timeline.ProxyCount == 2;
+            bool modEvents = timeline.Events.Count == 3 && timeline.Warnings.Count == 0;
+            bool mpf = timeline.PerFrameEvents.Count == 1 && timeline.PerFrameEvents[0].Name == "!script";
+
+            var skin = new View.NoteSkinView();
+            skin.Sample(timeline, 0, true);
+            bool skinChange = skin.Skin == 0;
+            skin.Sample(timeline, 500, true);
+            skinChange &= skin.Skin == 1;
+            skin.Sample(timeline, 1000, true);
+            skinChange &= skin.Skin == 1;
+
+            bool endBlip = !Play.GimmickEndBlip.TrySample(timeline, 0, out _)
+                && Play.GimmickEndBlip.TrySample(timeline, 500, out float initial) && initial == 10f
+                && Play.GimmickEndBlip.TrySample(timeline, 1000, out float middle) && middle == 0.3125f
+                && !Play.GimmickEndBlip.TrySample(timeline, 1500, out _);
+
+            sb.AppendLine($"VSM mod comments directives={directives} mod-events={modEvents} "
+                + $"mpf={mpf} skin-change={skinChange} end-blip={endBlip}");
+            sb.AppendLine("vsm mod comment checks failed="
+                + (directives && modEvents && mpf && skinChange && endBlip ? 0 : 1));
+        }
+
+        static void CheckVscTimingGroups(StringBuilder sb)
+        {
+            var chart = VscParser.Parse(
+                "// timinggroup grammar\n"
+                + "0,3,0,b:120\n"
+                + "500,0,0\n"
+                + "timinggroup(speed=1.5, density=240){\n"
+                + "  1000,0,1\n"
+                + "  density(1500,480)\n"
+                + "  2000,2,0,2600\n"
+                + "  0,3,0,b:300\n"
+                + "};\n"
+                + "timinggroup(noinoput,speed=-0.5){\n"
+                + "  3000,0,2\n"
+                + "};\n"
+                + "};\n"
+                + "timinggroup(speed=0){\n"
+                + "  4000,0,3\n"
+                + "};\n");
+
+            bool groups = chart.Groups.Count == 4
+                && chart.Groups[1].Speed == 1.5 && chart.Groups[1].DensityBpm == 240
+                && chart.Groups[1].Density.Count == 1
+                && chart.Groups[1].Density[0].Ms == 1500
+                && chart.Groups[1].Density[0].Bpm == 480
+                && chart.Groups[2].NoInput && chart.Groups[2].Speed == -0.5
+                && chart.Groups[3].Speed == 1.0;
+
+            bool events = chart.Events.Count == 6 && chart.CountOf(3) == 1
+                && chart.Events[0].GroupId == 0 && chart.Events[1].GroupId == 0
+                && chart.Events[2].GroupId == 1 && chart.Events[3].GroupId == 1
+                && chart.Events[4].GroupId == 2 && chart.Events[5].GroupId == 3;
+
+            string warnings = string.Join(" | ", chart.Warnings);
+            bool warned = warnings.Contains("BPM changes must stay outside")
+                && warnings.Contains("speed must be nonzero")
+                && warnings.Contains("'}' without a timinggroup")
+                && !warnings.Contains("noinput");
+
+            var nested = VscParser.Parse("timinggroup(){\n  timinggroup(){\n");
+            bool nestedOk = nested.Warnings.Exists(w => w.Contains("nested"))
+                && nested.Warnings.Exists(w => w.Contains("not closed"));
+
+            var strayDensity = VscParser.Parse("density(0,120)\n");
+            bool strayOk = strayDensity.Warnings.Exists(w => w.Contains("only allowed inside"));
+
+            var holds = VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "timinggroup(density=240){\n"
+                + "  1000,2,0,3000\n"
+                + "}\n"
+                + "1000,2,1,3000\n");
+            var session = new Play.PlaySession();
+            session.Build(holds, 120);
+            var denseHold = session.LaneNotes(0).First();
+            var plainHold = session.LaneNotes(1).First();
+            bool density = Math.Abs(denseHold.MsPerBeat - 250) < 1e-9 && denseHold.Parts == 7
+                && Math.Abs(plainHold.MsPerBeat - 500) < 1e-9 && plainHold.Parts == 3
+                && denseHold.GroupId == 1 && plainHold.GroupId == 0
+                && session.NoteCount == (2 + 7) + (2 + 3);
+
+            var points = VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "timinggroup(density=240){\n"
+                + "  density(1500,480)\n"
+                + "  500,2,0,2500\n"
+                + "  2000,2,1,4000\n"
+                + "}\n");
+            var pointSession = new Play.PlaySession();
+            pointSession.Build(points, 120);
+            var pointEarly = pointSession.LaneNotes(0).First();
+            var pointLate = pointSession.LaneNotes(1).First();
+            bool pointDensity = pointEarly.Parts == 7
+                && Math.Abs(pointEarly.MsPerBeat - 250) < 1e-9
+                && pointLate.Parts == 14
+                && Math.Abs(pointLate.MsPerBeat - 125) < 1e-9;
+
+            var duplicatePoints = VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "timinggroup(){\n"
+                + "  density(1000,240)\n"
+                + "  density(1000,480)\n"
+                + "  1500,2,0,2500\n"
+                + "}\n");
+            var duplicateSession = new Play.PlaySession();
+            duplicateSession.Build(duplicatePoints, 120);
+            bool duplicateDensity =
+                Math.Abs(duplicateSession.LaneNotes(0).First().MsPerBeat - 125) < 1e-9;
+
+            var fakeChart = VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "timinggroup(noinput){\n"
+                + "  1000,0,0\n"
+                + "  1500,2,1,2500\n"
+                + "}\n"
+                + "2000,0,2\n");
+            var fakeSession = new Play.PlaySession();
+            fakeSession.Build(fakeChart, 120);
+            fakeSession.Update(3000, null, null);
+            bool fake = fakeSession.NoteCount == 1
+                && !fakeSession.LaneNotes(0).Any() && !fakeSession.LaneNotes(1).Any()
+                && fakeSession.LaneNotes(2).Count() == 1
+                && fakeSession.VisualLaneNotes(0).Count() == 1
+                && fakeSession.VisualLaneNotes(1).Count() == 1
+                && fakeSession.Miss == 1;
+
+            var motionChart = VscParser.Parse(
+                "timinggroup(speed=2){\n  0,0,0\n}\n"
+                + "timinggroup(speed=-1){\n  0,0,0\n}\n");
+            var snapshot = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(snapshot, null, 0, 1, null, motionChart);
+            bool motionOk = Math.Abs(snapshot.Y(1000, 0, 0) - (144 - 1000 * 0.1 * 1.2)) < 1e-9
+                && Math.Abs(snapshot.Y(1000, 0, 1) - (144 - 1000 * 0.2 * 1.2)) < 1e-9
+                && Math.Abs(snapshot.Y(1000, 0, 2) - (144 + 1000 * 0.1 * 1.2)) < 1e-9
+                && snapshot.GroupCount == 3;
+
+            bool ok = groups && events && warned && nestedOk && strayOk && density
+                && pointDensity && duplicateDensity && fake && motionOk;
+            sb.AppendLine($"VSC timinggroups groups={groups} events={events} warnings={warned} "
+                + $"nested={nestedOk} stray={strayOk} density={density} "
+                + $"points={pointDensity} duplicate={duplicateDensity} fake={fake} motion={motionOk}");
+            sb.AppendLine("vsc timinggroup checks failed=" + (ok ? 0 : 1));
+        }
+
+        static void CheckGroupScopedMods(StringBuilder sb)
+        {
+            var ids = VscParser.Parse(
+                "timinggroup(id=5){\n  0,0,0\n}\n"
+                + "timinggroup(id=2){\n  0,0,1\n}\n"
+                + "timinggroup(){\n  0,0,2\n}\n"
+                + "timinggroup(id=5){\n  0,0,3\n}\n");
+            bool idOk = ids.Groups.Count == 5
+                && ids.Groups[1].Id == 5 && ids.Groups[2].Id == 2
+                && ids.Groups[3].Id == 1 && ids.Groups[4].Id == 3
+                && ids.GroupOrNull(5) != null && ids.GroupOrNull(4) == null
+                && ids.Warnings.Exists(w => w.Contains("already used"));
+
+            var chart = VscParser.Parse("timinggroup(id=3, speed=1.5){\n  0,0,0\n}\n");
+            var vsm = VsmTimeline.Parse(
+                "0,0,linear,40,40,xoffsetgroup3,-1\n"
+                + "0,0,linear,30,30,yoffsetgroup3,-1\n"
+                + "0,0,linear,0.5,0.5,notealpgroup3,-1\n"
+                + "0,0,linear,15,15,noterotgroup3,-1\n", chart, 120, 1);
+            var snap = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(snap, vsm, 0, 1, null, chart);
+            bool offsets = Math.Abs(snap.X(0, 0, 3) - 40) < 1e-9
+                && Math.Abs(snap.Y(1000, 0, 3)
+                    - (144 - (1000 - 30) * 0.1 * 1.2 * 1.5)) < 1e-9;
+            bool style = Math.Abs(snap.Alpha(0, 3) - 0.5) < 1e-9
+                && Math.Abs(snap.Rotation(3) - 15) < 1e-9;
+
+            var fast = VsmTimeline.Parse(
+                "0,0,linear,2,2,scrollspeedgroup3,-1\n"
+                + "0,0,linear,1.2,1.2,velocitygroup3,-1\n", chart, 120, 1);
+            var fastSnap = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(fastSnap, fast, 0, 1, null, chart);
+            bool scroll = Math.Abs(fastSnap.ScrollForLane(0, 3) - 1.2 * 1.5 * 2 * 1.2) < 1e-9;
+
+            var missing = VsmTimeline.Parse("0,0,linear,0,0,xoffsetgroup9,-1\n", chart, 120, 1);
+            bool missingWarn = missing.Warnings.Exists(w => w.Contains("missing timinggroup 9"));
+            var laneScoped = VsmTimeline.Parse("0,0,linear,0,0,boost_timeind0group3,-1\n", chart, 120, 1);
+            bool unsupportedWarn = laneScoped.Warnings.Exists(w => w.Contains("not a group-scoped mod"));
+
+            var laneChart = VscParser.Parse("timinggroup(id=4, speed=1.5){\n  0,0,0\n}\n");
+            var laneVsm = VsmTimeline.Parse(
+                "0,0,linear,40,40,xoffsetgroup4,-1\n"
+                + "0,0,linear,30,30,yoffsetgroup4,-1\n"
+                + "0,0,linear,50,50,xoffsetind1group4,-1\n"
+                + "0,0,linear,20,20,yoffsetind0group4,-1\n"
+                + "0,0,linear,0.5,0.5,notealpgroup4,-1\n"
+                + "0,0,linear,0.25,0.25,notealpind2group4,-1\n"
+                + "0,0,linear,2,2,scrollind0group4,-1\n", laneChart, 120, 1);
+            var laneSnap = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(laneSnap, laneVsm, 0, 1, null, laneChart);
+            bool laneOffsets = Math.Abs(laneSnap.X(0, 0, 4) - 40) < 1e-9
+                && Math.Abs(laneSnap.X(0, 1, 4) - 90) < 1e-9
+                && Math.Abs(laneSnap.Y(1000, 0, 4) - (144 - 950 * 0.1 * 3.6)) < 1e-9
+                && Math.Abs(laneSnap.Y(1000, 1, 4) - (144 - 970 * 0.1 * 1.8)) < 1e-9;
+            bool laneStyle = Math.Abs(laneSnap.Alpha(0, 4) - 0.5) < 1e-9
+                && Math.Abs(laneSnap.Alpha(2, 4) - 0.125) < 1e-9
+                && Math.Abs(laneSnap.ScrollForLane(0, 4) - 1.2 * 1.5 * 2) < 1e-9
+                && Math.Abs(laneSnap.ScrollForLane(1, 4) - 1.2 * 1.5) < 1e-9;
+
+            bool ok = idOk && offsets && style && scroll && missingWarn && unsupportedWarn
+                && laneOffsets && laneStyle;
+            sb.AppendLine($"GROUP MODS ids={idOk} offsets={offsets} style={style} "
+                + $"scroll={scroll} missing={missingWarn} unsupported={unsupportedWarn} "
+                + $"lane-offsets={laneOffsets} lane-style={laneStyle}");
+            sb.AppendLine("group mod checks failed=" + (ok ? 0 : 1));
         }
 
         static void CheckVsmCorpus(StringBuilder sb)

@@ -116,7 +116,7 @@ namespace InfinityCreating.Play.Cmpf
                 {
                     active++;
                     Runtime runtime = Resolve(entry.Name);
-                    if (runtime != null)
+                    if (runtime?.Script != null)
                     {
                         if (!wasInside)
                         {
@@ -156,7 +156,11 @@ namespace InfinityCreating.Play.Cmpf
             if (!library.TryGet(name, out CmpfScriptLibrary.Entry entry))
             {
                 missing.Add(name);
-                Log?.Invoke("[Infinity/Creating] cmpf: no script file for '" + name + "'");
+                if (!GimmickMpfSampler.HasBuiltIn(timeline.ObjectName, name))
+                {
+                    Log?.Invoke("[Infinity/Creating] cmpf: no script file for '" + name + "'");
+                    ShowError(name, CmpfException.Name, 0);
+                }
                 return null;
             }
 
@@ -228,6 +232,11 @@ namespace InfinityCreating.Play.Cmpf
             errors.Add(entry);
             Log?.Invoke("[Infinity/Creating] cmpf " + entry);
             ErrorLog?.Invoke(entry);
+            ShowError(name, type, line);
+        }
+
+        void ShowError(string name, string type, int line)
+        {
             host.Messages.Add("script " + name + ": [" + type + "] at line " + line + ".",
                 host.TimeMs);
         }

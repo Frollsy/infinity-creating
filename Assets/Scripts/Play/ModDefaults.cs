@@ -96,6 +96,7 @@ namespace InfinityCreating.Play
                 { "sina", 0.0 },
                 { "sino", 0.0 },
                 { "sinp", 1.0 },
+                { SlashGimmick.AnyColorFlag, 0.0 },
                 { "slash_anycol_close_time", 1.0 },
                 { "starchgcol_alpha", 1.0 },
                 { "starchgcol_down_rgb", 16777215.0 },

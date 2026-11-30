@@ -3,49 +3,71 @@ using System.Collections.Generic;
 
 namespace InfinityCreating.Play.Cmpf
 {
-    /// <summary>One on-screen message raised by short_msg.</summary>
+    /// <summary>One dialog occupying a fixed slot until its exit animation ends.</summary>
     public readonly struct CmpfMessage
     {
-        public CmpfMessage(string text, double expiresAtMs)
+        public const double EnterMs = 300;
+        public const double HoldMs = 3000;
+        public const double ExitMs = 500;
+
+        public CmpfMessage(string text, int slot, double startedAtMs)
         {
-            Text = text ?? string.Empty;
-            ExpiresAtMs = expiresAtMs;
+            Text = text;
+            Slot = slot;
+            StartedAtMs = startedAtMs;
         }
 
         public readonly string Text;
-        public readonly double ExpiresAtMs;
+        public readonly int Slot;
+        public readonly double StartedAtMs;
+        public double ExpiresAtMs => StartedAtMs + EnterMs + HoldMs + ExitMs;
+
+        public double OffscreenFraction(double nowMs)
+        {
+            double age = nowMs - StartedAtMs;
+            if (age < EnterMs) return 1 - ModEasing.Eval("outCubic", age / EnterMs);
+            return ModEasing.Eval("inCubic", (age - EnterMs - HoldMs) / ExitMs);
+        }
     }
 
     /// <summary>
-    /// The short_msg overlay queue. The reference shows at most four messages at a time and drops
-    /// the oldest, so this keeps a fixed window and expires entries after a few seconds.
+    /// Shared FIFO for short_msg and script errors. Messages wait for a free dialog slot.
     /// </summary>
     public sealed class CmpfMessageQueue
     {
         public const int MaxMessages = 4;
-        public const double DefaultLifetimeMs = 3000.0;
-
         readonly List<CmpfMessage> messages = new List<CmpfMessage>(MaxMessages);
+        readonly Queue<string> pending = new Queue<string>();
 
         public int Count => messages.Count;
 
         public CmpfMessage this[int index] => messages[index];
 
-        public void Add(string text, double nowMs, double lifetimeMs = DefaultLifetimeMs)
+        public void Add(string text, double nowMs)
         {
             if (string.IsNullOrEmpty(text)) return;
-            if (messages.Count >= MaxMessages) messages.RemoveAt(0);
-            double expires = double.IsFinite(nowMs) ? nowMs + lifetimeMs : lifetimeMs;
-            messages.Add(new CmpfMessage(text, expires));
+            pending.Enqueue(text);
+            Advance(nowMs);
         }
 
-        public void Prune(double nowMs)
+        public void Advance(double nowMs)
         {
             if (!double.IsFinite(nowMs)) return;
             for (int i = messages.Count - 1; i >= 0; i--)
                 if (nowMs >= messages[i].ExpiresAtMs) messages.RemoveAt(i);
+
+            if (pending.Count == 0 || messages.Count == MaxMessages) return;
+            int occupied = 0;
+            foreach (CmpfMessage message in messages) occupied |= 1 << message.Slot;
+            for (int slot = 0; slot < MaxMessages && pending.Count > 0; slot++)
+                if ((occupied & (1 << slot)) == 0)
+                    messages.Add(new CmpfMessage(pending.Dequeue(), slot, nowMs));
         }
 
-        public void Clear() => messages.Clear();
+        public void Clear()
+        {
+            messages.Clear();
+            pending.Clear();
+        }
     }
 }

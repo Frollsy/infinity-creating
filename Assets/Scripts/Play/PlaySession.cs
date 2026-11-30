@@ -54,6 +54,7 @@ namespace InfinityCreating.Play
         public double End;        // hold only
         public double MsPerBeat;  // hold only
         public int Parts;         // hold only
+        public int GroupId;       // .vsc timinggroup, 0 = main timeline
     }
 
     sealed class HoldRuntime
@@ -112,6 +113,13 @@ namespace InfinityCreating.Play
         };
 
         public readonly List<LaneNote>[] Lanes = new List<LaneNote>[7];
+
+        /// <summary>
+        /// Notes from a noinput timinggroup. The view draws them, but they never enter the
+        /// judgement cursors, the combo or the note count.
+        /// </summary>
+        public readonly List<LaneNote>[] VisualLanes = new List<LaneNote>[7];
+
         readonly int[] next = new int[7];
         readonly double[] lastHeld = new double[7];
         readonly List<HoldRuntime> holds = new List<HoldRuntime>();
@@ -157,7 +165,7 @@ namespace InfinityCreating.Play
         /// <summary>Shrinks or widens one window. Scripts call this through set_judge_timing.</summary>
         public void SetJudgeWindow(int index, double milliseconds)
         {
-            if (!double.IsFinite(milliseconds) || milliseconds <= 0.0) return;
+            if (!double.IsFinite(milliseconds)) return;
             judgeWindows[Math.Clamp(index, 0, 4)] = milliseconds;
         }
 
@@ -183,7 +191,12 @@ namespace InfinityCreating.Play
 
         public PlaySession()
         {
-            for (int i = 0; i < 7; i++) { Lanes[i] = new List<LaneNote>(); lastHeld[i] = double.NegativeInfinity; }
+            for (int i = 0; i < 7; i++)
+            {
+                Lanes[i] = new List<LaneNote>();
+                VisualLanes[i] = new List<LaneNote>();
+                lastHeld[i] = double.NegativeInfinity;
+            }
         }
 
         // ------------------------------------------------------------------ build
@@ -210,28 +223,52 @@ namespace InfinityCreating.Play
                         if (e.Bpm > 1) bpm = e.Bpm;
                         break;
                     case 0:
-                        Add(e.Lane, NoteKind.Chip, e.Ms);
+                        AddNote(e.Lane, NoteKind.Chip, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
                         break;
                     case 1:
-                        Add(4 + e.Lane, NoteKind.BumperWide, e.Ms);
+                        AddNote(4 + e.Lane, NoteKind.BumperWide, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
                         break;
                     case 8:
-                        Add(4 + e.Lane, NoteKind.BumperChip, e.Ms);
+                        AddNote(4 + e.Lane, NoteKind.BumperChip, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
                         break;
                     case 6:
-                        Add(e.Lane, NoteKind.MineKey, e.Ms);
+                        AddNote(e.Lane, NoteKind.MineKey, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
                         break;
                     case 7:
-                        Add(4 + e.Lane, NoteKind.MineBumper, e.Ms);
+                        AddNote(4 + e.Lane, NoteKind.MineBumper, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
                         break;
                     case 2:
                     {
-                        double msPerBeat = 60000.0 / bpm;
+                        var group = chart.GroupOrNull(e.GroupId);
+                        if (group != null && group.NoInput)
+                        {
+                            // A fake hold is drawn from head to tail and never judged.
+                            if (e.Lane >= 0 && e.Lane < 4)
+                                VisualLanes[e.Lane].Add(new LaneNote
+                                {
+                                    Ms = e.Ms, Kind = NoteKind.Hold, End = e.End,
+                                    GroupId = e.GroupId
+                                });
+                            break;
+                        }
+
+                        // A timinggroup may carry its own hold-density tempo; the song BPM map is
+                        // untouched, so gmk beat positions stay where the charter put them.
+                        double densityBpm = group != null && group.HasDensity
+                            ? group.DensityAt(e.Ms, bpm)
+                            : bpm;
+                        if (!(densityBpm > 1.0)) densityBpm = bpm;
+                        double msPerBeat = 60000.0 / densityBpm;
                         int parts = (int)Math.Floor(Math.Max(0, e.End - e.Ms - 150.0) / msPerBeat);
                         var note = new LaneNote
                         {
                             Ms = e.Ms, Kind = NoteKind.Hold, End = e.End,
-                            MsPerBeat = msPerBeat, Parts = parts
+                            MsPerBeat = msPerBeat, Parts = parts, GroupId = e.GroupId
                         };
                         if (e.Lane >= 0 && e.Lane < 4) Lanes[e.Lane].Add(note);
                         NoteCount += 2 + parts;
@@ -241,10 +278,19 @@ namespace InfinityCreating.Play
             }
         }
 
-        void Add(int lane, NoteKind kind, double ms)
+        static bool IsNoInput(VscChart chart, int groupId)
+            => chart.GroupOrNull(groupId)?.NoInput == true;
+
+        void AddNote(int lane, NoteKind kind, double ms, int groupId, bool noInput)
         {
             if (lane < 0 || lane >= 7) return;
-            Lanes[lane].Add(new LaneNote { Ms = ms, Kind = kind });
+            var note = new LaneNote { Ms = ms, Kind = kind, GroupId = groupId };
+            if (noInput)
+            {
+                VisualLanes[lane].Add(note);
+                return;
+            }
+            Lanes[lane].Add(note);
             NoteCount++;
         }
 
@@ -408,6 +454,9 @@ namespace InfinityCreating.Play
                     continue;
                 }
 
+                // Autoplay hits ordinary notes at their timestamp, regardless of the miss window.
+                if (Autoplay) break;
+
                 double window = n.Kind == NoteKind.Hold ? JudgeWindow(3) : JudgeWindow(4);
                 if (passed <= window) break;
 
@@ -481,7 +530,7 @@ namespace InfinityCreating.Play
                     next[lane]++;
                     break;
                 default:
-                    // chip / bumper / mine are handled by AutoMiss at their own windows
+                    // Mines are handled by AutoMiss.
                     if (n.Kind == NoteKind.Chip || n.Kind == NoteKind.BumperChip || n.Kind == NoteKind.BumperWide)
                     {
                         JudgeNow(Judge.Acrit, false, lane,
@@ -643,5 +692,8 @@ namespace InfinityCreating.Play
         }
 
         public IEnumerable<LaneNote> LaneNotes(int lane) { return Lanes[lane]; }
+
+        /// <summary>noinput notes for a lane; drawn only, never judged.</summary>
+        public IEnumerable<LaneNote> VisualLaneNotes(int lane) { return VisualLanes[lane]; }
     }
 }

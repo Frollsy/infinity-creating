@@ -20,7 +20,7 @@ Shader "InfinityCreating/NoteSkinBlend"
             #pragma fragment frag
             #include "UnitySprites.cginc"
             sampler2D _SourceSkin, _TargetSkin;
-            float2 _SourceScale, _TargetScale;
+            float2 _TargetScale;
             float _SkinMix;
 
             float4 SampleSkin(sampler2D skin, float2 uv, float2 scale)
@@ -34,9 +34,9 @@ Shader "InfinityCreating/NoteSkinBlend"
 
             float4 frag(v2f input) : SV_Target
             {
-                float4 source = SampleSkin(_SourceSkin, input.texcoord, _SourceScale);
-                float4 target = SampleSkin(_TargetSkin, input.texcoord, _TargetScale);
-                float4 color = lerp(source, target, _SkinMix);
+                float4 source = SampleSkin(_SourceSkin, input.texcoord, float2(1, 1));
+                float4 target = SampleSkin(_TargetSkin, input.texcoord, _TargetScale) * _SkinMix;
+                float4 color = target + source * (1.0 - target.a);
                 color.rgb *= input.color.rgb;
                 return color * input.color.a;
             }

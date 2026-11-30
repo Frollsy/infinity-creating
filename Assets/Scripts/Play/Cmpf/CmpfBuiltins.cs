@@ -109,16 +109,16 @@ namespace InfinityCreating.Play.Cmpf
                 call.RequireArgs(2, "array_push");
                 CmpfArray array = call.Array(0);
                 array.Items.Add(call.Args[1]);
-                return CmpfValue.FromArray(array);
+                return CmpfValue.Undefined;
             });
             table.Register("array_insert", call =>
             {
                 call.RequireArgs(3, "array_insert");
                 CmpfArray array = call.Array(0);
-                int position = (int)Math.Round(call.Number(2), MidpointRounding.AwayFromZero);
-                if (position < 0) position = 0;
-                if (position > array.Length) position = array.Length;
-                array.Items.Insert(position, call.Args[1]);
+                double position = call.Number(2);
+                if (!double.IsFinite(position) || position < 0 || position > array.Length)
+                    throw CmpfException.IndexError("cannot insert out of array", call.Line);
+                array.Items.Insert((int)position, call.Args[1]);
                 return CmpfValue.FromArray(array);
             });
             table.Register("array_pop", call =>
@@ -174,7 +174,8 @@ namespace InfinityCreating.Play.Cmpf
             });
             table.Register("struct_get_names", call =>
             {
-                call.RequireArgs(1, "struct_get_names");
+                // The reference's unused second parameter can receive the implicit environment.
+                call.RequireAtLeast(1, "struct_get_names");
                 var names = new CmpfArray();
                 foreach (string key in call.Struct(0).Fields.Keys)
                     names.Items.Add(CmpfValue.FromString(key));

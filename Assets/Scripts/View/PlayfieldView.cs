@@ -105,10 +105,12 @@ namespace InfinityCreating.View
             public int Lane;
             public Play.NoteKind Kind;
             public int IndexInLane;
+            public int GroupId;
             public Play.LaneNote Source;
         }
 
         readonly List<RenderNote> notes = new List<RenderNote>();
+        readonly List<RenderNote> visualNotes = new List<RenderNote>();
         Play.PlaySession session;
         int firstVisibleNote;
         int stableLane;
@@ -282,11 +284,32 @@ namespace InfinityCreating.View
                         Lane = lane,
                         Kind = n.Kind,
                         IndexInLane = index++,
+                        GroupId = n.GroupId,
                         Source = n,
                     });
                 }
             }
             notes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
+
+            visualNotes.Clear();
+            for (int lane = 0; lane < 7; lane++)
+            {
+                int index = 0;
+                foreach (var n in session.VisualLaneNotes(lane))
+                {
+                    visualNotes.Add(new RenderNote
+                    {
+                        Ms = n.Ms,
+                        End = n.End,
+                        Lane = lane,
+                        Kind = n.Kind,
+                        IndexInLane = index++,
+                        GroupId = n.GroupId,
+                        Source = n,
+                    });
+                }
+            }
+            visualNotes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
         }
 
         /// <summary>
@@ -309,8 +332,11 @@ namespace InfinityCreating.View
         /// downward Y. Unity is upward, so the result is mirrored: unityY = 180 - y.
         /// </summary>
         float YOf(double distance, int lane, Play.NoteMotionSnapshot snapshot)
+            => YOf(distance, lane, 0, snapshot);
+
+        float YOf(double distance, int lane, int group, Play.NoteMotionSnapshot snapshot)
         {
-            double yGm = snapshot.Y(distance, lane);
+            double yGm = snapshot.Y(distance, lane, group);
             return (float)(180.0 - (NoteAlignmentOffset + yGm));
         }
 
@@ -338,7 +364,11 @@ namespace InfinityCreating.View
 
             double futureDistance = 0.0;
             for (int lane = 0; lane < Play.NoteMotion.LaneCount; lane++)
-                futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane));
+                for (int index = 0; index < motion.GroupCount; index++)
+                {
+                    int groupId = motion.GroupIdAt(index);
+                    futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane, groupId));
+                }
             double scrollTimeMs = motion.ScrollTimeMs;
 
             for (int i = firstVisibleNote; i < notes.Count; i++)
@@ -352,16 +382,16 @@ namespace InfinityCreating.View
 
                 double distance = n.Ms - scrollTimeMs;
                 if (distance > futureDistance) break;
-                float y = YOf(distance, n.Lane, motion);
+                float y = YOf(distance, n.Lane, n.GroupId, motion);
                 // Position is not a lifetime signal. Negative velocity can legitimately park a
                 // future note below the field before it rises toward the judgement line.
                 // The original pressed-hold drawer has no viewport rejection, so active holds
                 // must not be discarded merely because a mod moved the sampled body off screen.
                 if (n.Kind != Play.NoteKind.Hold && y < -50f) continue;
 
-                float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane));
-                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane));
-                float rotation = (float)motion.NoteRotation;
+                float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
+                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane, n.GroupId));
+                float rotation = (float)motion.Rotation(n.GroupId);
                 float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
                 float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
                 // The original picks frame 0/1 with `subimg = i >= 2`: blue on lanes 0-1,
@@ -369,7 +399,7 @@ namespace InfinityCreating.View
                 int side = n.Lane >= 2 ? 1 : 0;
                 var chipArt = chipSprites[side];
                 var holdArt = holdBodySprites[side];
-                float green = side == 0 ? noteSkins.Green : 0f;
+                float green = side == 0 ? noteSkins.AllisonMix : 0f;
 
                 if (n.Kind == Play.NoteKind.Hold && n.End > n.Ms)
                 {
@@ -382,9 +412,9 @@ namespace InfinityCreating.View
                     bool activeHold = session != null && session.IsHoldTracked(n.Source);
                     int holdOrder = RenderPriority.Hold(activeHold);
 
-                    float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane));
+                    float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane, n.GroupId));
                     float tailGm = (float)(NoteAlignmentOffset + 6.0
-                        + motion.Y(n.End - scrollTimeMs, n.Lane));
+                        + motion.Y(n.End - scrollTimeMs, n.Lane, n.GroupId));
                     float tailAnchorY = 180f - tailGm;
                     bool hasBody = TryGetHoldBodyBounds(
                         headGm, tailGm, activeHold || headConsumed,
@@ -451,6 +481,115 @@ namespace InfinityCreating.View
                         DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 7 = bumper mine
+                        break;
+                }
+            }
+
+            RenderVisualNotes(motion, futureDistance, scrollTimeMs, judgeLineY);
+        }
+
+        /// <summary>How long a noinput note keeps drawing after it passes the judgement line.</summary>
+        const double VisualFadeMs = 200.0;
+
+        /// <summary>
+        /// Draws noinput-group notes. They follow the same group motion as real notes but never
+        /// touch the judgement cursors; the head keeps travelling after the line and fades out
+        /// (aff's noinput notes behave the same way).
+        /// </summary>
+        void RenderVisualNotes(Play.NoteMotionSnapshot motion, double futureDistance,
+            double scrollTimeMs, float judgeLineY)
+        {
+            if (visualNotes.Count == 0) return;
+            for (int i = 0; i < visualNotes.Count; i++)
+            {
+                var n = visualNotes[i];
+                if (n.Ms > motion.DrawUntilMs) break;
+                double distance = n.Ms - scrollTimeMs;
+                if (distance > futureDistance) break;
+
+                bool hold = n.Kind == Play.NoteKind.Hold && n.End > n.Ms;
+                double tailDistance = hold ? n.End - scrollTimeMs : distance;
+                if (tailDistance < -VisualFadeMs) continue;
+
+                stableLane = n.Lane;
+                stableNoteIndex = n.IndexInLane;
+                stablePart = 0;
+
+                float fade = tailDistance >= 0
+                    ? 1f
+                    : Mathf.Clamp01((float)(1.0 + tailDistance / VisualFadeMs));
+                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane, n.GroupId)) * fade;
+                float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
+                float rotation = (float)motion.Rotation(n.GroupId);
+                float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
+                float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
+                int side = n.Lane >= 2 ? 1 : 0;
+                var chipArt = chipSprites[side];
+                float green = side == 0 ? noteSkins.AllisonMix : 0f;
+
+                if (hold)
+                {
+                    float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane, n.GroupId));
+                    float tailGm = (float)(NoteAlignmentOffset + 6.0
+                        + motion.Y(tailDistance, n.Lane, n.GroupId));
+                    Color tint = new Color(1f, 1f, 1f, noteAlpha);
+                    var holdArt = holdBodySprites[side];
+                    if (TryGetHoldBodyBounds(headGm, tailGm, false,
+                            out float bodyTop, out float bodyBottom))
+                    {
+                        float h = bodyTop - bodyBottom;
+                        float mid = (bodyTop + bodyBottom) * 0.5f;
+                        if (holdArt != null)
+                            DrawSkinned(SkinPart.Body, side, holdArt, green, x, mid,
+                                1f, h, RenderPriority.Hold(false), tint);
+                        else
+                            DrawQuad(x, mid, (float)HoldBodyWidth, h,
+                                new Color(0.93f, 0.93f, 0.93f, 0.16f * noteAlpha),
+                                RenderPriority.Hold(false));
+                    }
+                    DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, noteAlpha, SkinPart.Head);
+                    DrawHeadTail(x, 180f - tailGm, RenderPriority.Hold(false), side,
+                        noteAlpha, SkinPart.Tail);
+                    continue;
+                }
+
+                float y = YOf(distance, n.Lane, n.GroupId, motion);
+                switch (n.Kind)
+                {
+                    case Play.NoteKind.Chip:
+                        if (chipArt != null)
+                            DrawSkinned(SkinPart.Chip, side, chipArt, green,
+                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                                new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        else
+                            DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
+                                new Color(0.93f, 0.93f, 0.93f, noteAlpha),
+                                RenderPriority.Note, rotation);
+                        break;
+                    case Play.NoteKind.BumperWide:
+                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        break;
+                    case Play.NoteKind.BumperChip:
+                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        break;
+                    case Play.NoteKind.MineKey:
+                        if (mineSprite != null)
+                            DrawSkinned(SkinPart.Mine, 0, mineSprite, green,
+                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                                new Color(1f, 1f, 1f, noteAlpha), rotation);
+                        else
+                            DrawQuad(x, y - rotOffsetY, (float)NoteHeight, (float)NoteHeight,
+                                new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha),
+                                RenderPriority.Note, rotation);
+                        break;
+                    case Play.NoteKind.MineBumper:
+                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                            RenderPriority.Note,
+                            new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
                 }
             }
@@ -559,7 +698,7 @@ namespace InfinityCreating.View
                     greenLaneOverlay = new GameObject("Allison Lane Overlay").AddComponent<SpriteRenderer>();
                     greenLaneOverlay.transform.SetParent(root, false);
                     greenLaneOverlay.transform.position = new Vector3(160f, 90f, 0f);
-                    greenLaneOverlay.sortingOrder = RenderPriority.Track + 1;
+                    greenLaneOverlay.sortingOrder = RenderPriority.DrivenLine + 1;
                     greenLaneOverlay.sprite = art;
                 }
             }
@@ -588,7 +727,7 @@ namespace InfinityCreating.View
                 float originX = set == 2 ? 22f : 53f;
                 float offset = frame.rect.width * 0.5f - originX;
                 var part = set == 0 ? SkinPart.Bumper : set == 1 ? SkinPart.Timing : SkinPart.BumperMine;
-                DrawSkinned(part, index, frame, index == 0 ? noteSkins.Green : 0f,
+                DrawSkinned(part, index, frame, index == 0 ? noteSkins.AllisonMix : 0f,
                     x + offset, y, 1f, 1f, order, tint ?? Color.white, rotationDeg);
                 return;
             }
@@ -654,8 +793,13 @@ namespace InfinityCreating.View
             float scaleX, float scaleY, int order, Color tint, float rotation = 0f)
         {
             var source = noteSkins.Select(skin, noteSkins.Skin, part, frame, normal);
-            var target = green > 0f ? noteSkins.Select(skin, 4, part, frame, source) : source;
-            if (source == target || green >= 1f)
+            var target = green > 0f ? noteSkins.Select(skin, 4, part, frame, null) : null;
+            if (target == null)
+            {
+                DrawArt(source, x, y, scaleX, scaleY, order, tint, rotation);
+                return;
+            }
+            if (green >= 1f || part == SkinPart.Mine || part == SkinPart.BumperMine)
             {
                 DrawArt(target, x, y, scaleX, scaleY, order, tint, rotation);
                 return;
@@ -672,14 +816,14 @@ namespace InfinityCreating.View
                 skinBlendMaterial = new Material(shader);
             }
 
-            float width = Mathf.Max(source.rect.width, target.rect.width);
-            float height = Mathf.Max(source.rect.height, target.rect.height);
+            // The original bakes Allison over frame 0 of the normal skin in its own bounds.
+            float width = normal.rect.width;
+            float height = normal.rect.height;
             var renderer = DrawArt(whiteSprite, x, y, width * scaleX, height * scaleY, order, tint, rotation);
             if (renderer == null) return;
             renderer.sharedMaterial = skinBlendMaterial;
-            skinProperties.SetTexture("_SourceSkin", source.texture);
+            skinProperties.SetTexture("_SourceSkin", normal.texture);
             skinProperties.SetTexture("_TargetSkin", target.texture);
-            skinProperties.SetVector("_SourceScale", new Vector4(width / source.rect.width, height / source.rect.height));
             skinProperties.SetVector("_TargetScale", new Vector4(width / target.rect.width, height / target.rect.height));
             skinProperties.SetFloat("_SkinMix", green);
             renderer.SetPropertyBlock(skinProperties);
@@ -691,7 +835,7 @@ namespace InfinityCreating.View
             var art = chipSprites[side];
             Color tint = new Color(1f, 1f, 1f, alpha);
             if (art != null)
-                DrawSkinned(part, side, art, side == 0 ? noteSkins.Green : 0f, x, y, 1f, 1f, order, tint);
+                DrawSkinned(part, side, art, side == 0 ? noteSkins.AllisonMix : 0f, x, y, 1f, 1f, order, tint);
             else DrawQuad(x, y, (float)LaneWidth, (float)NoteHeight, tint, order);
         }
 

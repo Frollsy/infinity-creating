@@ -15,6 +15,7 @@ namespace InfinityCreating.Play
         public const int DefaultColor = 16777215;
         public const double DefaultCloseSeconds = 1.0;
         public const float InitialWidth = 12f;
+        public const string AnyColorFlag = "slash_anycol";
 
         public static bool IsCallbackEvent(string name)
             => name.Equals("slash_anycol_new", StringComparison.OrdinalIgnoreCase)

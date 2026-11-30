@@ -169,6 +169,37 @@ namespace InfinityCreating.Play.Cmpf
     /// </summary>
     public static class CmpfInterpreter
     {
+        /// <summary>Checks every compiled call site, including branches a run might not reach.</summary>
+        public static void ValidateCalls(CmpfScript script, CmpfFunctionTable functions)
+        {
+            ValidateSection(script, script.Init, functions);
+            ValidateSection(script, script.Main, functions);
+            ValidateSection(script, script.Finish, functions);
+        }
+
+        static void ValidateSection(CmpfScript script, CmpfCode code, CmpfFunctionTable functions)
+        {
+            if (code == null) return;
+            foreach (CmpfInstruction ins in code.Instructions)
+                if (ins.Op == CmpfOp.Call)
+                    ResolveCall(functions, script, code, script.Constants[ins.A].Display(), ins.Line);
+        }
+
+        static CmpfFunction ResolveCall(CmpfFunctionTable functions, CmpfScript script,
+            CmpfCode code, string name, int line)
+        {
+            if (!functions.TryGetEntry(name, out CmpfFunctionEntry entry))
+                throw CmpfException.Name_("unknown function '" + name + "'", line);
+            if (entry.MinRisk > CmpfRiskLevels.Parse(script.Meta.RiskLevel))
+                throw CmpfException.PermissionError(
+                    "function '" + name + "' needs a higher RISK_LEVEL ("
+                    + CmpfRiskLevels.Name(entry.MinRisk) + ")", line);
+            if (entry.InitOnly && code.Section != "Init")
+                throw CmpfException.PermissionError(
+                    "function '" + name + "' can only be used in the ::Init:: block", line);
+            return entry.Function;
+        }
+
         public static void Execute(CmpfScript script, CmpfCode code, CmpfState state,
             CmpfFunctionTable functions)
         {
@@ -288,19 +319,7 @@ namespace InfinityCreating.Play.Cmpf
                         string name = script.Constants[ins.A].Display();
                         var args = new CmpfValue[argc];
                         for (int i = argc - 1; i >= 0; i--) args[i] = Pop(stack, ins.Line);
-                        if (!functions.TryGetEntry(name, out CmpfFunctionEntry entry))
-                            throw CmpfException.Name_("unknown function '" + name + "'", ins.Line);
-                        // Permission checks mirror mpfParseCall: the function's tier must not
-                        // exceed the script's #RISK_LEVEL, and INIT-only names stay in ::Init::.
-                        if (entry.MinRisk > CmpfRiskLevels.Parse(script.Meta.RiskLevel))
-                            throw CmpfException.PermissionError(
-                                "function '" + name + "' needs a higher RISK_LEVEL ("
-                                + CmpfRiskLevels.Name(entry.MinRisk) + ")", ins.Line);
-                        if (entry.InitOnly && code.Section != "Init")
-                            throw CmpfException.PermissionError(
-                                "function '" + name + "' can only be used in the ::Init:: block",
-                                ins.Line);
-                        CmpfFunction function = entry.Function;
+                        CmpfFunction function = ResolveCall(functions, script, code, name, ins.Line);
                         var call = new CmpfInvocation
                         {
                             Args = args,

@@ -99,6 +99,5 @@ Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc` 谱�
 - 脚本的全局变量只覆盖常用项：`op_autoplay`、`gamefps`、`name`、`rscore`、`money`、`highest_class`、`battery`（没有档案系统，其中 `rscore` / `money` / `highest_class` 恒为 0、`battery` 恒为 100），实例变量支持 `cc.song_speed` 与 `cc.currentbeataccurate`。
 - `add_judge_cnt` 会同步计数、准确率与 combo，但不更新原版的 x_accuracy 与 pace 显示；`good` 判定按原版规则不增加 combo。
 - 代理房间以 1280×720 渲染，最终按窗口缩放；原版 `set_resolution` 一类画布倍率不提供。
-- `chorus_greenleft_overlay` 只做轨道覆盖层与 note 绿色调，不切换成完整的 Allison 皮肤集。
 
 详见随包的 `THIRD_PARTY_NOTICES.txt`。

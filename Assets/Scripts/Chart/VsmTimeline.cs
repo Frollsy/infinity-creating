@@ -167,6 +167,9 @@ namespace InfinityCreating
                     continue;
                 }
 
+                string mod = parts[5].Trim();
+                if (mod.StartsWith("!", StringComparison.Ordinal)) continue;
+
                 if (!TryNumber(parts[1], out double duration) ||
                     !TryEndpoint(parts[3], out double from) ||
                     !TryEndpoint(parts[4], out double to) ||
@@ -176,11 +179,20 @@ namespace InfinityCreating
                     continue;
                 }
 
-                string mod = parts[5].Trim();
                 if (mod.Length == 0)
                 {
                     timeline.Warnings.Add("VSM line " + (i + 1) + ": empty mod name");
                     continue;
+                }
+
+                if (GroupModSuffix.TrySplit(mod, out string groupBase, out int groupId))
+                {
+                    if (!GroupModSuffix.IsSupportedBase(groupBase))
+                        timeline.Warnings.Add("VSM line " + (i + 1) + ": '" + mod
+                            + "' is not a group-scoped mod");
+                    else if (chart == null || chart.GroupOrNull(groupId) == null)
+                        timeline.Warnings.Add("VSM line " + (i + 1) + ": mod '" + mod
+                            + "' references missing timinggroup " + groupId);
                 }
 
                 if (!TryBeatRange(parts[0], out double start, out double end, out double step, out int count))

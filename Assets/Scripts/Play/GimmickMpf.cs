@@ -10,6 +10,35 @@ namespace InfinityCreating.Play
     {
         const double Pi = Math.PI;
 
+        enum BuiltIn { None, Quake, Spin3D, Wiggle, Swirl, RamQuake, RamWiggle, RamFlicker,
+            SpinProxyZero, SpinProxyOne, SpinProxies }
+
+        public static bool HasBuiltIn(string objectName, string name)
+            => ResolveBuiltIn(objectName, name) != BuiltIn.None;
+
+        static BuiltIn ResolveBuiltIn(string objectName, string name)
+        {
+            if (string.Equals(objectName, "obj_ram_gimmick", StringComparison.OrdinalIgnoreCase))
+            {
+                if (name.IndexOf("@195@", StringComparison.Ordinal) >= 0) return BuiltIn.RamQuake;
+                if (name.IndexOf("@472@", StringComparison.Ordinal) >= 0) return BuiltIn.RamWiggle;
+                if (name.IndexOf("@981@", StringComparison.Ordinal) >= 0) return BuiltIn.RamFlicker;
+                return BuiltIn.None;
+            }
+            if (ProxyCompositionState.IsMode00Object(objectName))
+            {
+                if (name.Equals("spinProxyZero", StringComparison.OrdinalIgnoreCase)) return BuiltIn.SpinProxyZero;
+                if (name.Equals("spinProxyOne", StringComparison.OrdinalIgnoreCase)) return BuiltIn.SpinProxyOne;
+                if (name.Equals("spinProxies", StringComparison.OrdinalIgnoreCase)) return BuiltIn.SpinProxies;
+                return BuiltIn.None;
+            }
+            if (name.Equals("quake", StringComparison.OrdinalIgnoreCase)) return BuiltIn.Quake;
+            if (name.Equals("spin3D", StringComparison.OrdinalIgnoreCase)) return BuiltIn.Spin3D;
+            if (name.Equals("wiggle", StringComparison.OrdinalIgnoreCase)) return BuiltIn.Wiggle;
+            if (name.Equals("swirl", StringComparison.OrdinalIgnoreCase)) return BuiltIn.Swirl;
+            return BuiltIn.None;
+        }
+
         public static void Apply(VsmTimeline timeline, double timeMs,
             GimmickProxySnapshot[] proxies, int proxyCount, ModValueStore store = null)
         {
@@ -19,45 +48,44 @@ namespace InfinityCreating.Play
             proxyCount = Math.Min(proxyCount, proxies.Length);
 
             double beat = timeline.BeatAtTime(timeMs);
-            bool mode00 = ProxyCompositionState.IsMode00Object(timeline.ObjectName);
-            bool ram = string.Equals(timeline.ObjectName, "obj_ram_gimmick",
-                StringComparison.OrdinalIgnoreCase);
             for (int i = 0; i < timeline.PerFrameEvents.Count; i++)
             {
                 var entry = timeline.PerFrameEvents[i];
                 if (beat <= entry.StartBeat || beat >= entry.EndBeat) continue;
 
-                string name = entry.Name;
-                if (ram)
+                switch (ResolveBuiltIn(timeline.ObjectName, entry.Name))
                 {
-                    if (name.IndexOf("@195@", StringComparison.Ordinal) >= 0)
+                    case BuiltIn.RamQuake:
                         Quake(store, timeline, timeMs, beat, proxies, proxyCount, ram: true);
-                    else if (name.IndexOf("@472@", StringComparison.Ordinal) >= 0)
+                        break;
+                    case BuiltIn.RamWiggle:
                         RamWiggle(store, timeline, timeMs, beat, proxies, proxyCount);
-                    else if (name.IndexOf("@981@", StringComparison.Ordinal) >= 0)
+                        break;
+                    case BuiltIn.RamFlicker:
                         RamFlicker(store, timeline, timeMs, beat, proxies, proxyCount);
-                    continue;
-                }
-
-                if (mode00)
-                {
-                    if (name.Equals("spinProxyZero", StringComparison.OrdinalIgnoreCase))
+                        break;
+                    case BuiltIn.SpinProxyZero:
                         Spin00Proxy(store, timeline, timeMs, beat, proxies, proxyCount, 0);
-                    else if (name.Equals("spinProxyOne", StringComparison.OrdinalIgnoreCase))
+                        break;
+                    case BuiltIn.SpinProxyOne:
                         Spin00Proxy(store, timeline, timeMs, beat, proxies, proxyCount, 1);
-                    else if (name.Equals("spinProxies", StringComparison.OrdinalIgnoreCase))
+                        break;
+                    case BuiltIn.SpinProxies:
                         Spin00Proxies(store, timeline, timeMs, beat, proxies, proxyCount);
-                    continue;
+                        break;
+                    case BuiltIn.Quake:
+                        Quake(store, timeline, timeMs, beat, proxies, proxyCount, ram: false);
+                        break;
+                    case BuiltIn.Spin3D:
+                        Spin3D(store, timeline, timeMs, beat, proxies, proxyCount);
+                        break;
+                    case BuiltIn.Wiggle:
+                        Wiggle(store, timeline, timeMs, beat, proxies, proxyCount);
+                        break;
+                    case BuiltIn.Swirl:
+                        Swirl(store, timeline, timeMs, beat, proxies, proxyCount);
+                        break;
                 }
-
-                if (name.Equals("quake", StringComparison.OrdinalIgnoreCase))
-                    Quake(store, timeline, timeMs, beat, proxies, proxyCount, ram: false);
-                else if (name.Equals("spin3D", StringComparison.OrdinalIgnoreCase))
-                    Spin3D(store, timeline, timeMs, beat, proxies, proxyCount);
-                else if (name.Equals("wiggle", StringComparison.OrdinalIgnoreCase))
-                    Wiggle(store, timeline, timeMs, beat, proxies, proxyCount);
-                else if (name.Equals("swirl", StringComparison.OrdinalIgnoreCase))
-                    Swirl(store, timeline, timeMs, beat, proxies, proxyCount);
             }
         }
 

@@ -39,6 +39,8 @@ namespace InfinityCreating.Play.Cmpf
         readonly CmpfFunctionTable functions = new CmpfFunctionTable();
         readonly HashSet<string> registered =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> missingGameVars =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public CmpfScriptHost(ModValueStore store)
         {
@@ -80,7 +82,7 @@ namespace InfinityCreating.Play.Cmpf
 
         public CmpfScheduler Scheduler { get; } = new CmpfScheduler();
 
-        /// <summary>On-screen debug messages raised by short_msg.</summary>
+        /// <summary>On-screen dialogs raised by short_msg and script errors.</summary>
         public CmpfMessageQueue Messages { get; } = new CmpfMessageQueue();
 
         /// <summary>
@@ -88,6 +90,9 @@ namespace InfinityCreating.Play.Cmpf
         /// the lines instead.
         /// </summary>
         public Action<string> LogLine { get; set; }
+
+        /// <summary>Game log sink for unavailable original-game variables.</summary>
+        public Action<string> GameVarWarning { get; set; }
 
         /// <summary>Chart the script is running against; null means no timeline.</summary>
         public VsmTimeline Timeline { get; set; }
@@ -118,7 +123,7 @@ namespace InfinityCreating.Play.Cmpf
         {
             TimeMs = timeMs;
             Scheduler.Update(timeMs, Store);
-            Messages.Prune(timeMs);
+            Messages.Advance(timeMs);
         }
 
         public void Reset()
@@ -126,6 +131,7 @@ namespace InfinityCreating.Play.Cmpf
             Scheduler.Clear();
             Messages.Clear();
             registered.Clear();
+            missingGameVars.Clear();
         }
 
         // ------------------------------------------------------------ functions
@@ -405,10 +411,12 @@ namespace InfinityCreating.Play.Cmpf
         {
             call.RequireArgs(2, "set_judge_timing");
             ICmpfJudge judge = RequireJudge("set_judge_timing", call.Line);
-            int slot = (int)Math.Round(call.Number(0), MidpointRounding.AwayFromZero);
-            if (slot < 0 || slot > 4)
-                throw CmpfException.FuncError("set_judge_timing: slot must be 0..4", call.Line);
-            judge.SetJudgeWindow(slot, call.Number(1));
+            double slot = Math.Truncate(call.Number(0));
+            if (!double.IsFinite(slot) || slot < 0 || slot > int.MaxValue)
+                throw CmpfException.FuncError("set_judge_timing: invalid array index", call.Line);
+            double milliseconds = call.Number(1);
+            // GML can extend cc.timings, but judgement only reads its first five entries.
+            if (slot < 5) judge.SetJudgeWindow((int)slot, milliseconds);
             return CmpfValue.Undefined;
         }
 
@@ -433,28 +441,38 @@ namespace InfinityCreating.Play.Cmpf
         CmpfValue GetGameVarGlobal(CmpfInvocation call)
         {
             call.RequireArgs(1, "get_game_var_global");
-            if (GameVars == null)
-                throw CmpfException.FuncError("get_game_var_global: no game state available",
-                    call.Line);
             string name = call.Text(0);
-            if (GameVars.TryReadGlobal(name, out CmpfValue value)) return value;
-            throw CmpfException.FuncError(
-                "get_game_var_global: no variable named " + name, call.Line);
+            CmpfValue value = CmpfValue.Undefined;
+            if (GameVars != null && GameVars.TryReadGlobal(name, out value)) return value;
+            return UnavailableGameVar("global." + name, value);
         }
 
         CmpfValue GetGameVarInstance(CmpfInvocation call)
         {
             call.RequireArgs(3, "get_game_var_instance");
-            if (GameVars == null)
-                throw CmpfException.FuncError("get_game_var_instance: no game state available",
-                    call.Line);
             string objectName = call.Text(0);
             string name = call.Text(1);
-            int index = (int)Math.Round(call.Number(2), MidpointRounding.AwayFromZero);
-            if (GameVars.TryReadInstance(objectName, name, index, out CmpfValue value))
+            double index = call.Number(2);
+            CmpfValue value = CmpfValue.Undefined;
+            if (GameVars != null && index >= 0 && index <= int.MaxValue &&
+                GameVars.TryReadInstance(objectName, name, (int)index, out value))
                 return value;
-            throw CmpfException.FuncError(
-                "get_game_var_instance: no variable " + objectName + "." + name, call.Line);
+            return UnavailableGameVar(objectName + "[" +
+                index.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]." + name,
+                value);
+        }
+
+        CmpfValue UnavailableGameVar(string name, CmpfValue fallback)
+        {
+            if (fallback.Kind == CmpfKind.Undefined) fallback = CmpfValue.FromNumber(0);
+            if (GameVarWarning != null && missingGameVars.Add(name))
+            {
+                string display = fallback.Display();
+                if (fallback.Kind == CmpfKind.String) display = "\"" + display + "\"";
+                GameVarWarning("[Infinity/Creating] cmpf: unavailable game variable '" + name
+                    + "', using " + display);
+            }
+            return fallback;
         }
         ICmpfJudge RequireJudge(string name, int line)
         {
