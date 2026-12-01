@@ -1,6 +1,6 @@
 # Infinity/Creating — Vivid Stasis 自定义谱模拟器（Unity）
 
-Windows 1.0.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RELEASE-README.md)。
+Windows 1.2.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RELEASE-README.md)。
 
 读取 `Custom Songs` 里的 `.vsc` 自定义谱面并游玩：4 条主轨 + 左/中/右 bumper 轨，
 判定/连击/分数按原版规则实现（依据见 `../vividstasis-sim/JUDGEMENT.md`），
@@ -23,7 +23,7 @@ Windows 1.0.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RE
 
 ## 运行
 
-**编辑器**：用 Unity 6（6000.0.58f2）打开本工程 → 打开 `Assets/Scenes/Main.unity` → Play。
+**编辑器**：用 Unity 6000.3.28f1 打开本工程 → 打开 `Assets/Scenes/Main.unity` → Play。
 
 **独立版**：已构建在 `Build/InfinityCreating.exe`（1600x900）。
 
@@ -70,10 +70,14 @@ Windows 1.0.0 的安装说明和当前可用 GMK 清单见 [发行版 README](RE
 | 其它 VSM 演出 | 🟡 `plaudite_pburst`、`imgskew*` 已接；`.vsv` 仍使用恒等映射并告警 |
 | 自定义 MPF（`cmpf/`） | ✅ 词法/解析/字节码 VM、`::Init:: / ::Main:: / ::Finish::` 区间调度、白名单函数与 `#RISK_LEVEL` 权限、`call_callback_mod` 全部回调型 gimmick、`log_mpf.*` / `mpfruntime.*` 日志与屏幕错误提示 |
 | gimmick 值存储 | ✅ `ModValueStore` 覆盖层（store → 时间轴 → 出厂默认），全部采样器统一走 `ModRead` |
-| 皮肤 | ✅ `changeskin` 值 0..3 = normal / stopmotion / extendnova / stargazers（受 `ENABLE_SKIN_CHANGE` 门控）；`chorus_greenleft_overlay` 提供 Allison 轨道覆盖层与左侧绿色调 |
+| `.vsc 时间组` | ✅ aff 式 `timinggroup(...){...}` 块：`speed`、`density`/`density(ms,bpm)`、`noinput` 假 note、显式 `id`、`//` 注释；块不能嵌套，块内拒绝 type 3 |
+| 组级 gmk | ✅ `...groupN` 轨道，支持整组与车道×组；偏移/旋转是增量，透明度/滚动是倍率；缺失组会在加载时警告 |
+| 皮肤 | ✅ `changeskin` 值 0..3 = normal / stopmotion / extendnova / stargazers（受 `ENABLE_SKIN_CHANGE` 门控）；`chorus_greenleft_overlay` 按原版做 8-bit 分档烘焙（Allison 混合） |
 | 暂停 / 结算 | ✅ PAUSE 面板、结算页；全部判定完成后在 `max(谱面结束, 音乐结束)` 自动进入，音频停止 |
 
 > 完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)；
+> 时间组给谱师的说明见 [docs/VSC-TIMINGGROUP.md](docs/VSC-TIMINGGROUP.md)，给制谱器开发的格式规范见
+> [docs/VSC-TIMINGGROUP-SPEC.md](docs/VSC-TIMINGGROUP-SPEC.md)；
 > 从 KuroakiGimmick 能移植什么见 [docs/PORT-KG.md](docs/PORT-KG.md)；
 > **接手开发请先读 [docs/HANDOFF-2026-11-13.md](docs/HANDOFF-2026-11-13.md)**；
 > 分层、硬规则与重构计划见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（提交前请过一遍）。
@@ -121,11 +125,11 @@ tools/
 
 ```powershell
 # 解析对拍 + 自动播放断言（结果写到 TestReport.txt）
-& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+& 'D:\unities\editors\63LTS\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
     -executeMethod InfinityCreating.EditorTools.ChartTests.RunAll -logFile 'E:\vs-tests.log'
 
 # 构建
-& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+& 'D:\unities\editors\63LTS\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
     -executeMethod InfinityCreating.EditorTools.BuildScript.Build -logFile 'E:\vs-build.log'
 ```
 
@@ -135,7 +139,7 @@ tools/
 完整 note motion 另做 53 张谱、100ms 网格和事件边界采样；独立 Python Oracle：
 
 ```powershell
-& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+& 'D:\unities\editors\63LTS\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
     -executeMethod InfinityCreating.EditorTools.NoteMotionOracle.Export `
     -noteMotionOracleOutput 'E:\infinity-creating\TestArtifacts\note_motion_samples.tsv' `
     -logFile 'E:\vs-note-motion-oracle.log'
@@ -145,7 +149,7 @@ python tools\vsm_note_motion_oracle.py
 `.vsp / img*` 使用同一套事件、100ms 网格和独立 GML Oracle：
 
 ```powershell
-& 'D:\unity6000058f2\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
+& 'D:\unities\editors\63LTS\Editor\Unity.exe' -batchmode -quit -projectPath 'E:\infinity-creating' `
     -executeMethod InfinityCreating.EditorTools.ImageMotionOracle.Export `
     -vspImageOracleOutput 'E:\infinity-creating\TestArtifacts\vsp_image_samples.tsv' `
     -logFile 'E:\vs-vsp-oracle-export.log'
@@ -154,6 +158,6 @@ python tools\vsp_image_motion_oracle.py
 
 ## 下一步
 
-通用 NoteMotion、动态背景粒子、`.vsp/img*`、文本层和 legacy proxy 主链已经完成。
-下一步是当前语料实际使用的 checker/star/slash/distorted-fate 等专项 native UI/粒子，
-详见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+时间组（速度 / 长条密度 / 假 note / 组级 gmk）已经完成，cmpf 与参考实现的语义差异也收了一轮。
+后续优先：组级静态视觉（tint / order / skin）、图形化制谱器、更多真实谱面的时间组回归，
+以及 `.vsv` 实装。详见 [docs/ROADMAP.md](docs/ROADMAP.md)。

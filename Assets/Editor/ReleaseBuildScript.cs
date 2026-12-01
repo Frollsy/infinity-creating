@@ -51,6 +51,12 @@ namespace InfinityCreating.EditorTools
                     new UTF8Encoding(false));
                 File.Copy("RELEASE-README.md", Path.Combine(stage, "README.md"));
                 File.Copy("THIRD_PARTY_NOTICES.txt", Path.Combine(stage, "THIRD_PARTY_NOTICES.txt"));
+                string docs = Path.Combine(stage, "docs");
+                Directory.CreateDirectory(docs);
+                File.Copy("docs/VSC-TIMINGGROUP.md",
+                    Path.Combine(docs, "VSC-TIMINGGROUP.md"));
+                File.Copy("docs/VSC-TIMINGGROUP-SPEC.md",
+                    Path.Combine(docs, "VSC-TIMINGGROUP-SPEC.md"));
                 ZipFile.CreateFromDirectory(stage, pendingArchive,
                     System.IO.Compression.CompressionLevel.Optimal, true);
                 string hash = Hash(pendingArchive);
