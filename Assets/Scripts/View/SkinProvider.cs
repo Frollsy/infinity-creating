@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -33,6 +33,9 @@ namespace InfinityCreating.View
         readonly Sprite[] mine = new Sprite[1];
         readonly Sprite[][] bumper = { new Sprite[3], new Sprite[3], new Sprite[3] };
         readonly Sprite[] laneOverlay = new Sprite[1];
+        /// <summary>Bottom-centre pivots (press beams), cached by asset path.</summary>
+        readonly System.Collections.Generic.Dictionary<string, Sprite> bottomAnchoredCache =
+            new System.Collections.Generic.Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
         readonly Sprite[] holdOverlay = new Sprite[1];
         readonly Texture2D[] judge = new Texture2D[6];
         readonly Texture2D[] combo = new Texture2D[10];
@@ -143,6 +146,26 @@ namespace InfinityCreating.View
         }
 
         public Sprite LaneOverlay() => LoadSprite(laneOverlay, 0, "Play/sp_laneOverlay_0");
+
+        /// <summary>
+        /// <c>o_pressindicator</c>'s beam: 22x144, bottom-centre origin so the lane press tween
+        /// scales it upward out of the judgement line. Lanes 0-1 use frame 0, lanes 2-3 frame 1.
+        /// </summary>
+        public Sprite PressIndicator(int frame, bool allison = false)
+        {
+            if (!LoadExternalArt) return null;
+            string path = allison
+                ? "Play/sp_pressindicator_allison_" + Mathf.Clamp(frame, 0, 1)
+                : "Play/sp_pressindicator_" + Mathf.Clamp(frame, 0, 1);
+            if (bottomAnchoredCache.TryGetValue(path, out var cached)) return cached;
+            var texture = LoadTexture(path);
+            Sprite sprite = null;
+            if (texture != null)
+                sprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height),
+                    new Vector2(0.5f, 0f), 1f, 0, SpriteMeshType.FullRect);
+            bottomAnchoredCache[path] = sprite;
+            return sprite;
+        }
 
         public Sprite HoldOverlay() => LoadSprite(holdOverlay, 0, "Play/sp_holdnote_overlay_0");
 
@@ -1042,6 +1065,13 @@ namespace InfinityCreating.View
 
         /// <summary>FC / AC / autoplay badges (frame 0 = FC, 1 = AC, 2 = autoplay).</summary>
         public Texture2D FcBadge(int frame) => InfoTexture("Play/sp_hud_fc_" + Mathf.Clamp(frame, 0, 2));
+
+        /// <summary>
+        /// <c>o_fcac_2025</c>'s wordmark: sp_fullcombo (40x22) for a miss-free run and sp_allcrit
+        /// (52x22) for an all-critical one.
+        /// </summary>
+        public Texture2D FcAcWordmark(bool allCritical)
+            => InfoTexture(allCritical ? "Play/sp_allcrit_0" : "Play/sp_fullcombo_0");
 
         readonly System.Collections.Generic.Dictionary<string, Texture2D> infoCache =
             new System.Collections.Generic.Dictionary<string, Texture2D>();

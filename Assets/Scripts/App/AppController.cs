@@ -122,6 +122,13 @@ namespace InfinityCreating.App
         /// </summary>
         public double VisualOffsetMs { get; set; }
 
+        /// <summary>
+        /// <c>op_gimmick_offset</c>: adds to the other two for the .vsm timeline only. The original
+        /// folds all three into <c>BeatFromBPMListAndTime</c>, so effects lag notes by this extra
+        /// amount without moving notes or judgement.
+        /// </summary>
+        public double GimmickOffsetMs { get; set; }
+
         /// <summary>Player op_note_speed; VSM's scrollspeed default is speed/5+1.</summary>
         public int NoteSpeed { get; set; } = 1;
 
@@ -130,12 +137,21 @@ namespace InfinityCreating.App
             appliedSettings = settings;
             TimingOffsetMs = settings.TimingOffsetMs;
             VisualOffsetMs = settings.VisualOffsetMs;
+            GimmickOffsetMs = settings.GimmickOffsetMs;
             NoteSpeed = settings.NoteSpeed;
             Autoplay = settings.Autoplay;
         }
 
         /// <summary>Song time the renderer should draw; visuals use timing + visual offset, like the original.</summary>
         public double VisualTimeMs => clock.NowMs - TimingOffsetMs - VisualOffsetMs;
+
+        /// <summary>
+        /// Song time the .vsm timeline is sampled at. The original's <c>BeatFromBPMListAndTime</c>
+        /// subtracts <c>timing + visual + gimmick</c>, so every gimmick — background, images, text,
+        /// note-motion mods, playspeed and jumpto triggers — lands <c>GimmickOffsetMs</c> after the
+        /// notes it belongs to when this is positive.
+        /// </summary>
+        public double GimmickTimeMs => clock.NowMs - TimingOffsetMs - VisualOffsetMs - GimmickOffsetMs;
 
         /// <summary>Song time judgement compares against (<c>currentms - op_timing_offset</c>).</summary>
         public double JudgeTimeMs => clock.NowMs - TimingOffsetMs;
@@ -293,6 +309,8 @@ namespace InfinityCreating.App
                 MusicEndMs = 0;
                 LastNoteMs = maxT;
                 LastPlaybackJumpMs = double.NaN;
+                EndStarted = false;
+                EndStartedAtMs = 0.0;
                 MusicControlEnabled = musicControlEnabled;
                 SkinChangeEnabled = skinChangeEnabled;
                 DistortBackgroundEnabled = distortBackgroundEnabled;
@@ -498,6 +516,21 @@ namespace InfinityCreating.App
             clock.Pause();
         }
 
+        // ------------------------------------------------------------- end of chart
+
+        /// <summary>
+        /// Reaction time between the chart finishing and the results screen. The playfield keeps
+        /// running for a moment so the last hits and the FC/AC celebration are not cut off.
+        /// </summary>
+        public const double EndReactionSeconds = 3.0;
+
+        /// <summary>True once the chart finished and the closing delay is running.</summary>
+        public bool EndStarted { get; private set; }
+        public double EndStartedAtMs { get; private set; }
+
+        /// <summary>Milliseconds since the chart finished; negative before it does.</summary>
+        public double EndElapsedMs => EndStarted ? clock.NowMs - EndStartedAtMs : -1.0;
+
         // ------------------------------------------------------------------ update
         /// <summary>Advances the clock and judges input. Does nothing outside of Play (or while paused).</summary>
         public void Update(double deltaMs, bool[] held, bool[] pressed)
@@ -511,30 +544,32 @@ namespace InfinityCreating.App
                 clock.Advance(deltaMs);
                 double currentMs = clock.NowMs;
 
-                // Everything below works on visual time, because that is what the gimmick samplers
-                // evaluate the timeline at; using song time here would make the store and the
-                // renderer disagree about "now".
-                double currentVisualMs = currentMs - TimingOffsetMs - VisualOffsetMs;
-                double previousVisualMs = previousMs - TimingOffsetMs - VisualOffsetMs;
+                // Everything below works on gimmick time, because that is what the gimmick samplers
+                // evaluate the timeline at (the original subtracts timing + visual + gimmick inside
+                // BeatFromBPMListAndTime); using song time here would make the store and the renderer
+                // disagree about "now".
+                double currentGimmickMs = currentMs - TimingOffsetMs - VisualOffsetMs - GimmickOffsetMs;
+                double previousGimmickMs = previousMs - TimingOffsetMs - VisualOffsetMs - GimmickOffsetMs;
 
                 // Clear the previous frame's consumed slash flag before timeline and script writes.
                 if (AnyColorSlashRequested) Mods.Write(Play.SlashGimmick.AnyColorFlag, 0.0);
 
                 // The timeline reclaims any stored value it is still animating before the script
                 // layer runs, so a script write stays the last word of the frame.
-                Mods.Refresh(Vsm, previousVisualMs, currentVisualMs);
+                Mods.Refresh(Vsm, previousGimmickMs, currentGimmickMs);
                 // Script tweens and scheduled writes land before the scripts run, so a script write
                 // stays the last word of the frame.
-                CmpfHost.Update(currentVisualMs);
-                CmpfScripts.Update(Vsm, currentVisualMs);
+                CmpfHost.Update(currentGimmickMs);
+                CmpfScripts.Update(Vsm, currentGimmickMs);
                 AnyColorSlashRequested =
                     string.Equals(Vsm?.ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase)
                     && Mods.TryRead(Play.SlashGimmick.AnyColorFlag, out double slashFlag) && slashFlag > 0.0;
 
-                // playspeed fires as a callback; every event crossed in this frame composes.
+                // playspeed fires as a callback; every event crossed in this frame composes. It is a
+                // gimmick event, so its crossings are found on gimmick time as well.
                 if (MusicControlEnabled &&
                     Play.PlaySpeedGimmick.TryFindCrossings(
-                        Vsm, previousMs, currentMs, out double speedFactor, out int speedLine))
+                        Vsm, previousGimmickMs, currentGimmickMs, out double speedFactor, out int speedLine))
                 {
                     ApplyMusicSpeed(MusicSpeed * speedFactor, speedLine);
                     currentMs = clock.NowMs;
@@ -542,7 +577,7 @@ namespace InfinityCreating.App
 
                 if (MusicControlEnabled &&
                     Play.JumptoBeatGimmick.TryFindCrossing(
-                        Vsm, previousMs, currentMs, out var jump))
+                        Vsm, previousGimmickMs, currentGimmickMs, out var jump))
                 {
                     clock.Seek(jump.TargetMs);
                     // Values written before the jump must not follow the playhead across it.
@@ -572,7 +607,16 @@ namespace InfinityCreating.App
             // Do not end early when a song has an outro, and do not cut a chart short when its
             // judgement data extends beyond the loaded audio.
             if (JudgedCount >= Session.NoteCount && clock.NowMs >= DurationMs)
-                OpenResults();
+            {
+                // Let the closing reactions play out before the results screen replaces the
+                // playfield; the FC/AC celebration keeps animating during this window.
+                if (!EndStarted)
+                {
+                    EndStarted = true;
+                    EndStartedAtMs = clock.NowMs;
+                }
+                if (clock.NowMs - EndStartedAtMs >= EndReactionSeconds * 1000.0) OpenResults();
+            }
             else if (clock.NowMs > Math.Max(DurationMs, LastNoteMs + 2500))
                 clock.Pause();
         }
@@ -756,7 +800,7 @@ namespace InfinityCreating.App
             if (key.StartsWith("mod_", StringComparison.Ordinal))
             {
                 string mod = name.Substring(4);
-                double current = Mods.Read(Vsm, mod, VisualTimeMs, double.NaN);
+                double current = Mods.Read(Vsm, mod, GimmickTimeMs, double.NaN);
                 if (double.IsNaN(current)) current = ModDefaultFor(mod) ?? double.NaN;
                 if (double.IsNaN(current)) return false;
                 value = CmpfValue.FromNumber(current);
@@ -780,9 +824,9 @@ namespace InfinityCreating.App
                 "song_speed" => MusicSpeed,
                 "currentms" => NowMs,
                 "cpos" => NowMs / 1000.0,
-                "currentbeataccurate" => Vsm.BeatAtTime(VisualTimeMs),
-                "bpm" => Vsm.BpmAtTime(VisualTimeMs),
-                "bps" => Vsm.BpmAtTime(VisualTimeMs) / 60.0,
+                "currentbeataccurate" => Vsm.BeatAtTime(GimmickTimeMs),
+                "bpm" => Vsm.BpmAtTime(GimmickTimeMs),
+                "bps" => Vsm.BpmAtTime(GimmickTimeMs) / 60.0,
                 "notecount" => Session.NoteCount,
                 "enable_music_control" => MusicControlEnabled ? 1 : 0,
                 "enable_skin_change" => SkinChangeEnabled ? 1 : 0,

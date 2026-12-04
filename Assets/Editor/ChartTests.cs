@@ -105,6 +105,8 @@ namespace InfinityCreating.EditorTools
                     session.Miss, session.MaxCombo, session.Score, perfect));
             }
 
+            CheckChartStats(sb);
+            CheckGimmickOffset(sb);
             CheckGimmickCrop(sb);
             CheckGimmickProxySampling(sb);
             CheckRenderPriority(sb);
@@ -114,11 +116,18 @@ namespace InfinityCreating.EditorTools
             CheckHoldVisualState(sb);
             CheckOffsetSign(sb);
             CheckComboDustOffsets(sb);
+            CheckHudReference(sb);
+            CheckPressIndicator(sb);
+            CheckFocusPolicy(sb);
+            CheckPauseTransition(sb);
+            CheckEndSequence(sb);
+            CheckFcAcEffect(sb);
             CheckHitIndicatorFade(sb);
             CheckMultiHitBatch(sb);
             CheckBumperLaneArbitration(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
+            CheckSettingsLayout(sb);
             CheckKeyBindings(sb);
             CheckExternalStorageSchema(sb);
             CheckResourceCachingAndAutoMode(sb);
@@ -460,6 +469,498 @@ namespace InfinityCreating.EditorTools
         }
 
         /// <summary>
+        /// The HUD pieces ported from cc_Draw_0 / cc_Draw_64 / o_combodisplay / cc_Create_0:
+        /// the EX score line, the FC / all-critical / autoplay lamps, the judgement tally, the
+        /// pacemaker grade table and the op_minusscore combo content switch.
+        /// </summary>
+        static void CheckHudReference(StringBuilder sb)
+        {
+            int fail = 0;
+
+            // ---- pace bands: cc_Create_0.pace_update reads ">= edge && < next edge"
+            double[] percents = { 0.0, 59.99, 60.0, 79.99, 80.0, 85.0, 90.0, 95.0, 98.0, 99.0,
+                100.0, 100.4, 100.8, 100.9, 101.0 };
+            int[] bandIndex = { 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+            string[] bandLabel = { "E", "E", "D", "D", "C", "B", "A", "AA", "S", "S+", "SS", "SS+",
+                "V", "V+", "VS" };
+            double[] bandBase = { 0.0, 0.0, 60.0, 60.0, 80.0, 85.0, 90.0, 95.0, 98.0, 99.0, 100.0,
+                100.4, 100.8, 100.9, 101.0 };
+            for (int i = 0; i < percents.Length; i++)
+            {
+                var band = Play.PaceGrade.Evaluate(percents[i]);
+                string expected = string.Format(CultureInfo.InvariantCulture, "+{0:0.00}%",
+                    percents[i] - bandBase[i]);
+                string actual = Play.PaceGrade.DeltaText(percents[i], band);
+                bool ok = band.Index == bandIndex[i] && band.Label == bandLabel[i]
+                          && Math.Abs(band.Base - bandBase[i]) < 1e-9
+                          && actual == expected;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "PACE {0:0.00}% -> {1} {2} expected {3}->{4} delta={5} -> {6}",
+                    percents[i], band.Index, band.Label, bandIndex[i], bandLabel[i], actual,
+                    ok ? "ok" : "FAIL"));
+            }
+
+            bool colourOk = Play.PaceGrade.Evaluate(101.0).Rgb == 16777215
+                            && Play.PaceGrade.Evaluate(10.0).Rgb == 8421504
+                            && Play.PaceGrade.Evaluate(70.0).Rgb == 6776317;
+            if (!colourOk) fail++;
+            sb.AppendLine("PACE colours VS=white E=gray D=6776317 -> " + (colourOk ? "ok" : "FAIL"));
+
+            // ---- running percentage: weights 101 / 100 / 75 / 50 / 0
+            double pacePercent = Play.PaceGrade.Percent(4, 3, 2, 1, 1, 11);
+            double paceExpected = (4 * 101.0 + 3 * 100.0 + 2 * 75.0 + 50.0) / 11.0;
+            bool paceOk = Math.Abs(pacePercent - paceExpected) < 1e-9
+                          && Play.PaceGrade.Percent(0, 0, 0, 0, 0, 0) == 0.0;
+            if (!paceOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "PACE percent 4/3/2/1/1={0:0.0000} expected={1:0.0000} empty=0 -> {2}",
+                pacePercent, paceExpected, paceOk ? "ok" : "FAIL"));
+
+            // ---- session aggregates: gamescore, x_accuracy, pace percent
+            var session = new Play.PlaySession
+            {
+                Acrit = 3, EarlyCrit = 1, LateCrit = 1, EarlyGreat = 2, EarlyGood = 1, EarlyMiss = 1,
+            };
+            session.AccuracySum = 3 * 100.0 + 2 * 100.0 + 2 * 75.0 + 50.0;
+            session.AccuracyCount = 10;
+
+            double expectedGameScore = 3 * 3.0 + 2 * 2.0 + 2.0;              // 15
+            double expectedXAccuracy = (3 * 101.0 + 2 * 100.0 + 2 * 75.0 + 50.0) / 1.01 / 10.0;
+            double expectedPace = (3 * 101.0 + 2 * 100.0 + 2 * 75.0 + 50.0) / 10.0;
+            bool sessionOk = Math.Abs(session.GameScore - expectedGameScore) < 1e-9
+                             && Math.Abs(session.XAccuracy - expectedXAccuracy) < 1e-9
+                             && Math.Abs(session.PacePercent - expectedPace) < 1e-9
+                             && Math.Abs(session.Accuracy - 70.0) < 1e-9;
+            if (!sessionOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "SESSION game={0} expected={1} xacc={2:0.0000} expected={3:0.0000} pace={4:0.000} expected={5:0.000} acc={6:0.000} -> {7}",
+                session.GameScore, expectedGameScore, session.XAccuracy, expectedXAccuracy,
+                session.PacePercent, expectedPace, session.Accuracy, sessionOk ? "ok" : "FAIL"));
+
+            // ---- FC / AC / autoplay lamps (cc_Draw_0 lines 20-38)
+            int[] lampMasks =
+            {
+                View.HudView.FcIndicatorFrames(true, 0, 0, 0, false),
+                View.HudView.FcIndicatorFrames(true, 0, 0, 0, true),
+                View.HudView.FcIndicatorFrames(true, 0, 1, 0, false),
+                View.HudView.FcIndicatorFrames(true, 0, 0, 2, true),
+                View.HudView.FcIndicatorFrames(true, 1, 0, 0, true),
+                View.HudView.FcIndicatorFrames(false, 0, 0, 0, true),
+                View.HudView.FcIndicatorFrames(false, 2, 1, 1, false),
+            };
+            // cc_Draw_0 also draws the all-critical frame whenever good and great are both zero.
+            int[] lampExpected = { 3, 7, 1, 5, 4, 4, 0 };
+            for (int i = 0; i < lampMasks.Length; i++)
+            {
+                bool ok = lampMasks[i] == lampExpected[i];
+                if (!ok) fail++;
+                sb.AppendLine("HUD lamps case=" + i + " mask=" + lampMasks[i]
+                              + " expected=" + lampExpected[i] + " -> " + (ok ? "ok" : "FAIL"));
+            }
+
+            // ---- cc_Draw_64: the autoplay badge fades in as the HUD fades out
+            float[] uialphas = { 0f, 0.25f, 0.5f, 1f };
+            float[] badgeAlphas = { 1f, 0.75f, 0.5f, 0f };
+            for (int i = 0; i < uialphas.Length; i++)
+            {
+                float actual = View.HudView.AutoplayFixedAlpha(uialphas[i]);
+                bool ok = Math.Abs(actual - badgeAlphas[i]) < 1e-5f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "HUD autoplay uialpha={0:0.00} alpha={1:0.00} expected={2:0.00} -> {3}",
+                    uialphas[i], actual, badgeAlphas[i], ok ? "ok" : "FAIL"));
+            }
+
+            // ---- op_minusscore combo content
+            string[] comboTexts =
+            {
+                View.HudView.ComboDisplayText(1, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+                View.HudView.ComboDisplayText(2, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+                View.HudView.ComboDisplayText(3, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+                View.HudView.ComboDisplayText(4, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+                View.HudView.ComboDisplayText(5, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+                View.HudView.ComboDisplayText(6, 482, 999999.6, 15, 12345.4, 97.5, 100.0),
+            };
+            string[] comboExpected = { "482", "15", "1000000", "12345", "97.50", "100.00" };
+            for (int i = 0; i < comboTexts.Length; i++)
+            {
+                bool ok = comboTexts[i] == comboExpected[i];
+                if (!ok) fail++;
+                sb.AppendLine("HUD combo mode=" + (i + 1) + " text=" + comboTexts[i]
+                              + " expected=" + comboExpected[i] + " -> " + (ok ? "ok" : "FAIL"));
+            }
+            bool digitsOk = View.HudView.ComboDigits("100.00") == "10000"
+                            && View.HudView.ComboDigits("97.50") == "9750"
+                            && View.HudView.ComboDigits("482") == "482";
+            if (!digitsOk) fail++;
+            sb.AppendLine("HUD combo glyph filter -> " + (digitsOk ? "ok" : "FAIL"));
+
+            // The dust origin follows the text actually shown: string_width(text)/2 + 6, where each
+            // glyph advances 15 - 7 = 8px and the trailing separation still counts.
+            string scoreText = View.HudView.ComboDisplayText(3, 58, 1010000.0, 0, 0, 0, 0);
+            float dustScore = View.HudView.ComboDustOffsetForText(scoreText);
+            float dustCombo = View.HudView.ComboDustOffset(58);
+            bool dustOk = Math.Abs(dustScore - 34f) < 1e-4f          // 7 digits
+                          && Math.Abs(dustCombo - 14f) < 1e-4f       // 2 digits
+                          && Math.Abs(View.HudView.ComboDustOffsetForText("100.00") - 26f) < 1e-4f
+                          && Math.Abs(View.HudView.ComboDustOffsetForText(string.Empty)) < 1e-4f
+                          && dustScore > dustCombo;
+            if (!dustOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "HUD combo dust text={0} offset={1:0.#} comboOffset={2:0.#} -> {3}",
+                scoreText, dustScore, dustCombo, dustOk ? "ok" : "FAIL"));
+
+            // ---- layout constants, straight from cc_Draw_0's draw calls
+            bool layoutOk =
+                Math.Abs(View.HudView.ExBoxX - 259f) < 1e-4f && Math.Abs(View.HudView.ExBoxY - 18f) < 1e-4f
+                && Math.Abs(View.HudView.ExValueX - 295f) < 1e-4f && Math.Abs(View.HudView.ExValueY - 19f) < 1e-4f
+                && Math.Abs(View.HudView.EscapeX - 38f) < 1e-4f && Math.Abs(View.HudView.EscapeY - 4f) < 1e-4f
+                && Math.Abs(View.HudView.FcIndicatorX - 209f) < 1e-4f
+                && Math.Abs(View.HudView.FcIndicatorY - 2f) < 1e-4f
+                && Math.Abs(View.HudView.FcIndicatorStep - 9f) < 1e-4f
+                && Math.Abs(View.HudView.AutoplayFixedX - 311f) < 1e-4f
+                && Math.Abs(View.HudView.AutoplayFixedY - 2f) < 1e-4f
+                && Math.Abs(View.HudView.CounterLabelX - 5f) < 1e-4f
+                && Math.Abs(View.HudView.CounterValueX - 88f) < 1e-4f
+                && Math.Abs(View.HudView.CounterTopY - 119f) < 1e-4f
+                && Math.Abs(View.HudView.CounterLineH - 9f) < 1e-4f
+                && Math.Abs(View.HudView.PaceLabelY - 94f) < 1e-4f
+                && Math.Abs(View.HudView.PaceValueX - 92f) < 1e-4f
+                && Math.Abs(View.HudView.PaceStringY - 103f) < 1e-4f;
+            if (!layoutOk) fail++;
+            sb.AppendLine("HUD layout constants -> " + (layoutOk ? "ok" : "FAIL"));
+
+            bool labelsOk = View.HudView.CounterLabels.Length == 5
+                            && View.HudView.EscapeLabel == "Escape"
+                            && Math.Abs(View.HudView.FcIndicatorX + 2f * View.HudView.FcIndicatorStep
+                                        - 227f) < 1e-4f
+                            && View.HudView.CounterLabels[0] == "A-CRIT"
+                            && View.HudView.CounterLabels[4] == "FAILED"
+                            && View.HudView.CounterRgb[0] == 0xFF9900
+                            && View.HudView.CounterRgb[1] == 0xFFFF00
+                            && View.HudView.CounterRgb[2] == 0x00FF00
+                            && View.HudView.CounterRgb[3] == 0x00FFFF
+                            && View.HudView.CounterRgb[4] == 0xFF0000;
+            if (!labelsOk) fail++;
+            sb.AppendLine("HUD tally labels/colours -> " + (labelsOk ? "ok" : "FAIL"));
+
+            // ---- settings defaults and clamping for the four HUD options
+            var settings = new App.AppSettings();
+            bool defaultsOk = settings.ComboDisplay == 1 && settings.FcAcIndicator
+                              && !settings.JudgementCounter && !settings.Pacemaker;
+            settings.ComboDisplay = 0;
+            settings.Clamp();
+            defaultsOk &= settings.ComboDisplay == 1;
+            settings.ComboDisplay = 9;
+            settings.Clamp();
+            defaultsOk &= settings.ComboDisplay == 6;
+            var clone = new App.AppSettings { ComboDisplay = 5, FcAcIndicator = false, Pacemaker = true };
+            var copy = clone.Clone();
+            defaultsOk &= copy.ComboDisplay == 5 && !copy.FcAcIndicator && copy.Pacemaker;
+            if (!defaultsOk) fail++;
+            sb.AppendLine("HUD settings defaults/clamp/clone -> " + (defaultsOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("hud reference checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// o_pressindicator: press wipes image_yscale 0 -> 1 in 1/16 s, release collapses
+        /// image_xscale 1 -> 0 in 0.25 s, both EaseOutCubic, and the draw event only sets
+        /// image_alpha = 0.25 * op_lanebeamopacity * cc.mod_bgalph.
+        /// </summary>
+        static void CheckPressIndicator(StringBuilder sb)
+        {
+            int fail = 0;
+
+            double[] pressAges = { 0.0, 15.625, 31.25, 62.5, 200.0 };
+            float[] pressExpected = { 0f, 0.578125f, 0.875f, 1f, 1f };
+            for (int i = 0; i < pressAges.Length; i++)
+            {
+                float actual = View.PressIndicatorLayer.PressScale(pressAges[i]);
+                bool ok = Math.Abs(actual - pressExpected[i]) < 1e-4f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "PRESS open age={0:0.0}ms scale={1:0.0000} expected={2:0.0000} -> {3}",
+                    pressAges[i], actual, pressExpected[i], ok ? "ok" : "FAIL"));
+            }
+
+            double[] releaseAges = { 0.0, 62.5, 125.0, 250.0, 900.0 };
+            float[] releaseExpected = { 1f, 0.421875f, 0.125f, 0f, 0f };
+            for (int i = 0; i < releaseAges.Length; i++)
+            {
+                float actual = View.PressIndicatorLayer.ReleaseScale(releaseAges[i]);
+                bool ok = Math.Abs(actual - releaseExpected[i]) < 1e-4f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "PRESS close age={0:0.0}ms scale={1:0.0000} expected={2:0.0000} -> {3}",
+                    releaseAges[i], actual, releaseExpected[i], ok ? "ok" : "FAIL"));
+            }
+
+            bool lanes = Math.Abs(View.PressIndicatorLayer.LaneX[0] - 126f) < 1e-4f
+                         && Math.Abs(View.PressIndicatorLayer.LaneX[1] - 149f) < 1e-4f
+                         && Math.Abs(View.PressIndicatorLayer.LaneX[2] - 172f) < 1e-4f
+                         && Math.Abs(View.PressIndicatorLayer.LaneX[3] - 195f) < 1e-4f
+                         && Math.Abs(View.PressIndicatorLayer.BeamY - 144f) < 1e-4f
+                         && View.PressIndicatorLayer.FrameForLane(0) == 0
+                         && View.PressIndicatorLayer.FrameForLane(1) == 0
+                         && View.PressIndicatorLayer.FrameForLane(2) == 1
+                         && View.PressIndicatorLayer.FrameForLane(3) == 1;
+            if (!lanes) fail++;
+            sb.AppendLine("PRESS lanes/frames -> " + (lanes ? "ok" : "FAIL"));
+
+            var layerRoot = new GameObject("press-test");
+            var layer = new View.PressIndicatorLayer(layerRoot.transform, null);
+            layer.Opacity = 0.5f;
+            layer.BackgroundAlpha = 1f;
+            bool alphaOk = Math.Abs(layer.BeamAlpha() - 0.125f) < 1e-4f;
+            layer.Opacity = 1f;
+            alphaOk &= Math.Abs(layer.BeamAlpha() - 0.25f) < 1e-4f;
+            layer.Opacity = 0f;
+            alphaOk &= Math.Abs(layer.BeamAlpha()) < 1e-6f;
+            layer.Opacity = 0.5f;
+            layer.BackgroundAlpha = 0f;
+            alphaOk &= Math.Abs(layer.BeamAlpha()) < 1e-6f;
+            UnityEngine.Object.DestroyImmediate(layerRoot);
+            if (!alphaOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "PRESS alpha 0.25*opacity*bgalph -> {0}", alphaOk ? "ok" : "FAIL"));
+
+            var settings = new App.AppSettings();
+            settings.Clamp();
+            bool settingsOk = settings.LaneBeamOpacity == 50;
+            settings.LaneBeamOpacity = 150;
+            settings.Clamp();
+            settingsOk &= settings.LaneBeamOpacity == 100;
+            settings.LaneBeamOpacity = -5;
+            settings.Clamp();
+            settingsOk &= settings.LaneBeamOpacity == 0;
+            var clone = new App.AppSettings { LaneBeamOpacity = 35 };
+            settingsOk &= clone.Clone().LaneBeamOpacity == 35;
+            if (!settingsOk) fail++;
+            sb.AppendLine("PRESS settings default/clamp/clone -> " + (settingsOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("press indicator checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// op_pause_unfocus (cc_Step_1): with the option off a background window keeps playing, so
+        /// audio must not be muted and the frame rate must stay at the gameplay value. It ships
+        /// disabled, matching define_options.gml's default_value: 0.
+        /// </summary>
+        static void CheckFocusPolicy(StringBuilder sb)
+        {
+            int fail = 0;
+            for (int mask = 0; mask < 4; mask++)
+            {
+                bool pauseUnfocus = (mask & 1) != 0;
+                bool inPlay = (mask & 2) != 0;
+                bool pause = App.FocusPolicy.ShouldPause(pauseUnfocus, inPlay);
+                bool mute = App.FocusPolicy.ShouldMuteAudio(pauseUnfocus, inPlay);
+                bool background = App.FocusPolicy.UseBackgroundFrameRate(pauseUnfocus, inPlay);
+
+                bool pauseExpected = pauseUnfocus && inPlay;
+                bool muteExpected = !inPlay || pauseUnfocus;
+                bool backgroundExpected = !inPlay || pauseUnfocus;
+                bool ok = pause == pauseExpected && mute == muteExpected
+                          && background == backgroundExpected;
+                if (!ok) fail++;
+                sb.AppendLine($"FOCUS pauseUnfocus={pauseUnfocus} inPlay={inPlay} "
+                              + $"pause={pause} mute={mute} bgRate={background} -> {(ok ? "ok" : "FAIL")}");
+            }
+
+            var settings = new App.AppSettings();
+            settings.Clamp();
+            bool defaultsOk = !settings.PauseUnfocus;
+            settings.PauseUnfocus = true;
+            var clone = settings.Clone();
+            defaultsOk &= clone.PauseUnfocus;
+            if (!defaultsOk) fail++;
+            sb.AppendLine("FOCUS settings default/clone -> " + (defaultsOk ? "ok" : "FAIL"));
+            sb.AppendLine("focus policy checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// The pause overlay animates in and out with the same shape as o_2024pause's EaseOutExpo
+        /// tweens: slide plus dim on open, a faster reverse on close, and the chosen action only
+        /// fires once the closing animation finished.
+        /// </summary>
+        static void CheckPauseTransition(StringBuilder sb)
+        {
+            int fail = 0;
+
+            double open = View.PauseView.OpenSeconds;
+            double[] ages = { 0.0, open * 0.5, open, open * 3 };
+            float[] expected = { 0f, 0.875f, 1f, 1f };
+            for (int i = 0; i < ages.Length; i++)
+            {
+                float actual = View.PauseView.OpenProgress(ages[i]);
+                bool ok = Math.Abs(actual - expected[i]) < 1e-4f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "PAUSE open age={0:0.000}s progress={1:0.0000} expected={2:0.0000} -> {3}",
+                    ages[i], actual, expected[i], ok ? "ok" : "FAIL"));
+            }
+
+            double dim = View.PauseView.DimSeconds;
+            float dimMid = View.PauseView.DimProgress(dim * 0.5);
+            bool dimOk = Math.Abs(View.PauseView.DimProgress(0.0)) < 1e-4f
+                         && Math.Abs(dimMid - 0.5f) < 1e-4f
+                         && Math.Abs(View.PauseView.DimProgress(dim) - 1f) < 1e-4f
+                         && Math.Abs(View.PauseView.DimProgress(dim * 4) - 1f) < 1e-4f
+                         && Math.Abs(View.PauseView.DimAlpha - 0.72f) < 1e-4f;
+            if (!dimOk) fail++;
+            sb.AppendLine("PAUSE dim ramp/alpha -> " + (dimOk ? "ok" : "FAIL"));
+
+            double close = View.PauseView.CloseSeconds;
+            bool closeOk = Math.Abs(View.PauseView.CloseProgress(0.0)) < 1e-4f
+                           && Math.Abs(View.PauseView.CloseProgress(close) - 1f) < 1e-4f
+                           && View.PauseView.CloseProgress(close * 0.5) > 0.8f
+                           && View.PauseView.CloseSeconds < View.PauseView.OpenSeconds;
+            if (!closeOk) fail++;
+            sb.AppendLine("PAUSE close faster than open -> " + (closeOk ? "ok" : "FAIL"));
+
+            bool slideOk = Math.Abs(View.PauseView.SlideOffset(0f) - View.PauseView.SlideDistance) < 1e-4f
+                           && Math.Abs(View.PauseView.SlideOffset(0.5f)
+                                       - View.PauseView.SlideDistance * 0.5f) < 1e-4f
+                           && Math.Abs(View.PauseView.SlideOffset(1f)) < 1e-4f;
+            if (!slideOk) fail++;
+            sb.AppendLine("PAUSE slide offset -> " + (slideOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("pause transition checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// The closing sequence: the reaction window before the results screen and that screen's
+        /// entrance, score roll and staggered judgement bars. There is no closing banner — the
+        /// playfield simply keeps running so the last hits and the FC/AC celebration finish.
+        /// </summary>
+        static void CheckEndSequence(StringBuilder sb)
+        {
+            int fail = 0;
+
+            bool timingOk = Math.Abs(App.AppController.EndReactionSeconds - 3.0) < 1e-9;
+            if (!timingOk) fail++;
+            sb.AppendLine($"END reaction={App.AppController.EndReactionSeconds}s "
+                          + $"-> {(timingOk ? "ok" : "FAIL")}");
+
+            bool entranceOk = Math.Abs(View.ResultsView.EntranceProgress(0.0)) < 1e-4f
+                              && Math.Abs(View.ResultsView.EntranceProgress(View.ResultsView.EntranceSeconds) - 1f) < 1e-4f
+                              && Math.Abs(View.ResultsView.ScoreProgress(0.0)) < 1e-4f
+                              && Math.Abs(View.ResultsView.ScoreProgress(View.ResultsView.ScoreRollSeconds) - 1f) < 1e-4f;
+            if (!entranceOk) fail++;
+            sb.AppendLine("RESULTS entrance/score roll -> " + (entranceOk ? "ok" : "FAIL"));
+
+            bool barsOk = true;
+            for (int row = 0; row < 5; row++)
+            {
+                double start = row * View.ResultsView.BarStaggerSeconds;
+                barsOk &= Math.Abs(View.ResultsView.BarProgress(start, row)) < 1e-4f;
+                barsOk &= Math.Abs(View.ResultsView.BarProgress(
+                    start + View.ResultsView.BarGrowSeconds, row) - 1f) < 1e-4f;
+                barsOk &= Math.Abs(View.ResultsView.BarProgress(start - 0.01, row)) < 1e-4f;
+            }
+            if (!barsOk) fail++;
+            sb.AppendLine("RESULTS staggered bars -> " + (barsOk ? "ok" : "FAIL"));
+            sb.AppendLine("end sequence checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// CreateFCIndicator / CreateACIndicator: 8 or 16 hue-lerped bands growing in from the top
+        /// and bottom edges, a wordmark that fades in and scales from 2x wide / 0 tall, and a white
+        /// flash half a second in.
+        /// </summary>
+        static void CheckFcAcEffect(StringBuilder sb)
+        {
+            int fail = 0;
+
+            bool countsOk = View.FcAcOverlayView.BandCount(false) == 8
+                            && View.FcAcOverlayView.BandCount(true) == 16
+                            && Math.Abs(View.FcAcOverlayView.BandDelayMs(false, 1) - 125.0) < 1e-6
+                            && Math.Abs(View.FcAcOverlayView.BandDelayMs(true, 4) - 250.0) < 1e-6;
+            if (!countsOk) fail++;
+            sb.AppendLine("FCAC bands/delays -> " + (countsOk ? "ok" : "FAIL"));
+
+            float[] heights = { 60f, 59.5f, 35.5f, 10f, -12f };
+            int[] indexes = { 0, 1, 7, 10, 12 };
+            for (int i = 0; i < indexes.Length; i++)
+            {
+                float actual = View.FcAcOverlayView.BandMaxHeight(indexes[i]);
+                bool ok = Math.Abs(actual - heights[i]) < 1e-4f;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "FCAC band {0} maxHeight={1:0.#} expected={2:0.#} -> {3}",
+                    indexes[i], actual, heights[i], ok ? "ok" : "FAIL"));
+            }
+
+            float grownHalf = View.FcAcOverlayView.BandHeight(false, 0, 500.0);
+            bool growOk = Math.Abs(View.FcAcOverlayView.BandHeight(false, 0, 0.0)) < 1e-4f
+                          && Math.Abs(grownHalf - 58.125f) < 1e-3f
+                          && Math.Abs(View.FcAcOverlayView.BandHeight(false, 0, 1000.0) - 60f) < 1e-3f
+                          && Math.Abs(View.FcAcOverlayView.BandHeight(true, 4, 250.0)) < 1e-4f;
+            if (!growOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "FCAC band growth t=500ms {0:0.###} (easeOutExpo of 60) -> {1}",
+                grownHalf, growOk ? "ok" : "FAIL"));
+
+            bool wordOk = Math.Abs(View.FcAcOverlayView.WordmarkAlpha(0.0)) < 1e-4f
+                          && Math.Abs(View.FcAcOverlayView.WordmarkAlpha(250.0) - 1f) < 1e-4f
+                          && Math.Abs(View.FcAcOverlayView.WordmarkScaleX(0.0) - 2f) < 1e-4f
+                          && Math.Abs(View.FcAcOverlayView.WordmarkScaleX(500.0) - 1f) < 1e-4f
+                          && Math.Abs(View.FcAcOverlayView.WordmarkScaleY(0.0)) < 1e-4f
+                          && Math.Abs(View.FcAcOverlayView.WordmarkScaleY(500.0) - 1f) < 1e-4f;
+            if (!wordOk) fail++;
+            sb.AppendLine("FCAC wordmark fade/scale -> " + (wordOk ? "ok" : "FAIL"));
+
+            bool flashOk = Math.Abs(View.FcAcOverlayView.FlashAlpha(0.0)) < 1e-4f
+                           && Math.Abs(View.FcAcOverlayView.FlashAlpha(500.0) - 0.5f) < 1e-4f
+                           && Math.Abs(View.FcAcOverlayView.FlashAlpha(875.0) - 0.25f) < 1e-4f
+                           && Math.Abs(View.FcAcOverlayView.FlashAlpha(1250.0)) < 1e-4f;
+            if (!flashOk) fail++;
+            sb.AppendLine("FCAC flash ramp -> " + (flashOk ? "ok" : "FAIL"));
+
+            Color acFirst = View.FcAcOverlayView.BandColor(true, 0);
+            bool colourOk = acFirst.r > 0.95f && acFirst.g < 0.25f
+                            && View.FcAcOverlayView.BandColor(false, 0) != View.FcAcOverlayView.BandColor(false, 7);
+            if (!colourOk) fail++;
+            sb.AppendLine("FCAC band colours -> " + (colourOk ? "ok" : "FAIL"));
+
+            // spawn_particles_area(160, 90, ..., 100, -1.5, 1) at the flash mark.
+            bool countOk = View.FcAcOverlayView.ParticleCount(0) == 0
+                           && View.FcAcOverlayView.ParticleCount(1) == 101
+                           && View.FcAcOverlayView.ParticleCount(2) == 51
+                           && View.FcAcOverlayView.ParticleCount(3) == 34;
+            if (!countOk) fail++;
+            sb.AppendLine("FCAC dust count by density -> " + (countOk ? "ok" : "FAIL"));
+
+            bool dustAlphaOk = Math.Abs(View.FcAcOverlayView.ParticleAlpha(500.0) - 1f) < 1e-4f
+                               && Math.Abs(View.FcAcOverlayView.ParticleAlpha(1000.0) - 0.75f) < 1e-4f
+                               && Math.Abs(View.FcAcOverlayView.ParticleAlpha(2000.0) - 0.25f) < 1e-4f
+                               && Math.Abs(View.FcAcOverlayView.ParticleAlpha(2500.0)) < 1e-4f
+                               && Math.Abs(View.FcAcOverlayView.ParticleAlpha(400.0) - 1f) < 1e-4f;
+            if (!dustAlphaOk) fail++;
+            sb.AppendLine("FCAC dust alpha ramp -> " + (dustAlphaOk ? "ok" : "FAIL"));
+
+            var drift = View.FcAcOverlayView.ParticlePosition(160f, 90f, 1.5f, -1.5f, 1500.0);
+            bool driftOk = Math.Abs(drift.x - 250f) < 1e-3f && Math.Abs(drift.y - 0f) < 1e-3f
+                           && Math.Abs(View.FcAcOverlayView.ParticlePosition(160f, 90f, 0f, 0f, 0.0).x
+                                       - 160f) < 1e-4f;
+            if (!driftOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "FCAC dust drift 1s at 1.5px/frame -> ({0:0.#},{1:0.#}) expected (250,0) -> {2}",
+                drift.x, drift.y, driftOk ? "ok" : "FAIL"));
+
+            Color fcTint = View.FcAcOverlayView.ParticleColor(false, 0f);
+            Color acTintA = View.FcAcOverlayView.ParticleColor(true, 0f);
+            Color acTintB = View.FcAcOverlayView.ParticleColor(true, 1f);
+            bool tintOk = fcTint.b > 0.5f && fcTint.g > 0.5f   // FC starts cyan-ish
+                          && acTintA != acTintB;               // AC spans the wheel
+            if (!tintOk) fail++;
+            sb.AppendLine("FCAC dust tints -> " + (tintOk ? "ok" : "FAIL"));
+            sb.AppendLine("fc/ac effect checks failed=" + fail);
+        }
+
+        /// <summary>
         /// obj_noteIndicatorNew fades image_alpha 1 -> 0 from 1/6s over 1/3s with EaseOutExpo.
         /// </summary>
         static void CheckHitIndicatorFade(StringBuilder sb)
@@ -685,6 +1186,86 @@ namespace InfinityCreating.EditorTools
             ok &= lowDensity.BackgroundParticleDensity == 0;
             sb.AppendLine($"SETTINGS clamp={ok}");
             sb.AppendLine("settings checks failed=" + (ok ? 0 : 1));
+        }
+
+        /// <summary>
+        /// The gameplay settings page grew to nine rows (four of them HUD display options), so it
+        /// lays out in two columns. Every row must stay inside the panel and the columns must not
+        /// overlap, otherwise a row is unreachable with the mouse.
+        /// </summary>
+        static void CheckSettingsLayout(StringBuilder sb)
+        {
+            int fail = 0;
+            var panel = new Rect(View.SettingsView.GameplayPanelX, View.SettingsView.GameplayPanelY,
+                View.SettingsView.GameplayPanelW, View.SettingsView.GameplayPanelH);
+            int rows = View.SettingsView.GameplayRowCount;
+            for (int i = 0; i < rows; i++)
+            {
+                var row = View.SettingsView.GameplayRowRect(i);
+                bool inside = row.x >= panel.x && row.y >= panel.y
+                              && row.xMax <= panel.xMax && row.yMax <= panel.yMax;
+                if (!inside) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "SETTINGS row {0} x={1:0} y={2:0} w={3:0} h={4:0} inside={5}",
+                    i, row.x, row.y, row.width, row.height, inside));
+            }
+
+            bool ordered = true;
+            for (int i = 1; i < View.SettingsView.GameplayLeftRows; i++)
+                ordered &= View.SettingsView.GameplayRowRect(i - 1).yMax
+                           <= View.SettingsView.GameplayRowRect(i).y;
+            for (int i = View.SettingsView.GameplayLeftRows + 1; i < rows; i++)
+                ordered &= View.SettingsView.GameplayRowRect(i - 1).yMax
+                           <= View.SettingsView.GameplayRowRect(i).y;
+            if (!ordered) fail++;
+
+            var leftLast = View.SettingsView.GameplayRowRect(View.SettingsView.GameplayLeftRows - 1);
+            var rightFirst = View.SettingsView.GameplayRowRect(View.SettingsView.GameplayLeftRows);
+            bool gap = rightFirst.x >= leftLast.xMax + 8f;
+            if (!gap) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "SETTINGS columns rows={0} ordered={1} leftMax={2:0} rightX={3:0} gap={4} -> {5}",
+                rows, ordered, leftLast.xMax, rightFirst.x, gap, gap ? "ok" : "FAIL"));
+
+            // A gameplay column is narrower than the full-width rows, so its controls switch to the
+            // compact offsets; they must still end before the row's right edge and never overlap.
+            float column = View.SettingsView.GameplayColumnW;
+            bool narrow = View.SettingsView.IsNarrowRow(column);
+            float labelEdge = View.SettingsView.NarrowLabelInset + View.SettingsView.NarrowDescWidth;
+            bool controlsFit = narrow
+                && View.SettingsView.NarrowTrackX + View.SettingsView.NarrowTrackW <= column
+                && View.SettingsView.NarrowValueX + View.SettingsView.NarrowValueW <= column
+                && View.SettingsView.NarrowButtonX + View.SettingsView.NarrowButtonW <= column
+                && View.SettingsView.NarrowTrackX + View.SettingsView.NarrowTrackW
+                   <= View.SettingsView.NarrowValueX
+                && labelEdge <= View.SettingsView.NarrowButtonX
+                && !View.SettingsView.IsNarrowRow(1218f);
+            if (!controlsFit) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "SETTINGS controls narrow={0} trackEnd={1:0} valueEnd={2:0} buttonEnd={3:0} column={4:0} -> {5}",
+                narrow,
+                View.SettingsView.NarrowTrackX + View.SettingsView.NarrowTrackW,
+                View.SettingsView.NarrowValueX + View.SettingsView.NarrowValueW,
+                View.SettingsView.NarrowButtonX + View.SettingsView.NarrowButtonW,
+                column, controlsFit ? "ok" : "FAIL"));
+
+            // Rows shrank to fit eleven of them: every control must still end inside the row.
+            float rowH = View.SettingsView.GameplayRowH;
+            bool verticalFit =
+                View.SettingsView.RowLabelTop + View.SettingsView.RowLabelH <= rowH
+                && View.SettingsView.RowDescTop + View.SettingsView.RowDescH <= rowH
+                && View.SettingsView.RowControlTop + View.SettingsView.RowControlH <= rowH
+                && View.SettingsView.RowSliderTop + View.SettingsView.RowSliderH <= rowH
+                && View.SettingsView.RowValueTop + View.SettingsView.RowValueH <= rowH;
+            if (!verticalFit) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "SETTINGS vertical rowH={0:0} labelEnd={1:0} descEnd={2:0} controlEnd={3:0} -> {4}",
+                rowH,
+                View.SettingsView.RowLabelTop + View.SettingsView.RowLabelH,
+                View.SettingsView.RowDescTop + View.SettingsView.RowDescH,
+                View.SettingsView.RowControlTop + View.SettingsView.RowControlH,
+                verticalFit ? "ok" : "FAIL"));
+            sb.AppendLine("settings layout checks failed=" + fail);
         }
 
         static void CheckKeyBindings(StringBuilder sb)
@@ -3818,10 +4399,26 @@ namespace InfinityCreating.EditorTools
                 var none = new bool[4];
                 // 5ms steps ~ 200fps: autoplay must land inside the +-35ms AC window
                 int guard = 0;
+                double endStartedAt = double.NaN;
                 while (app.State == App.AppState.Play && guard++ < 120000)
+                {
                     app.Update(5.0, none, none);
+                    if (double.IsNaN(endStartedAt) && app.EndStarted) endStartedAt = app.NowMs;
+                }
 
                 if (app.State != App.AppState.Results) { fail++; sb.AppendLine("FLOW: expected Results after the last note, got " + app.State); }
+                // obj_trackendresult holds the playfield for ~3s before the results screen.
+                double reactionLength = double.IsNaN(endStartedAt) ? -1.0 : app.NowMs - endStartedAt;
+                bool reactionOk = app.EndStarted && !double.IsNaN(endStartedAt)
+                                && Math.Abs(reactionLength - App.AppController.EndReactionSeconds * 1000.0) <= 10.0;
+                if (!reactionOk)
+                {
+                    fail++;
+                    sb.AppendLine("FLOW: end reaction length = " + reactionLength.ToString("F1")
+                                  + "ms, expected " + (App.AppController.EndReactionSeconds * 1000.0) + "ms");
+                }
+                sb.AppendLine($"FLOW end started={app.EndStarted} reaction={reactionLength:F0}ms "
+                              + $"state={app.State}");
                 if (app.Session == null || Math.Abs(app.Session.Score - 1010000.0) > 0.5)
                 {
                     fail++;
@@ -4338,12 +4935,8 @@ namespace InfinityCreating.EditorTools
                 && View.RenderPriority.StableNoteDepth(0, 0, 2)
                                    < View.RenderPriority.StableNoteDepth(0, 0, 0);
             bool autoplayIndependent =
-                Near(View.HudView.AutoplayIndicatorAlpha(
-                    new View.HudState { Autoplay = true, UiAlpha = 0f,
-                        ChromeAlpha = 0f }), 1f)
-                && Near(View.HudView.AutoplayIndicatorAlpha(
-                    new View.HudState { Autoplay = false, UiAlpha = 1f,
-                        ChromeAlpha = 1f }), 0f);
+                Near(View.HudView.AutoplayFixedAlpha(0f), 1f)
+                && Near(View.HudView.AutoplayFixedAlpha(1f), 0f);
             if (!ordered || !vspLayers || !holds || !clamps || !lanes || !stableDepth
                 || !autoplayIndependent)
                 fail++;
@@ -4352,6 +4945,492 @@ namespace InfinityCreating.EditorTools
                           + $"holds={holds} clamp={clamps} lanes={lanes} stable={stableDepth} "
                           + $"autoplay={autoplayIndependent}");
             sb.AppendLine("render priority checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// Song-select six-dimension block: counters against a hand-built chart, the hostile-input
+        /// fallbacks (an absurd chart must not crash or produce NaN), the note count against
+        /// PlaySession for the whole library, and golden values from the reference implementation.
+        /// </summary>
+        static void CheckChartStats(StringBuilder sb)
+        {
+            int fail = 0;
+
+            // ---- hand-built chart: counters, jacks, chains, multi, hold pieces, negative BURST
+            const string sample =
+                "0.00,3,0,b:150|t:0.00|v:undefined|s:undefined\n" +
+                "1000.00,0,0\n" +
+                "1200.00,0,0\n" +
+                "1300.00,0,1\n" +
+                "1600.00,1,0\n" +
+                "2000.00,1,0\n" +
+                "2000.00,0,2\n" +
+                "3000.00,2,2,4500.00\n" +
+                "4000.00,6,3\n";
+            var sampleStats = ChartStats.FromText(sample, 10.0, 0.0, 240.0, "sample");
+            bool counters = sampleStats.NoteCount == 12
+                            && sampleStats.NormalNotes == 5
+                            && sampleStats.HoldNotes == 1
+                            && sampleStats.HoldPieces == 3
+                            && sampleStats.Bumpers == 2
+                            && sampleStats.MultiNotes == 1
+                            && Math.Abs(sampleStats.PeakDensity - 7.15) < 1e-6
+                            && Math.Abs(sampleStats.AverageDensity - 2.86) < 1e-6
+                            && Math.Abs(sampleStats.JackStat - 800.0) < 1e-6
+                            && Math.Abs(sampleStats.ChainStat - 700.0) < 1e-6;
+            if (!counters) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS sample notes={0} normal={1} hold={2} pieces={3} bumpers={4} multi={5} "
+                + "peak={6:0.00} avg={7:0.00} jack={8:0} chain={9:0} -> {10}",
+                sampleStats.NoteCount, sampleStats.NormalNotes, sampleStats.HoldNotes,
+                sampleStats.HoldPieces, sampleStats.Bumpers, sampleStats.MultiNotes,
+                sampleStats.PeakDensity, sampleStats.AverageDensity, sampleStats.JackStat,
+                sampleStats.ChainStat, counters ? "ok" : "FAIL"));
+
+            // a short, sparse chart: CHIP is positive but BURST is negative, and the bar must not go
+            // backwards (the original draws a reversed rectangle there)
+            var sparse = new StringBuilder();
+            sparse.Append("0.00,3,0,b:150|t:0.00|v:undefined|s:undefined\n");
+            for (int i = 0; i < 30; i++)
+                sparse.Append((500.0 + i * 633.3).ToString("0.00", CultureInfo.InvariantCulture)
+                              + ",0," + (i % 4) + "\n");
+            var sparseStats = ChartStats.FromText(sparse.ToString(), 20.0, 0.0, 240.0, "sparse");
+            string burstText = ChartStats.FormatValue(sparseStats.Values.Burst);
+            bool burstNegative = sparseStats.Values.Chip > 0.0
+                                 && sparseStats.Values.Burst < 0.0
+                                 && ChartStats.BarFraction(sparseStats.Values.Burst) == 0f
+                                 && burstText.StartsWith("-", StringComparison.Ordinal)
+                                 && burstText.Length <= 4;
+            if (!burstNegative) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS negative burst chip={0:0.00} burst={1:0.00} fraction={2:0.000} text={3} -> {4}",
+                sparseStats.Values.Chip, sparseStats.Values.Burst,
+                ChartStats.BarFraction(sparseStats.Values.Burst), burstText,
+                burstNegative ? "ok" : "FAIL"));
+
+            // ---- fake notes are not counted, the judged set is what the dimensions describe
+            const string fakeChart =
+                "0.00,3,0,b:150\n" +
+                "timinggroup(noinput){\n" +
+                "1000.00,0,0\n" +
+                "2000.00,2,0,3000.00\n" +
+                "}\n" +
+                "4000.00,0,0\n";
+            var fake = ChartStats.FromText(fakeChart, 10.0, 0.0, 240.0, "fake");
+            bool fakeOk = fake.NoteCount == 1;
+            if (!fakeOk) fail++;
+            sb.AppendLine("STATS fake notes excluded notes=" + fake.NoteCount + " -> "
+                          + (fakeOk ? "ok" : "FAIL"));
+
+            // ---- hostile inputs: nothing may throw, nothing may come back non-finite
+            var hostile = new[]
+            {
+                "-5000.00,0,0\n0.00,3,0,b:150\n0.00,0,0\n",
+                "1e15,0,0\n",
+                "5000.00,0,0\n5000.00,1,1\n5000.00,2,2,1e18\n5000.00,7,3\n",
+                "1000.00,2,0,500.00\n",
+                "garbage\n,,,\n0,0\n",
+                "\n\n\n",
+            };
+            bool hostileOk = true;
+            foreach (string text in hostile)
+            {
+                ChartStatsResult stats;
+                try
+                {
+                    stats = ChartStats.FromText(text, 0.0, double.NaN, 240.0, null);
+                }
+                catch (Exception ex)
+                {
+                    hostileOk = false;
+                    sb.AppendLine("STATS hostile threw: " + ex.GetType().Name);
+                    continue;
+                }
+                bool finite = true;
+                for (int i = 0; i < ChartStatValues.Count; i++)
+                {
+                    double v = stats.Values[i];
+                    if (!double.IsFinite(v)) finite = false;
+                }
+                if (!finite || stats.Values.Gimmick != 0.0)
+                {
+                    hostileOk = false;
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "STATS hostile non-finite or gimmick: {0}", stats));
+                }
+                // every displayed number must fit the value box
+                for (int i = 0; i < ChartStatValues.Count; i++)
+                {
+                    string text2 = ChartStats.FormatValue(stats.Values[i]);
+                    if (text2.Length > 12)
+                    {
+                        hostileOk = false;
+                        sb.AppendLine("STATS hostile long text: " + text2);
+                    }
+                }
+            }
+            if (!hostileOk) fail++;
+            sb.AppendLine("STATS hostile inputs -> " + (hostileOk ? "ok" : "FAIL"));
+
+            // ---- display helpers
+            bool helpers = ChartStats.FormatValue(double.NaN) == "\u2014"
+                           && ChartStats.FormatValue(double.PositiveInfinity) == "\u2014"
+                           && ChartStats.FormatValue(-6.0) == "-6"
+                           && ChartStats.FormatValue(0.0) == "0"
+                           && ChartStats.FormatValue(3199708.0) == "3199708"
+                           && ChartStats.FormatValue(1e13) == "999G+"
+                           && ChartStats.BarFraction(-26.0) == 0f
+                           && Math.Abs(ChartStats.BarFraction(100.0) - 0.5f) < 1e-6
+                           && ChartStats.BarFraction(1e6) == 1f
+                           && Math.Abs(ChartStats.HueOf(0.0) - 55f) < 1e-4
+                           && Math.Abs(ChartStats.HueOf(200.0) - 255f) < 1e-4
+                           && Math.Abs(ChartStats.HueOf(1e6) - 255f) < 1e-4
+                           && ChartStats.OverflowFraction(200.0) == 0f
+                           && Math.Abs(ChartStats.OverflowFraction(300.0) - 0.5f) < 1e-6
+                           && ChartStats.OverflowFraction(1e9) == 1f
+                           && !ChartStats.ShowsGimmickRow(0.0)
+                           && ChartStats.ShowsGimmickRow(112.0)
+                           && Math.Abs(ChartStats.InitialBpm("204") - 408.0) < 1e-9
+                           && Math.Abs(ChartStats.InitialBpm("") - 240.0) < 1e-9;
+            if (!helpers) fail++;
+            sb.AppendLine("STATS display helpers -> " + (helpers ? "ok" : "FAIL"));
+
+            // ---- line scanner: oversized rows, CRLF, BOM, no trailing newline
+            Directory.CreateDirectory(ArtifactDir);
+            string scannerPath = Path.Combine(ArtifactDir, "stats_scanner.vsc");
+            string big = new string('9', 5000) + "\n";
+            File.WriteAllText(scannerPath,
+                "\uFEFF" + big + "1000.00,0,0\r\n2000.00,0,1", new UTF8Encoding(true));
+            int rows = 0;
+            string firstRow = null, lastRow = null;
+            using (var scanner = new VscLineScanner(scannerPath))
+            {
+                while (scanner.Next(out ReadOnlySpan<char> line))
+                {
+                    string text = line.ToString();
+                    if (rows == 0) firstRow = text;
+                    lastRow = text;
+                    rows++;
+                }
+            }
+            bool scannerOk = rows == 2 && firstRow == "1000.00,0,0" && lastRow == "2000.00,0,1";
+            if (!scannerOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS scanner rows={0} first='{1}' last='{2}' -> {3}",
+                rows, firstRow, lastRow, scannerOk ? "ok" : "FAIL"));
+
+            // ---- .vmv weight: the real file, and a synthetic one with the weight after the giant list
+            string apoVmv = Path.Combine(ChartLibrary.DefaultRoot, "APO", "FINALE.vmv");
+            if (File.Exists(apoVmv))
+            {
+                double weight = ChartStats.ReadModWeight(apoVmv);
+                bool ok = Math.Abs(weight - 1352.5) < 0.01;
+                if (!ok) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "STATS vmv weight={0:0.00} -> {1}", weight, ok ? "ok" : "FAIL"));
+            }
+            else
+            {
+                sb.AppendLine("STATS vmv weight skipped (no APO/FINALE.vmv)");
+            }
+
+            string syntheticVmv = Path.Combine(ArtifactDir, "stats_synthetic.vmv");
+            File.WriteAllText(syntheticVmv,
+                "[mods]\nlist=\"" + new string('x', 300000) + "\"\nweight=\"459.00\"\ntotal=\"471\"\n");
+            double late = ChartStats.ReadModWeight(syntheticVmv);
+            bool lateOk = Math.Abs(late - 459.0) < 0.01;
+            if (!lateOk) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS vmv weight after oversized row={0:0.00} -> {1}", late, lateOk ? "ok" : "FAIL"));
+
+            // ---- streaming parity on a generated chart (120k rows, no trailing newline)
+            var generated = new StringBuilder();
+            generated.Append("0.00,3,0,b:150|t:0.00|v:undefined|s:undefined\n");
+            for (int i = 0; i < 120000; i++)
+            {
+                double ms = 500.0 + i * 7.5;
+                switch (i % 9)
+                {
+                    case 0:
+                        generated.Append(ms.ToString("0.00", CultureInfo.InvariantCulture) + ",1,"
+                                         + (i % 3) + "\n");
+                        break;
+                    case 1:
+                        generated.Append(ms.ToString("0.00", CultureInfo.InvariantCulture) + ",2,"
+                                         + (i % 4) + ","
+                                         + (ms + 600).ToString("0.00", CultureInfo.InvariantCulture) + "\n");
+                        break;
+                    case 2:
+                        generated.Append(ms.ToString("0.00", CultureInfo.InvariantCulture) + ",6,0\n");
+                        break;
+                    default:
+                        generated.Append(ms.ToString("0.00", CultureInfo.InvariantCulture) + ",0,"
+                                         + (i % 4) + "\n");
+                        break;
+                }
+            }
+            string generatedText = generated.ToString();
+            string generatedPath = Path.Combine(ArtifactDir, "stats_generated.vsc");
+            File.WriteAllText(generatedPath, generatedText, new UTF8Encoding(false));
+            var streaming = ChartStats.FromFile(generatedPath, 240.0, 459.0, 300.0, "generated");
+            var inMemory = ChartStats.FromText(generatedText, 240.0, 459.0, 300.0, "generated");
+            bool parity = streaming.NoteCount == inMemory.NoteCount
+                          && streaming.NormalNotes == inMemory.NormalNotes
+                          && streaming.HoldPieces == inMemory.HoldPieces
+                          && streaming.Bumpers == inMemory.Bumpers
+                          && streaming.MultiNotes == inMemory.MultiNotes
+                          && Math.Abs(streaming.PeakDensity - inMemory.PeakDensity) < 1e-9
+                          && Math.Abs(streaming.AverageDensity - inMemory.AverageDensity) < 1e-9
+                          && Math.Abs(streaming.Values.Chip - inMemory.Values.Chip) < 1e-9
+                          && Math.Abs(streaming.Values.Gimmick - inMemory.Values.Gimmick) < 1e-9;
+            if (!parity) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS streaming parity notes={0}/{1} chip={2:0.00}/{3:0.00} gimmick={4:0.00} -> {5}",
+                streaming.NoteCount, inMemory.NoteCount, streaming.Values.Chip, inMemory.Values.Chip,
+                streaming.Values.Gimmick, parity ? "ok" : "FAIL"));
+
+            // ---- a 140 MB-shaped hazard: one gigantic row must not be materialised
+            string hugePath = Path.Combine(ArtifactDir, "stats_huge_row.vsc");
+            using (var writer = new StreamWriter(hugePath, false, new UTF8Encoding(false)))
+            {
+                writer.Write(0.00.ToString("0.00", CultureInfo.InvariantCulture) + ",3,0,b:150\n");
+                for (int i = 0; i < 6; i++)
+                    writer.Write(new string('a', 1000000));
+                writer.Write("\n1000.00,0,0\n");
+            }
+            var huge = ChartStats.FromFile(hugePath, 10.0, 0.0, 240.0, "huge");
+            bool hugeOk = huge.NoteCount == 1;
+            if (!hugeOk) fail++;
+            sb.AppendLine("STATS 6 MB single row notes=" + huge.NoteCount + " -> "
+                          + (hugeOk ? "ok" : "FAIL"));
+
+            // ---- library: the panel's note count must equal the playable note count
+            var songs = ChartLibrary.Scan(ChartLibrary.DefaultRoot);
+            int compared = 0, mismatched = 0;
+            foreach (var song in songs)
+            {
+                foreach (string diff in song.Difficulties)
+                {
+                    string path = ChartLibrary.DifficultyPath(song, diff);
+                    if (!File.Exists(path)) continue;
+                    VscChart chart;
+                    try
+                    {
+                        chart = VscParser.ParseFile(path);
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+                    var session = new Play.PlaySession { Autoplay = true };
+                    session.Build(chart, ChartStats.InitialBpm(song.BpmDisplay));
+
+                    double audio = Audio.OggDuration.ReadSeconds(song.AudioPath);
+                    string directory = Path.GetDirectoryName(path) ?? string.Empty;
+                    var query = new ChartStatsQuery(path, Path.Combine(directory, diff + ".vmv"),
+                        song.AudioPath, Path.GetFileName(song.FolderRel),
+                        ChartStats.InitialBpm(song.BpmDisplay));
+                    var stats = ChartStatsService.Compute(query);
+
+                    compared++;
+                    if (stats.NoteCount != session.NoteCount)
+                    {
+                        mismatched++;
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "STATS MISMATCH {0}/{1}: panel {2} session {3} (audio {4:0.00}s)",
+                            song.FolderRel, diff, stats.NoteCount, session.NoteCount, audio));
+                    }
+                }
+            }
+            if (mismatched > 0) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "STATS library note-count parity compared={0} mismatched={1} -> {2}",
+                compared, mismatched, mismatched == 0 ? "ok" : "FAIL"));
+
+            // ---- golden values from the reference implementation (stats_proto.py)
+            string apoFinale = Path.Combine(ChartLibrary.DefaultRoot, "APO", "FINALE.vsc");
+            if (File.Exists(apoFinale))
+            {
+                double audio = Audio.OggDuration.ReadSeconds(
+                    Path.Combine(ChartLibrary.DefaultRoot, "APO", "music.ogg"));
+                var golden = ChartStats.FromFile(apoFinale, audio, ChartStats.ReadModWeight(apoVmv),
+                    ChartStats.InitialBpm("204"), "APO");
+                double[] expected = { 69, 75, 45, 75, 266, 258 };
+                bool goldenOk = true;
+                for (int i = 0; i < ChartStatValues.Count; i++)
+                {
+                    if (Math.Abs(Math.Round(golden.Values[i]) - expected[i]) > 0.5) goldenOk = false;
+                }
+                if (!goldenOk) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "STATS golden APO/FINALE audio={0:0.00}s chip={1:0.00} tech={2:0.00} stream={3:0.00} "
+                    + "chord={4:0.00} burst={5:0.00} gimmick={6:0.00} -> {7}",
+                    audio, golden.Values.Chip, golden.Values.Tech, golden.Values.Stream,
+                    golden.Values.Chord, golden.Values.Burst, golden.Values.Gimmick,
+                    goldenOk ? "ok" : "FAIL"));
+            }
+            else
+            {
+                sb.AppendLine("STATS golden skipped (no APO/FINALE.vsc)");
+            }
+
+            // ---- the game's own cache: checksum, hit, and stale fallback
+            string probeChart = Path.Combine(ChartLibrary.DefaultRoot, "volcanic_svc", "Encore.vsc");
+            string probeVsm = Path.Combine(ChartLibrary.DefaultRoot, "volcanic_svc", "Encore.vsm");
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string probeCache = Path.Combine(localAppData, "VIVIDSTASIS", "Custom Songs", "volcanic_svc",
+                "ENCORE.stats_custom");
+            if (File.Exists(probeChart) && File.Exists(probeCache))
+            {
+                string checksum = ChartStats.EngineChecksum(probeChart, probeVsm);
+                string stored = null;
+                foreach (string line in File.ReadAllLines(probeCache))
+                {
+                    string trimmed = line.Trim();
+                    if (trimmed.StartsWith("checksum=", StringComparison.Ordinal))
+                        stored = trimmed.Substring("checksum=".Length).Trim('"');
+                }
+                bool checksumOk = checksum != null && string.Equals(checksum, stored, StringComparison.OrdinalIgnoreCase);
+                if (!checksumOk) fail++;
+                sb.AppendLine("STATS engine checksum -> " + (checksumOk ? "ok" : "FAIL"));
+
+                double probeAudio = Audio.OggDuration.ReadSeconds(
+                    Path.Combine(ChartLibrary.DefaultRoot, "volcanic_svc", "music.ogg"));
+                string probeVmv = Path.Combine(localAppData, "VIVIDSTASIS", "Custom Songs", "volcanic_svc",
+                    "ENCORE.vmv");
+                if (!File.Exists(probeVmv))
+                    probeVmv = Path.Combine(ChartLibrary.DefaultRoot, "volcanic_svc", "ENCORE.vmv");
+                double probeWeight = ChartStats.ReadModWeight(probeVmv);
+                var query = new ChartStatsQuery(probeChart, probeVmv,
+                    Path.Combine(ChartLibrary.DefaultRoot, "volcanic_svc", "music.ogg"),
+                    "volcanic_svc", ChartStats.InitialBpm("191"), probeCache, probeVsm);
+                var engineStats = ChartStatsService.Compute(query);
+                bool engineOk = engineStats.FromEngineCache
+                                && Math.Abs(Math.Round(engineStats.Values.Tech) - 309) < 0.5
+                                && Math.Abs(Math.Round(engineStats.Values.Stream) - 305) < 0.5
+                                && Math.Abs(Math.Round(engineStats.Values.Chip) - 286) < 0.5
+                                && Math.Abs(Math.Round(engineStats.Values.Chord) - 322) < 0.5
+                                && Math.Abs(Math.Round(engineStats.Values.Burst) - 842) < 0.5
+                                && Math.Abs(Math.Round(engineStats.Values.Gimmick) - 100) < 0.5;
+                if (!engineOk) fail++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "STATS engine cache tech={0:0.00} stream={1:0.00} chip={2:0.00} chord={3:0.00} "
+                    + "burst={4:0.00} gimmick={5:0.00} cached={6} -> {7}",
+                    engineStats.Values.Tech, engineStats.Values.Stream, engineStats.Values.Chip,
+                    engineStats.Values.Chord, engineStats.Values.Burst, engineStats.Values.Gimmick,
+                    engineStats.FromEngineCache, engineOk ? "ok" : "FAIL"));
+
+                // a stale cache (checksum of different files) must fall back to the scan
+                string stalePath = Path.Combine(ArtifactDir, "stats_stale.stats_custom");
+                File.WriteAllText(stalePath, File.ReadAllText(probeCache).Replace(
+                    "checksum=\"", "checksum=\"0"));
+                var stale = ChartStats.TryReadEngineCounters(stalePath, probeChart, probeVsm,
+                    probeAudio, probeWeight, "volcanic_svc");
+                bool staleOk = stale == null;
+                if (!staleOk) fail++;
+                sb.AppendLine("STATS engine cache stale -> " + (staleOk ? "ok" : "FAIL"));
+                try
+                {
+                    File.Delete(stalePath);
+                }
+                catch (IOException)
+                {
+                }
+            }
+            else
+            {
+                sb.AppendLine("STATS engine cache skipped (no volcanic_svc chart/cache)");
+            }
+
+            // ---- layout constants must stay inside the detail panel and clear of the play button
+            bool layout = View.ChartStatsPanel.Left >= 990f
+                          && View.ChartStatsPanel.Left + View.ChartStatsPanel.Width <= 1350f
+                          && View.ChartStatsPanel.DividerY > 678f
+                          && View.ChartStatsPanel.RowTop + 6 * View.ChartStatsPanel.RowPitch <= 950f
+                          && View.ChartStatsPanel.ValueX + View.ChartStatsPanel.ValueWidth <= 1350f;
+            if (!layout) fail++;
+            sb.AppendLine("STATS panel layout -> " + (layout ? "ok" : "FAIL"));
+
+            try
+            {
+                File.Delete(hugePath);
+                File.Delete(generatedPath);
+                File.Delete(scannerPath);
+                File.Delete(syntheticVmv);
+            }
+            catch (IOException)
+            {
+            }
+
+            sb.AppendLine("chart stats checks failed=" + fail);
+        }
+
+        static string ArtifactDir => Path.Combine(Directory.GetCurrentDirectory(), "TestArtifacts");
+
+        /// <summary>
+        /// op_gimmick_offset: the third offset only moves the .vsm timeline, so effects can be pushed
+        /// without moving notes or judgement. Covers the settings plumbing, the clock math and the
+        /// split inside NoteMotion (mods at gimmick time, scroll phase at visual time).
+        /// </summary>
+        static void CheckGimmickOffset(StringBuilder sb)
+        {
+            int fail = 0;
+
+            var settings = new App.AppSettings();
+            bool defaults = Math.Abs(settings.GimmickOffsetMs) < 1e-9;
+            settings.GimmickOffsetMs = 500;
+            settings.Clamp();
+            defaults &= Math.Abs(settings.GimmickOffsetMs - 300) < 1e-9;
+            settings.GimmickOffsetMs = -500;
+            settings.Clamp();
+            defaults &= Math.Abs(settings.GimmickOffsetMs + 300) < 1e-9;
+            var clone = new App.AppSettings { GimmickOffsetMs = 42 }.Clone();
+            defaults &= Math.Abs(clone.GimmickOffsetMs - 42) < 1e-9;
+            if (!defaults) fail++;
+            sb.AppendLine("GIMMICKOFFSET settings default/clamp/clone -> " + (defaults ? "ok" : "FAIL"));
+
+            var save = new App.SaveData();
+            save.ReadSettings(new App.AppSettings { GimmickOffsetMs = -17 });
+            var restored = new App.AppSettings();
+            save.WriteSettings(restored);
+            bool persisted = Math.Abs(restored.GimmickOffsetMs + 17) < 1e-6;
+            if (!persisted) fail++;
+            sb.AppendLine("GIMMICKOFFSET save round-trip -> " + (persisted ? "ok" : "FAIL"));
+
+            var clock = new FakeClock();
+            string root = Path.Combine(Path.GetTempPath(), "IcOffsetTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var app = new App.AppController(root, clock);
+            app.TimingOffsetMs = 10;
+            app.VisualOffsetMs = 20;
+            app.GimmickOffsetMs = 30;
+            clock.NowMs = 1000;
+            bool clockMath = Math.Abs(app.VisualTimeMs - 970) < 1e-6
+                             && Math.Abs(app.GimmickTimeMs - 940) < 1e-6;
+            app.GimmickOffsetMs = 0;
+            clockMath &= Math.Abs(app.GimmickTimeMs - app.VisualTimeMs) < 1e-9;
+            if (!clockMath) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "GIMMICKOFFSET clock visual={0:0} gimmick={1:0} -> {2}",
+                app.VisualTimeMs, app.GimmickTimeMs, clockMath ? "ok" : "FAIL"));
+
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var vsm = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,4,linear,0,20,yoffset,-1\n",
+                chart, 120);
+            var plain = Play.NoteMotionSampler.Sample(vsm, 1000, 1);
+            var shifted = Play.NoteMotionSampler.Sample(vsm, 1000, 1, null, null, 1250);
+            bool split = Math.Abs(plain.YOffset - 10.0) < 1e-6
+                         && Math.Abs(shifted.YOffset - 12.5) < 1e-6
+                         && Math.Abs(plain.ScrollTimeMs - 1000.0) < 1e-9
+                         && Math.Abs(shifted.ScrollTimeMs - 1000.0) < 1e-9;
+            if (!split) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "GIMMICKOFFSET note-motion mods plain={0:0.0} shifted={1:0.0} scroll={2:0}/{3:0} -> {4}",
+                plain.YOffset, shifted.YOffset, plain.ScrollTimeMs, shifted.ScrollTimeMs,
+                split ? "ok" : "FAIL"));
+
+            sb.AppendLine("gimmick offset checks failed=" + fail);
         }
 
         struct Expect

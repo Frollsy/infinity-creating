@@ -88,7 +88,31 @@ namespace InfinityCreating.View
 
         public void DrawGlass(Rect rect, bool focused, bool enabled, bool accent = false)
         {
-            if (Event.current.type != EventType.Repaint || texture == null) return;
+            if (Event.current.type != EventType.Repaint) return;
+            float opacity = enabled ? 0.79f : 0.45f;
+            var tint = accent ? new Color(0.09f, 0.19f, 0.26f, opacity)
+                : new Color(0.11f, 0.13f, 0.16f, opacity);
+
+            // No atmosphere behind the control (the pause overlay sits on top of the gameplay
+            // frame, which has no sampled backdrop), so the glass becomes the same solid tint the
+            // shader would have produced, plus the shared cyan focus edge.
+            if (texture == null)
+            {
+                GUI.color = tint;
+                GUI.DrawTexture(rect, Texture2D.whiteTexture);
+                if (focused)
+                {
+                    GUI.color = ModernUi.Cyan;
+                    float w = Mathf.Max(1f, rect.height * 0.03f);
+                    GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, w), Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(rect.x, rect.yMax - w, rect.width, w), Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(rect.x, rect.y, w, rect.height), Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(rect.xMax - w, rect.y, w, rect.height), Texture2D.whiteTexture);
+                }
+                GUI.color = Color.white;
+                return;
+            }
+
             if (glass == null)
             {
                 var shader = Shader.Find("InfinityCreating/MenuGlass");
@@ -99,9 +123,7 @@ namespace InfinityCreating.View
                 1f - rect.yMax / Screen.height, rect.width / Screen.width,
                 rect.height / Screen.height));
             glass.SetVector("_GlassSize", new Vector2(rect.width, rect.height));
-            float opacity = enabled ? 0.79f : 0.45f;
-            glass.SetColor("_GlassTint", accent ? new Color(0.09f, 0.19f, 0.26f, opacity)
-                : new Color(0.11f, 0.13f, 0.16f, opacity));
+            glass.SetColor("_GlassTint", tint);
             glass.SetFloat("_GlassFocus", focused ? 1f : 0f);
             Graphics.DrawTexture(rect, texture, glass);
         }

@@ -30,6 +30,15 @@ namespace InfinityCreating.App
         /// </summary>
         public double VisualOffsetMs { get; set; }
 
+        /// <summary>
+        /// <c>op_gimmick_offset</c>: shifts only when the .vsm gimmick track is evaluated, so effects
+        /// (background, images, text, note-motion mods) appear earlier or later without moving notes
+        /// or judgement. The original sums it with the other two offsets inside
+        /// <c>BeatFromBPMListAndTime</c>, which is why the effective shift is
+        /// <c>TimingOffsetMs + VisualOffsetMs + GimmickOffsetMs</c>.
+        /// </summary>
+        public double GimmickOffsetMs { get; set; }
+
         /// <summary>1..20, the original's op_note_speed; scroll = speed / 5 + 1.</summary>
         public int NoteSpeed { get; set; } = 1;
 
@@ -47,6 +56,36 @@ namespace InfinityCreating.App
         public bool Autoplay { get; set; }
         public bool Fullscreen { get; set; }
         public bool VSync { get; set; }
+
+        /// <summary>
+        /// <c>op_fcacindicator</c>: draws the FC / all-critical lamps in the HUD's top-right corner.
+        /// The autoplay badge is drawn either way; this only gates the miss-free frames.
+        /// </summary>
+        public bool FcAcIndicator { get; set; } = true;
+
+        /// <summary><c>op_judgement_counter</c>: the per-judgement tally in the lower-left corner.</summary>
+        public bool JudgementCounter { get; set; }
+
+        /// <summary><c>op_pacemaker</c>: the running "当前评级" grade above the tally.</summary>
+        public bool Pacemaker { get; set; }
+
+        /// <summary>
+        /// <c>op_minusscore</c>: what the combo display shows. 1 = combo, 2 = EX score,
+        /// 3 = score, 4 = remaining score, 5 = accuracy, 6 = EX accuracy.
+        /// </summary>
+        public int ComboDisplay { get; set; } = 1;
+
+        /// <summary>
+        /// <c>op_lanebeamopacity</c>: how bright the per-lane press beams are, in percent. The
+        /// original's options default is 50.
+        /// </summary>
+        public int LaneBeamOpacity { get; set; } = 50;
+
+        /// <summary>
+        /// <c>op_pause_unfocus</c>: pause the chart when the window loses focus. The original's
+        /// options default is 禁用, so background windows keep playing unless this is enabled.
+        /// </summary>
+        public bool PauseUnfocus { get; set; }
         public int FrameRateIndex { get; set; } = 4;
         public int ResolutionWidth { get; set; } = 1600;
         public int ResolutionHeight { get; set; } = 900;
@@ -60,18 +99,24 @@ namespace InfinityCreating.App
             if (TimingOffsetMs > 300) TimingOffsetMs = 300;
             if (VisualOffsetMs < -300) VisualOffsetMs = -300;
             if (VisualOffsetMs > 300) VisualOffsetMs = 300;
+            if (GimmickOffsetMs < -300) GimmickOffsetMs = -300;
+            if (GimmickOffsetMs > 300) GimmickOffsetMs = 300;
             if (MusicVolume < 0) MusicVolume = 0;
             if (MusicVolume > 100) MusicVolume = 100;
             if (BackgroundParticleDensity < 0) BackgroundParticleDensity = 0;
             if (BackgroundParticleDensity > 3) BackgroundParticleDensity = 3;
             if (FrameRateIndex < 0) FrameRateIndex = 0;
             if (FrameRateIndex >= FrameRateOptions.Length) FrameRateIndex = 4;
+            if (ComboDisplay < 1) ComboDisplay = 1;
+            if (ComboDisplay > 6) ComboDisplay = 6;
             if (LaneKeys == null || LaneKeys.Length != App.LaneKeyBindings.Defaults.Length)
                 LaneKeys = App.LaneKeyBindings.CreateDefaults();
             else
                 App.LaneKeyBindings.Normalize(LaneKeys);
             if (ResolutionWidth < 640) ResolutionWidth = 640;
             if (ResolutionHeight < 360) ResolutionHeight = 360;
+            if (LaneBeamOpacity < 0) LaneBeamOpacity = 0;
+            if (LaneBeamOpacity > 100) LaneBeamOpacity = 100;
         }
 
         public AppSettings Clone()
@@ -80,6 +125,7 @@ namespace InfinityCreating.App
             {
                 TimingOffsetMs = TimingOffsetMs,
                 VisualOffsetMs = VisualOffsetMs,
+                GimmickOffsetMs = GimmickOffsetMs,
                 NoteSpeed = NoteSpeed,
                 MusicVolume = MusicVolume,
                 BackgroundParticleDensity = BackgroundParticleDensity,
@@ -90,6 +136,12 @@ namespace InfinityCreating.App
                 FrameRateIndex = FrameRateIndex,
                 ResolutionWidth = ResolutionWidth,
                 ResolutionHeight = ResolutionHeight,
+                FcAcIndicator = FcAcIndicator,
+                JudgementCounter = JudgementCounter,
+                Pacemaker = Pacemaker,
+                ComboDisplay = ComboDisplay,
+                LaneBeamOpacity = LaneBeamOpacity,
+                PauseUnfocus = PauseUnfocus,
             };
         }
     }

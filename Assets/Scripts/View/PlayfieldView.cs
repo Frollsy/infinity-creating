@@ -87,6 +87,8 @@ namespace InfinityCreating.View
             }
         }
         Play.ModValueStore mods;
+        /// <summary><c>mod_chorus_greenleft_overlay</c>, read by the press beams for their skin swap.</summary>
+        public float GreenOverlay => noteSkins.Green;
         readonly MaterialPropertyBlock skinProperties = new MaterialPropertyBlock();
         Material skinBlendMaterial;
         Material defaultNoteMaterial;
@@ -742,9 +744,9 @@ namespace InfinityCreating.View
         {
             switch (index)
             {
-                case 0: return new Color(0.016f, 0.117f, 1f);       // L 闂?blue  #041EFF
-                case 1: return new Color(0.816f, 0f, 1f);           // M 闂?magenta #D000FF
-                default: return new Color(0.949f, 0.051f, 0.153f);  // R 闂?red   #F20D27
+                case 0: return new Color(0.016f, 0.117f, 1f);       // L →blue  #041EFF
+                case 1: return new Color(0.816f, 0f, 1f);           // M →magenta #D000FF
+                default: return new Color(0.949f, 0.051f, 0.153f);  // R →red   #F20D27
             }
         }
 
@@ -760,7 +762,7 @@ namespace InfinityCreating.View
             sr.sortingOrder = order;
         }
 
-        /// <summary>Draws a sprite at its native size (PPU=1 闂?1 unit per pixel) with an optional tint.</summary>
+        /// <summary>Draws a sprite at its native size (PPU=1 →1 unit per pixel) with an optional tint.</summary>
         SpriteRenderer DrawArt(Sprite sp, float x, float y, float scaleX, float scaleY, int order,
             Color? tint = null, float rotationDeg = 0f)
         {

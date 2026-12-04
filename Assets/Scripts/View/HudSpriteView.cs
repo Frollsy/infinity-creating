@@ -32,6 +32,8 @@ namespace InfinityCreating.View
         bool visible = true;
         int cachedScore = int.MinValue;
         string scoreText = "0";
+        int cachedGameScore = int.MinValue;
+        string gameScoreText = "0";
         int cachedCombo = int.MinValue;
         string comboText = string.Empty;
 
@@ -69,8 +71,12 @@ namespace InfinityCreating.View
             if (uiAlpha > 0f)
             {
                 DrawChrome(state, uiAlpha);
+                DrawEscape(state, uiAlpha);
+                DrawLamps(state, uiAlpha);
+                DrawTally(state, uiAlpha);
+                DrawPace(state, uiAlpha);
             }
-            DrawAutoplay(state);
+            DrawAutoplayFixed(state);
 
             if (includeFixedJudgement && !state.HideCombo)
                 DrawJudgement(state, Mathf.Clamp01(state.ComboAlpha));
@@ -95,6 +101,23 @@ namespace InfinityCreating.View
                     Alpha(Color.white, uiAlpha));
             }
 
+            // ---- EX window (cc_Draw_0 lines 17-19)
+            DrawTexture(skin.ScoreBox(2), HudView.ExBoxX, HudView.ExBoxY,
+                HudView.ExBoxW, HudView.ExBoxH, Alpha(Color.white, uiAlpha));
+            int gameScore = (int)Math.Round(state.GameScore);
+            if (gameScore != cachedGameScore)
+            {
+                cachedGameScore = gameScore;
+                gameScoreText = gameScore.ToString(CultureInfo.InvariantCulture);
+            }
+            if (body.Valid)
+            {
+                // cc_Draw_0 switches to global.default_font for the EX line.
+                float width = body.Measure(gameScoreText);
+                DrawText(body, gameScoreText, HudView.ExValueX - width * 0.5f,
+                    HudView.ExValueY, Alpha(Color.white, uiAlpha));
+            }
+
             DrawSongLine(state, uiAlpha);
             DrawTexture(skin.DifficultyBadge(state.DifficultyBadge),
                 274f, 167f, 44f, 11f, Alpha(Color.white, uiAlpha));
@@ -104,13 +127,71 @@ namespace InfinityCreating.View
                 300f, 169f, 14f, 6f, Alpha(Color.white, uiAlpha));
         }
 
-        void DrawAutoplay(in HudState state)
+        void DrawAutoplayFixed(in HudState state)
         {
-            float alpha = HudView.AutoplayIndicatorAlpha(in state);
-            if (alpha <= 0f) return;
-            // cc_Draw_64 draws the autoplay badge outside the mod_uialpha-gated HUD body.
-            DrawTexture(skin.FcBadge(2), 311f, 32f, 7f, 13f,
-                new Color(1f, 1f, 1f, alpha));
+            float alpha = HudView.AutoplayFixedAlpha(state.UiAlpha);
+            if (!state.Autoplay || alpha <= 0f) return;
+            // cc_Draw_64 draws this badge in the score window while the HUD body is faded out.
+            DrawTexture(skin.FcBadge(2), HudView.AutoplayFixedX, HudView.AutoplayFixedY,
+                HudView.FcIndicatorW, HudView.FcIndicatorH, new Color(1f, 1f, 1f, alpha));
+        }
+
+        /// <summary>cc_Draw_0 lines 41-59: show_overlays placement, (209,2) stacking rightwards.</summary>
+        void DrawLamps(in HudState state, float uiAlpha)
+        {
+            int mask = HudView.FcIndicatorFrames(state.FcAcIndicator, state.Miss, state.Good,
+                state.Great, state.Autoplay);
+            if (mask == 0) return;
+            float x = HudView.FcIndicatorX;
+            for (int frame = 0; frame < 3; frame++)
+            {
+                if ((mask & (1 << frame)) == 0) continue;
+                DrawTexture(skin.FcBadge(frame), x, HudView.FcIndicatorY,
+                    HudView.FcIndicatorW, HudView.FcIndicatorH, Alpha(Color.white, uiAlpha));
+                x += HudView.FcIndicatorStep;
+            }
+        }
+
+        /// <summary>cc_Draw_0 line 40: the cancel key name at the top-left of the overlay.</summary>
+        void DrawEscape(in HudState state, float uiAlpha)
+        {
+            if (string.IsNullOrEmpty(state.EscapeKey)) return;
+            DrawText(body, state.EscapeKey, HudView.EscapeX, HudView.EscapeY,
+                Alpha(Color.white, uiAlpha));
+        }
+
+        /// <summary>cc_Draw_0 lines 177-226: the per-judgement tally.</summary>
+        void DrawTally(in HudState state, float uiAlpha)
+        {
+            if (!state.JudgementCounter) return;
+            int[] counts = { state.Acrit, state.Crit, state.Great, state.Good, state.Miss };
+            for (int i = 0; i < HudView.CounterLabels.Length; i++)
+            {
+                float y = HudView.CounterTopY + i * HudView.CounterLineH;
+                int rgb = HudView.CounterRgb[i];
+                var color = new Color(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f,
+                    (rgb & 0xFF) / 255f, uiAlpha);
+                DrawText(body, HudView.CounterLabels[i], HudView.CounterLabelX, y, color);
+                if (counts[i] <= 0) continue;
+                string value = counts[i].ToString(CultureInfo.InvariantCulture);
+                DrawText(body, value, HudView.CounterValueX - body.Measure(value) * 0.5f, y,
+                    Alpha(Color.white, uiAlpha));
+            }
+        }
+
+        /// <summary>cc_Draw_0 lines 227-238: the running grade.</summary>
+        void DrawPace(in HudState state, float uiAlpha)
+        {
+            if (!state.Pacemaker) return;
+            var band = Play.PaceGrade.Evaluate(state.PacePercent);
+            string delta = Play.PaceGrade.DeltaText(state.PacePercent, band);
+            var color = new Color(band.R, band.G, band.B, uiAlpha);
+            DrawText(body, "当前评级", HudView.PaceLabelX, HudView.PaceLabelY,
+                Alpha(Color.white, uiAlpha));
+            DrawText(body, band.Label, HudView.PaceValueX - body.Measure(band.Label),
+                HudView.PaceLabelY, color);
+            DrawText(body, delta, HudView.PaceValueX - body.Measure(delta),
+                HudView.PaceStringY, color);
         }
 
         void DrawSongLine(in HudState state, float uiAlpha)
@@ -118,15 +199,17 @@ namespace InfinityCreating.View
             if (!body.Valid) return;
             string name = state.Title ?? string.Empty;
             string artist = state.Artist ?? string.Empty;
-            float nameWidth = body.Measure(name);
-            const float y = 166f;
+            const float y = 168f;
             const float maxWidth = 300f;
             DrawGradient(body, name, 3f, y,
                 Alpha(new Color32(0xFF, 0x00, 0x6E, 0xFF), uiAlpha),
                 Alpha(new Color32(0xD8, 0x00, 0xFF, 0xFF), uiAlpha), maxWidth);
-            DrawGradient(body, "/", 3f + nameWidth + 2f, y,
+            // cc_Draw_0 advances by string_width(name + " ") and string_width(name + " / ").
+            float slashX = 3f + body.Measure(name + " ");
+            DrawGradient(body, "/", slashX, y,
                 Alpha(Color.white, uiAlpha), Alpha(Color.white, uiAlpha), maxWidth);
-            DrawGradient(body, artist, 3f + nameWidth + 8f, y,
+            float artistX = 3f + body.Measure(name + " / ");
+            DrawGradient(body, artist, artistX, y,
                 Alpha(new Color32(0xB2, 0x00, 0xFF, 0xFF), uiAlpha),
                 Alpha(new Color32(0x1F, 0x1F, 0xFF, 0xFF), uiAlpha), maxWidth);
         }
@@ -143,20 +226,24 @@ namespace InfinityCreating.View
                     w, h, Alpha(Color.white, uiAlpha));
             }
 
-            if (state.Combo <= 0 || skin == null) return;
-            if (state.Combo != cachedCombo)
+            string raw = HudView.ComboDisplayText(state.ComboDisplay, state.Combo, state.Score,
+                state.GameScore, state.MinusScore, state.Accuracy, state.XAccuracy);
+            string text = HudView.ComboDigits(raw);
+            if (text.Length == 0 || (state.ComboDisplay == 1 && state.Combo <= 0) || skin == null)
+                return;
+            if (state.Combo != cachedCombo || raw != comboText)
             {
                 cachedCombo = state.Combo;
-                comboText = state.Combo.ToString(CultureInfo.InvariantCulture);
+                comboText = raw;
             }
-            float total = (comboText.Length - 1) * ComboAdvance + ComboInkWidth;
+            float total = (text.Length - 1) * ComboAdvance + ComboInkWidth;
             float t = Mathf.Clamp01((float)(state.JudgeAgeMs / 500.0));
             float bounce = 3f * (1f - Mathf.Sqrt(t));
             float x = 160f - total * 0.5f;
             float inkTop = 6f + bounce;
-            for (int i = 0; i < comboText.Length; i++)
+            for (int i = 0; i < text.Length; i++)
             {
-                Texture2D texture = skin.ComboGlyph(comboText[i]);
+                Texture2D texture = skin.ComboGlyph(text[i]);
                 if (texture == null) continue;
                 DrawTexture(texture, x + i * ComboAdvance - 10f, inkTop - 8f,
                     32f, 32f, Alpha(Color.white, uiAlpha));

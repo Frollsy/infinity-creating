@@ -444,18 +444,29 @@ namespace InfinityCreating.Play
         static readonly string[] LaneNoteAlphaTracks = BuildLaneTracks("notealpind");
 
         public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs,
-            double noteSpeed, ModValueStore store = null, VscChart chart = null)
-            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed, store, chart);
+            double noteSpeed, ModValueStore store = null, VscChart chart = null,
+            double modTimeMs = double.NaN)
+            => SampleInto(new NoteMotionSnapshot(), timeline, visualTimeMs, noteSpeed, store, chart,
+                modTimeMs);
 
-        /// <summary>Refills one reusable snapshot; gameplay calls this version once per frame.</summary>
+        /// <summary>
+        /// Refills one reusable snapshot; gameplay calls this version once per frame.
+        ///
+        /// <para><paramref name="modTimeMs"/> is the time the .vsm mods are sampled at (gimmick time,
+        /// which carries <c>op_gimmick_offset</c>), while <paramref name="visualTimeMs"/> keeps driving
+        /// the scroll phase so notes do not move when only the effect offset changes. NaN means "same
+        /// as the visual time", which is what tests and callers without a gimmick offset use.</para>
+        /// </summary>
         public static NoteMotionSnapshot SampleInto(NoteMotionSnapshot s, VsmTimeline timeline,
-            double visualTimeMs, double noteSpeed, ModValueStore store = null, VscChart chart = null)
+            double visualTimeMs, double noteSpeed, ModValueStore store = null, VscChart chart = null,
+            double modTimeMs = double.NaN)
         {
+            double sampleMs = double.IsFinite(modTimeMs) ? modTimeMs : visualTimeMs;
             s ??= new NoteMotionSnapshot();
             s.SetGroups(chart);
             s.TimeMs = visualTimeMs;
-            s.Beat = timeline != null ? timeline.BeatAtTime(visualTimeMs) : visualTimeMs / 500.0;
-            s.Bpm = timeline != null ? timeline.BpmAtTime(visualTimeMs) : 240.0;
+            s.Beat = timeline != null ? timeline.BeatAtTime(sampleMs) : sampleMs / 500.0;
+            s.Bpm = timeline != null ? timeline.BpmAtTime(sampleMs) : 240.0;
             s.ScrollSpeed = NoteMotion.SpeedToScroll(noteSpeed);
             s.Velocity = 1.0;
             s.Driven = 0.0;
@@ -477,7 +488,7 @@ namespace InfinityCreating.Play
             // xoffset / scrollspeed / boost must win over the .vsm value for as long as the
             // timeline is not animating it.
             double Val(string name, double fallback)
-                => ModRead.At(store, timeline, name, visualTimeMs, fallback);
+                => ModRead.At(store, timeline, name, sampleMs, fallback);
             if (timeline == null)
             {
                 for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
@@ -494,7 +505,7 @@ namespace InfinityCreating.Play
             }
 
             s.ScrollSpeed = Val("scrollspeed", s.ScrollSpeed);
-            s.SampleGroupMods(timeline, store, visualTimeMs);
+            s.SampleGroupMods(timeline, store, sampleMs);
             s.Velocity = Val("velocity", 1.0);
             s.Driven = Val("driven", 0.0);
             s.Wave = Val("wave", 0.0);

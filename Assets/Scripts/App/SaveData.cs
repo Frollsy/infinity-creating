@@ -9,9 +9,10 @@ namespace InfinityCreating.App
     [Serializable]
     public sealed class SaveData
     {
-        public int version = 2;
+        public int version = 4;
         public float timingOffsetMs;
         public float visualOffsetMs;
+        public float gimmickOffsetMs;
         public int noteSpeed = 1;
         public int musicVolume = 100;
         public int backgroundParticleDensity = 1;
@@ -22,6 +23,12 @@ namespace InfinityCreating.App
         public int frameRateIndex = 4;
         public int resolutionWidth = 1600;
         public int resolutionHeight = 900;
+        public bool fcAcIndicator = true;
+        public bool judgementCounter;
+        public bool pacemaker;
+        public int comboDisplay = 1;
+        public int laneBeamOpacity = 50;
+        public bool pauseUnfocus;
         public string lastSong = string.Empty;
         public string lastDifficulty = string.Empty;
 
@@ -29,6 +36,7 @@ namespace InfinityCreating.App
         {
             timingOffsetMs = (float)settings.TimingOffsetMs;
             visualOffsetMs = (float)settings.VisualOffsetMs;
+            gimmickOffsetMs = (float)settings.GimmickOffsetMs;
             noteSpeed = settings.NoteSpeed;
             musicVolume = settings.MusicVolume;
             backgroundParticleDensity = settings.BackgroundParticleDensity;
@@ -39,12 +47,19 @@ namespace InfinityCreating.App
             frameRateIndex = settings.FrameRateIndex;
             resolutionWidth = settings.ResolutionWidth;
             resolutionHeight = settings.ResolutionHeight;
+            fcAcIndicator = settings.FcAcIndicator;
+            judgementCounter = settings.JudgementCounter;
+            pacemaker = settings.Pacemaker;
+            comboDisplay = settings.ComboDisplay;
+            laneBeamOpacity = settings.LaneBeamOpacity;
+            pauseUnfocus = settings.PauseUnfocus;
         }
 
         public void WriteSettings(AppSettings settings)
         {
             settings.TimingOffsetMs = timingOffsetMs;
             settings.VisualOffsetMs = visualOffsetMs;
+            settings.GimmickOffsetMs = gimmickOffsetMs;
             settings.NoteSpeed = noteSpeed;
             settings.MusicVolume = musicVolume;
             settings.BackgroundParticleDensity = backgroundParticleDensity;
@@ -57,6 +72,12 @@ namespace InfinityCreating.App
             settings.FrameRateIndex = frameRateIndex;
             settings.ResolutionWidth = resolutionWidth;
             settings.ResolutionHeight = resolutionHeight;
+            settings.FcAcIndicator = fcAcIndicator;
+            settings.JudgementCounter = judgementCounter;
+            settings.Pacemaker = pacemaker;
+            settings.ComboDisplay = comboDisplay == 0 ? 1 : comboDisplay;
+            settings.LaneBeamOpacity = laneBeamOpacity;
+            settings.PauseUnfocus = pauseUnfocus;
         }
     }
 }

@@ -88,3 +88,14 @@ desktop.ini
 /Content/Play/sp_static_1.png
 /Content/Play/sp_static_2.png
 /Content/Play/sp_static_3.png
+/Content/Play/sp_allcrit_0.png
+/Content/Play/sp_fullcombo_0.png
+/Content/Play/sp_pressindicator_0.png
+/Content/Play/sp_pressindicator_1.png
+/Content/Play/sp_pressindicator_allison_0.png
+/Content/Play/sp_pressindicator_allison_1.png
+
+# Local-only scratch: original-game GML dumps, editor backups, throwaway examples.
+/vivid_dump/
+/WorkSpaceBackup/
+/examples/

@@ -154,6 +154,29 @@ namespace InfinityCreating.Play
 
         public double Accuracy { get { return AccuracyCount == 0 ? 100.0 : AccuracySum / AccuracyCount; } }
 
+        /// <summary>
+        /// <c>global.gamescore</c> (cc_Step_2.gml): the EX score line, <c>3*acrit + 2*crit + great</c>.
+        /// Drawn in the HUD's second window (sp_2024cc_score frame 2).
+        /// </summary>
+        public double GameScore { get { return 3.0 * Acrit + 2.0 * Crit + Great; } }
+
+        /// <summary>
+        /// <c>global.x_accuracy</c>: the same judgement weights as <see cref="Accuracy"/> but divided
+        /// by 1.01 so an all-a.critical run lands on 100.00 instead of 101.
+        /// </summary>
+        public double XAccuracy
+        {
+            get
+            {
+                if (AccuracyCount == 0) return 100.0;
+                return (Acrit * 101.0 + Crit * 100.0 + Great * 75.0 + Good * 50.0) / 1.01 / AccuracyCount;
+            }
+        }
+
+        /// <summary>Running percentage behind the pacemaker grade; see <see cref="PaceGrade"/>.</summary>
+        public double PacePercent
+            => PaceGrade.Percent(Acrit, Crit, Great, Good, Miss, AccuracyCount);
+
         /// <summary>Default judgement windows in milliseconds: acrit / crit / great / good / miss.</summary>
         static readonly double[] DefaultJudgeWindows = { 35, 70, 110, 150, 200 };
 

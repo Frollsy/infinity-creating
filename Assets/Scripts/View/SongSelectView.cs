@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace InfinityCreating.View
@@ -18,6 +19,9 @@ namespace InfinityCreating.View
 
         readonly ModernUi ui = new ModernUi();
         readonly SongQuery query = new SongQuery();
+        readonly ChartStatsPanel chartStats = new ChartStatsPanel();
+        ChartStatsQuery statsQuery;
+        string statsIdentity;
         FocusZone focus = FocusZone.List;
         bool focusSearchNext;
         int selectedResult;
@@ -58,6 +62,7 @@ namespace InfinityCreating.View
             if (ui.Button(refreshRect, "刷新曲库", false, false, true, 18f))
             {
                 refreshLibrary();
+                ChartStatsService.ClearCache();
                 Event.current.Use();
             }
             var settingsRect = ui.At(1580, 70, 220, 62);
@@ -106,6 +111,7 @@ namespace InfinityCreating.View
             ui.Label(selected.BpmDisplay, ui.At(1392, 450, 250, 36), 24f, ModernUi.Text, true);
             ui.Label("难度", ui.At(1044, 594, 100, 30), 17f, ModernUi.TextDim, true);
             DrawDifficulties(selected, diff, selectedDifficultyIndex, selectDifficulty);
+            DrawChartStats(selected, diff);
 
             var playRect = ui.At(1350, 748, 390, 78);
             bool playEnabled = selected.Difficulties.Count > 0;
@@ -278,6 +284,66 @@ namespace InfinityCreating.View
             }
         }
 
+        /// <summary>
+        /// Six-dimension block (original song select page 2: CHIP/TECH/STREAM/CHORD/BURST/GIMMICK).
+        /// The scan runs on a worker thread, so a chart with millions of notes only delays the numbers.
+        /// </summary>
+        void DrawChartStats(SongEntry song, int difficultyIndex)
+        {
+            if (song == null || song.Difficulties.Count == 0) return;
+            int index = Mathf.Clamp(difficultyIndex, 0, song.Difficulties.Count - 1);
+            string difficulty = song.Difficulties[index];
+
+            string identity = song.FolderRel + "|" + difficulty;
+            if (identity != statsIdentity)
+            {
+                statsIdentity = identity;
+                statsQuery = BuildStatsQuery(song, difficulty);
+            }
+            if (!string.IsNullOrEmpty(statsQuery.VscPath)) chartStats.Draw(ui, statsQuery);
+        }
+
+        ChartStatsQuery BuildStatsQuery(SongEntry song, string difficulty)
+        {
+            string chartPath = ChartLibrary.DifficultyPath(song, difficulty);
+            string directory = Path.GetDirectoryName(chartPath);
+            if (string.IsNullOrEmpty(directory)) return default;
+
+            string vsmPath = Path.Combine(directory, difficulty + ".vsm");
+            if (!File.Exists(vsmPath))
+            {
+                string globalMod = Path.Combine(directory, "GLOBAL.vsm");
+                vsmPath = File.Exists(globalMod) ? globalMod : null;
+            }
+
+            // The original keys custom-chart stats by <LOCALAPPDATA>/VIVIDSTASIS/Custom Songs/<folder>/.
+            // The .vmv written by the game also lives there, so the gimmick weight has to be looked up
+            // in the mirror first and only then beside the chart.
+            string cachePath = null;
+            string vmvPath = Path.Combine(directory, difficulty + ".vmv");
+            try
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string mirroredFolder = Path.Combine(local, "VIVIDSTASIS", "Custom Songs",
+                    song.FolderRel.Replace('/', Path.DirectorySeparatorChar));
+                string mirroredStats = Path.Combine(mirroredFolder, difficulty + ".stats_custom");
+                string besideStats = Path.Combine(directory, difficulty + ".stats_custom");
+                cachePath = File.Exists(mirroredStats) ? mirroredStats
+                    : (File.Exists(besideStats) ? besideStats : mirroredStats);
+
+                string mirroredVmv = Path.Combine(mirroredFolder, difficulty + ".vmv");
+                if (File.Exists(mirroredVmv)) vmvPath = mirroredVmv;
+            }
+            catch (ArgumentException)
+            {
+                cachePath = null;
+            }
+
+            return new ChartStatsQuery(chartPath, vmvPath, song.AudioPath,
+                Path.GetFileName(song.FolderRel), ChartStats.InitialBpm(song.BpmDisplay),
+                cachePath, vsmPath);
+        }
+
         bool NormalizeSelection(List<SongEntry> filtered, IReadOnlyList<SongEntry> songs, int selectedSongIndex,
             Action<int> selectSong)
         {
@@ -340,6 +406,7 @@ namespace InfinityCreating.View
             if (ev.keyCode == KeyCode.F5)
             {
                 refreshLibrary();
+                ChartStatsService.ClearCache();
                 ev.Use();
                 return;
             }
