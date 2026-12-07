@@ -76,21 +76,24 @@ namespace InfinityCreating.Play
         public readonly int ComboAfter;
         public readonly bool Indicator;
         public readonly bool Particles;
-        public readonly bool Dust;
-        public readonly double NoteMs;
+            public readonly bool Dust;
+            public readonly double NoteMs;
+            /// <summary>Timinggroup of the judged note; 0 = main timeline. Drives effect positioning.</summary>
+            public readonly int GroupId;
 
-        public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
-            bool indicator, bool particles, bool dust, double noteMs)
-        {
-            Judge = judge;
-            Lane = lane;
-            Kind = kind;
-            ComboAfter = comboAfter;
-            Indicator = indicator;
-            Particles = particles;
-            Dust = dust;
-            NoteMs = noteMs;
-        }
+            public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
+                bool indicator, bool particles, bool dust, double noteMs, int groupId = 0)
+            {
+                Judge = judge;
+                Lane = lane;
+                Kind = kind;
+                ComboAfter = comboAfter;
+                Indicator = indicator;
+                Particles = particles;
+                Dust = dust;
+                NoteMs = noteMs;
+                GroupId = groupId;
+            }
     }
 
     /// <summary>
@@ -472,7 +475,8 @@ namespace InfinityCreating.Play
                     // been held inside the W0 window before the mine — holding through it is a miss.
                     bool dodged = Autoplay || lastHeld[lane] < n.Ms - JudgeWindow(0);
                     JudgeNow(dodged ? Judge.Acrit : Judge.Miss, false, lane, HitKind.Mine,
-                        indicator: !dodged, particles: false, dust: false, noteMs: n.Ms);
+                        indicator: !dodged, particles: false, dust: false, noteMs: n.Ms,
+                        groupId: n.GroupId);
                     next[lane]++;
                     continue;
                 }
@@ -485,13 +489,14 @@ namespace InfinityCreating.Play
 
                 JudgeNow(Judge.Miss, false, lane,
                     n.Kind == NoteKind.Hold ? HitKind.HoldHead : (lane >= 4 ? HitKind.Wide : HitKind.Chip),
-                    indicator: true, particles: false, dust: false, noteMs: n.Ms);
+                    indicator: true, particles: false, dust: false, noteMs: n.Ms, groupId: n.GroupId);
                 if (n.Kind == NoteKind.Hold)
                 {
                     // the game judges the head miss twice: once in the generic pass and once
                     // inside add_hold() when the hold was never grabbed (unit count stays 2+parts)
                     JudgeNow(Judge.Miss, false, lane, HitKind.HoldHead,
-                        indicator: false, particles: false, dust: false, noteMs: n.Ms);
+                        indicator: false, particles: false, dust: false, noteMs: n.Ms,
+                        groupId: n.GroupId);
                     holds.Add(new HoldRuntime { Note = n, Held = false });
                 }
                 next[lane]++;
@@ -518,7 +523,7 @@ namespace InfinityCreating.Play
                     else return; // > 200ms early: ignored entirely
                     JudgeNow(j, early, lane,
                         n.Kind == NoteKind.BumperWide || n.Kind == NoteKind.BumperChip ? HitKind.Wide : HitKind.Chip,
-                        noteMs: n.Ms);
+                        noteMs: n.Ms, groupId: n.GroupId);
                     next[lane]++;
                     break;
                 }
@@ -527,14 +532,16 @@ namespace InfinityCreating.Play
                     // before the auto-miss, is an acrit.
                     if (distance <= JudgeWindow(4))
                     {
-                        JudgeNow(Judge.Acrit, early, lane, HitKind.Wide, noteMs: n.Ms);
+                        JudgeNow(Judge.Acrit, early, lane, HitKind.Wide, noteMs: n.Ms,
+                            groupId: n.GroupId);
                         next[lane]++;
                     }
                     break;
                 case NoteKind.Hold:
                     if (distance <= JudgeWindow(3))
                     {
-                        JudgeNow(Judge.Acrit, early, lane, HitKind.HoldHead, noteMs: n.Ms);
+                        JudgeNow(Judge.Acrit, early, lane, HitKind.HoldHead, noteMs: n.Ms,
+                            groupId: n.GroupId);
                         holds.Add(new HoldRuntime { Note = n, Held = true });
                         next[lane]++;
                     }
@@ -548,7 +555,8 @@ namespace InfinityCreating.Play
             switch (n.Kind)
             {
                 case NoteKind.Hold:
-                    JudgeNow(Judge.Acrit, false, lane, HitKind.HoldHead, noteMs: n.Ms);
+                    JudgeNow(Judge.Acrit, false, lane, HitKind.HoldHead, noteMs: n.Ms,
+                        groupId: n.GroupId);
                     holds.Add(new HoldRuntime { Note = n, Held = true });
                     next[lane]++;
                     break;
@@ -557,7 +565,8 @@ namespace InfinityCreating.Play
                     if (n.Kind == NoteKind.Chip || n.Kind == NoteKind.BumperChip || n.Kind == NoteKind.BumperWide)
                     {
                         JudgeNow(Judge.Acrit, false, lane,
-                            lane >= 4 ? HitKind.Wide : HitKind.Chip, noteMs: n.Ms);
+                            lane >= 4 ? HitKind.Wide : HitKind.Chip, noteMs: n.Ms,
+                            groupId: n.GroupId);
                         next[lane]++;
                     }
                     break;
@@ -581,7 +590,9 @@ namespace InfinityCreating.Play
                     while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now <= 0)
                     {
                         JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTick,
-                            indicator: false, particles: false, dust: true, noteMs: note.Ms);
+                            indicator: false, particles: false, dust: true,
+                            noteMs: note.Ms + h.Piece * note.MsPerBeat,
+                            groupId: note.GroupId);
                         h.Piece++;
                     }
                 }
@@ -591,7 +602,9 @@ namespace InfinityCreating.Play
                     while (h.Piece <= note.Parts && note.Ms + h.Piece * note.MsPerBeat - now < -JudgeWindow(4))
                     {
                         JudgeNow(Judge.Miss, false, lane, HitKind.HoldTick,
-                            indicator: true, particles: false, dust: false, noteMs: note.Ms);
+                            indicator: true, particles: false, dust: false,
+                            noteMs: note.Ms + h.Piece * note.MsPerBeat,
+                            groupId: note.GroupId);
                         h.Piece++;
                     }
                 }
@@ -600,8 +613,9 @@ namespace InfinityCreating.Play
                 {
                     h.Held = false;
                     if (note.End - now <= JudgeWindow(3))
-                        JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTail, noteMs: note.End);
-                    else JudgeGoodEarly(lane, note.End); // released more than 150ms early = early good
+                        JudgeNow(Judge.Acrit, true, lane, HitKind.HoldTail, noteMs: note.End,
+                            groupId: note.GroupId);
+                    else JudgeGoodEarly(lane, note.End, note.GroupId); // released >150ms early = early good
                 }
 
                 bool keep = note.End - now > 0 || h.Piece <= note.Parts;
@@ -654,7 +668,7 @@ namespace InfinityCreating.Play
         // ------------------------------------------------------------------ judge
         void JudgeNow(Judge j, bool early, int lane, HitKind kind,
             bool indicator = true, bool particles = true, bool dust = true,
-            double noteMs = double.NaN)
+            double noteMs = double.NaN, int groupId = 0)
         {
             LastJudgeLane = lane;
             LastHitKind = kind;
@@ -677,10 +691,11 @@ namespace InfinityCreating.Play
 
             AccuracySum += Weight(j);
             AccuracyCount++;
-            judgementsThisUpdate.Add(new JudgedHit(j, lane, kind, Combo, indicator, particles, dust, noteMs));
+            judgementsThisUpdate.Add(new JudgedHit(j, lane, kind, Combo, indicator, particles, dust,
+                noteMs, groupId));
         }
 
-        void JudgeGoodEarly(int lane, double noteMs)
+        void JudgeGoodEarly(int lane, double noteMs, int groupId = 0)
         {
             LastJudgeLane = lane;
             LastHitKind = HitKind.HoldTail;
@@ -692,7 +707,7 @@ namespace InfinityCreating.Play
             AccuracySum += Weight(Judge.Good);
             AccuracyCount++;
             judgementsThisUpdate.Add(new JudgedHit(Judge.Good, lane, HitKind.HoldTail, Combo,
-                indicator: true, particles: false, dust: false, noteMs));
+                indicator: true, particles: false, dust: false, noteMs, groupId));
         }
 
         public static double Weight(Judge j)

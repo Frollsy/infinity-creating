@@ -26,6 +26,9 @@ namespace InfinityCreating.View
             public Color Tint;
             public bool Alive;
             public bool Wide;         // obj_noteIndicatorWideNew uses dx -> 27 and x +- dx
+            /// <summary>fieldrot angle (clockwise, playfield space) applied to the whole box.</summary>
+            public float RotationDeg;
+            public Transform Container;
         }
 
         readonly Transform root;
@@ -43,10 +46,13 @@ namespace InfinityCreating.View
             for (int i = 0; i < capacity; i++)
             {
                 var b = new Box();
+                var container = new GameObject("box" + i);
+                container.transform.SetParent(root, false);
+                b.Container = container.transform;
                 for (int e = 0; e < 4; e++)
                 {
                     var sr = new GameObject("b" + i + "_" + e).AddComponent<SpriteRenderer>();
-                    sr.transform.SetParent(root, false);
+                    sr.transform.SetParent(container.transform, false);
                     sr.sprite = pixel;
                     sr.sortingOrder = RenderPriority.PressIndicator;
                     sr.enabled = false;
@@ -73,7 +79,8 @@ namespace InfinityCreating.View
         }
 
         /// <summary>Emits one indicator at a grid position (x, y) with the judgement's colour.</summary>
-        public void Emit(float x, float y, int judgement, bool wide, double timeMs)
+        public void Emit(float x, float y, int judgement, bool wide, double timeMs,
+            float rotationDeg = 0f)
         {
             var b = Take();
             if (b == null) return;
@@ -82,6 +89,7 @@ namespace InfinityCreating.View
             b.BirthMs = timeMs;
             b.Tint = Tint(judgement);
             b.Wide = wide;
+            b.RotationDeg = rotationDeg;
             b.Alive = true;
         }
 
@@ -116,10 +124,19 @@ namespace InfinityCreating.View
                 var c = b.Tint;
                 c.a = fade;
 
-                Place(b.Edges[0], x1, y1, w, 1f, 0.5f, 0.5f, c);   // top
-                Place(b.Edges[1], x1, y2, w, 1f, 0.5f, 0.5f, c);   // bottom
-                Place(b.Edges[2], x1, y1 + 1f, 1f, h - 2f, 0.5f, 0.5f, c);  // left
-                Place(b.Edges[3], x2, y1 + 1f, 1f, h - 2f, 0.5f, 0.5f, c);  // right
+                // The box lives in a container so fieldrot can tilt the whole rectangle: the
+                // container sits on the note anchor and the four edges keep their local offsets.
+                float centerGx = (x1 + x2) * 0.5f + 0.5f;
+                float centerGy = (y1 + y2) * 0.5f + 0.5f;
+                b.Container.localPosition = new Vector3(centerGx, 180f - centerGy, 0f);
+                b.Container.localRotation = Quaternion.Euler(0, 0, -b.RotationDeg);
+
+                PlaceLocal(b.Edges[0], x1 + w * 0.5f - centerGx, centerGy - (y1 + 0.5f), w, 1f, c);
+                PlaceLocal(b.Edges[1], x1 + w * 0.5f - centerGx, centerGy - (y2 + 0.5f), w, 1f, c);
+                PlaceLocal(b.Edges[2], x1 + 0.5f - centerGx, centerGy - (y1 + 1f + (h - 2f) * 0.5f),
+                    1f, h - 2f, c);
+                PlaceLocal(b.Edges[3], x2 + 0.5f - centerGx, centerGy - (y1 + 1f + (h - 2f) * 0.5f),
+                    1f, h - 2f, c);
             }
         }
 
@@ -137,11 +154,12 @@ namespace InfinityCreating.View
             return 1f - eased;
         }
 
-        static void Place(SpriteRenderer sr, float gx, float gy, float gw, float gh, float px, float py, Color c)
+        /// <summary>Places an edge relative to its (rotating) container, in playfield space (y up).</summary>
+        static void PlaceLocal(SpriteRenderer sr, float lx, float ly, float gw, float gh, Color c)
         {
             sr.enabled = gh > 0f && gw > 0f;
             if (!sr.enabled) return;
-            sr.transform.localPosition = new Vector3(gx + gw * 0.5f, 180f - (gy + gh * 0.5f), 0f);
+            sr.transform.localPosition = new Vector3(lx, ly, 0f);
             sr.transform.localScale = new Vector3(gw, gh, 1f);
             sr.color = c;
         }

@@ -11,6 +11,8 @@ namespace InfinityCreating.App
         MainMenu,
         SongSelect,
         Settings,
+        /// <summary>Timing calibration screen; entered from settings and returns there.</summary>
+        Calibration,
         Play,
         Results,
     }
@@ -42,9 +44,26 @@ namespace InfinityCreating.App
         public event Action<double> PlaybackSpeedChanged;
 
         public AppController(string chartsRoot, ITimeSource clock = null)
+            : this(new[] { chartsRoot }, clock)
+        {
+        }
+
+        /// <summary>
+        /// Builds the controller over several song roots. Earlier roots win ties; a chart folder
+        /// that exists in more than one root is merged (see <see cref="ChartLibrary.Scan(IReadOnlyList{string})"/>).
+        /// </summary>
+        public AppController(IReadOnlyList<string> chartRoots, ITimeSource clock = null)
         {
             this.clock = clock ?? new SongClock();
-            ChartsRoot = chartsRoot ?? string.Empty;
+            if (chartRoots != null)
+            {
+                foreach (string root in chartRoots)
+                {
+                    if (string.IsNullOrWhiteSpace(root)) continue;
+                    if (!this.chartRoots.Exists(r => string.Equals(r, root, StringComparison.OrdinalIgnoreCase)))
+                        this.chartRoots.Add(root);
+                }
+            }
             CmpfHost = new Play.Cmpf.CmpfScriptHost(Mods)
             {
                 GameVars = this,
@@ -55,12 +74,16 @@ namespace InfinityCreating.App
             {
                 Log = message => Log?.Invoke(message),
             };
-            foreach (var s in ChartLibrary.Scan(ChartsRoot)) songs.Add(s);
+            foreach (var s in ChartLibrary.Scan(this.chartRoots)) songs.Add(s);
         }
 
         // ------------------------------------------------------------------ state
         public AppState State { get; private set; } = AppState.Boot;
-        public string ChartsRoot { get; private set; }
+        readonly List<string> chartRoots = new List<string>();
+        /// <summary>Every song root in priority order (portable Charts/ first, Steam library second).</summary>
+        public IReadOnlyList<string> ChartRoots => chartRoots;
+        /// <summary>Primary root; kept for logs and older callers.</summary>
+        public string ChartsRoot => chartRoots.Count > 0 ? chartRoots[0] : string.Empty;
         public IReadOnlyList<SongEntry> Songs => songs;
         public int SongIndex => songIndex;
         public int DiffIndex => diffIndex;
@@ -201,7 +224,7 @@ namespace InfinityCreating.App
             if (songs.Count == 0)
             {
                 State = AppState.MainMenu;
-                Log?.Invoke($"[Infinity/Creating] no charts under {ChartsRoot}");
+                Log?.Invoke($"[Infinity/Creating] no charts under {string.Join("; ", chartRoots)}");
                 return;
             }
 
@@ -333,7 +356,7 @@ namespace InfinityCreating.App
                 JudgedThisFrame = false;
                 State = AppState.Play;
 
-                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{diff}.vsc  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} vspImages={Vsp.Images.Count} textFiles={Text.LoadedFiles} textTracks={Text.Tracks.Count} jacketMode={JacketCatalog.Mode}");
+                Log?.Invoke($"[Infinity/Creating] {song.FolderRel}/{Path.GetFileName(chartPath)}  events={Chart.Events.Count} noteCount={Session.NoteCount} first={firstNoteMs:F0}ms start={ChartStartMs:F0}ms warnings={Chart.Warnings.Count} vsmMods={Vsm.Events.Count} vspImages={Vsp.Images.Count} textFiles={Text.LoadedFiles} textTracks={Text.Tracks.Count} jacketMode={JacketCatalog.Mode}");
                 foreach (string warning in Vsm.CompatibilityWarnings)
                     Log?.Invoke("[Infinity/Creating] VSM compatibility: " + warning);
                 foreach (string warning in Vsp.CompatibilityWarnings)
@@ -447,10 +470,35 @@ namespace InfinityCreating.App
         /// <summary>Manually rescans the library while keeping the closest valid selection.</summary>
         public bool ReloadLibrary(string candidateRoot = null)
         {
-            string nextRoot = string.IsNullOrWhiteSpace(candidateRoot) ? ChartsRoot : candidateRoot;
-            if (!System.IO.Directory.Exists(nextRoot))
+            return ReloadLibrary(string.IsNullOrWhiteSpace(candidateRoot) ? null : new[] { candidateRoot });
+        }
+
+        /// <summary>
+        /// Rescans the given roots (or the current ones when <paramref name="candidateRoots"/> is
+        /// null) and merges them, keeping the closest valid selection.
+        /// </summary>
+        public bool ReloadLibrary(IReadOnlyList<string> candidateRoots)
+        {
+            var next = new List<string>();
+            if (candidateRoots != null)
             {
-                LastError = "曲库目录不存在：" + nextRoot;
+                foreach (string root in candidateRoots)
+                {
+                    if (string.IsNullOrWhiteSpace(root)) continue;
+                    if (!next.Exists(r => string.Equals(r, root, StringComparison.OrdinalIgnoreCase)))
+                        next.Add(root);
+                }
+            }
+            if (next.Count == 0) next.AddRange(chartRoots);
+
+            int existingRoots = 0;
+            foreach (string root in next)
+                if (System.IO.Directory.Exists(root)) existingRoots++;
+            if (existingRoots == 0)
+            {
+                LastError = (next.Count == 0
+                    ? "曲库目录未配置"
+                    : "曲库目录不存在：" + string.Join("；", next));
                 return false;
             }
 
@@ -459,7 +507,7 @@ namespace InfinityCreating.App
             List<SongEntry> refreshed;
             try
             {
-                refreshed = ChartLibrary.Scan(nextRoot);
+                refreshed = ChartLibrary.Scan(next);
             }
             catch (Exception ex)
             {
@@ -469,7 +517,8 @@ namespace InfinityCreating.App
 
             songs.Clear();
             songs.AddRange(refreshed);
-            ChartsRoot = nextRoot;
+            chartRoots.Clear();
+            chartRoots.AddRange(next);
             if (songs.Count == 0)
             {
                 songIndex = 0;
@@ -489,9 +538,10 @@ namespace InfinityCreating.App
             bool difficultyMissing = restoredDiff < 0;
             diffIndex = difficultyMissing ? 0 : restoredDiff;
             LastError = null;
+            string sources = next.Count > 1 ? $"（{next.Count} 个来源）" : string.Empty;
             LibraryRefreshMessage = difficultyMissing || songMissing
-                ? $"曲库已刷新：{songs.Count} 首，原选择已失效并回退"
-                : $"曲库已刷新：{songs.Count} 首";
+                ? $"曲库已刷新：{songs.Count} 首{sources}，原选择已失效并回退"
+                : $"曲库已刷新：{songs.Count} 首{sources}";
             return true;
         }
 
@@ -508,6 +558,23 @@ namespace InfinityCreating.App
         {
             if (State != AppState.Settings) return;
             State = settingsReturnState;
+        }
+
+        /// <summary>
+        /// Opens the calibration screen from the settings page (original define_options type 2
+        /// entry). Calibration always returns to settings, not to the page settings came from.
+        /// </summary>
+        public void OpenCalibration()
+        {
+            if (State != AppState.Settings) return;
+            State = AppState.Calibration;
+            clock.Pause();
+        }
+
+        public void CloseCalibration()
+        {
+            if (State != AppState.Calibration) return;
+            State = AppState.Settings;
         }
 
         public void OpenResults()

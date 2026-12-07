@@ -130,6 +130,11 @@ namespace InfinityCreating.Play
         public double XOffset;
         public double BeatMotion;
         public double NoteRotation;
+        /// <summary>
+        /// <c>fieldrot</c> (IC extension): clockwise degrees applied to the whole note layer around
+        /// the judgement line midpoint. Rendering-only; judgement and scroll are untouched.
+        /// </summary>
+        public double FieldRotation;
         public double NoteAlpha;
         public double BackgroundAlpha = 1.0;
         public double HoldOverlayAlpha = 1.0;
@@ -143,8 +148,10 @@ namespace InfinityCreating.Play
         internal readonly double[] laneSecondaryYOffset = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostTime = new double[NoteMotion.LaneCount];
         internal readonly double[] laneBoostDistance = new double[NoteMotion.LaneCount];
-        internal readonly double[] laneXOffset = new double[NoteMotion.LaneCount];
-        internal readonly double[] laneNoteAlpha = new double[NoteMotion.LaneCount];
+          internal readonly double[] laneXOffset = new double[NoteMotion.LaneCount];
+          internal readonly double[] laneNoteAlpha = new double[NoteMotion.LaneCount];
+          /// <summary>fieldrotind0..6: per-lane extra clockwise degrees on top of fieldrot.</summary>
+          internal readonly double[] laneFieldRotation = new double[NoteMotion.LaneCount];
 
         // .vsc timinggroup state. Position 0 is the main timeline; GroupIdAt maps a position to the
         // chart's explicit id, which is what "...groupN" track names use.
@@ -156,8 +163,9 @@ namespace InfinityCreating.Play
         double[] groupXOffsetB = Array.Empty<double>();
         double[] groupYOffsetB = Array.Empty<double>();
         double[] groupAlpha = Array.Empty<double>();
-        double[] groupRotation = Array.Empty<double>();
-        double[] groupScroll = Array.Empty<double>();
+          double[] groupRotation = Array.Empty<double>();
+          double[] groupFieldRotation = Array.Empty<double>();
+          double[] groupScroll = Array.Empty<double>();
         double[] groupVelocity = Array.Empty<double>();
 
         // Lane x group deltas/factors: index = groupIndex * LaneCount + lane.
@@ -201,10 +209,11 @@ namespace InfinityCreating.Play
         public double GroupYOffset(int groupId) => GroupValue(groupYOffset, groupId, 0.0);
         public double GroupXOffsetB(int groupId) => GroupValue(groupXOffsetB, groupId, 0.0);
         public double GroupYOffsetB(int groupId) => GroupValue(groupYOffsetB, groupId, 0.0);
-        public double GroupAlpha(int groupId) => GroupValue(groupAlpha, groupId, 1.0);
-        public double GroupRotation(int groupId) => GroupValue(groupRotation, groupId, 0.0);
-        public double GroupScrollFactor(int groupId) => GroupValue(groupScroll, groupId, 1.0);
-        public double GroupVelocityFactor(int groupId) => GroupValue(groupVelocity, groupId, 1.0);
+          public double GroupAlpha(int groupId) => GroupValue(groupAlpha, groupId, 1.0);
+          public double GroupRotation(int groupId) => GroupValue(groupRotation, groupId, 0.0);
+          public double GroupFieldRotation(int groupId) => GroupValue(groupFieldRotation, groupId, 0.0);
+          public double GroupScrollFactor(int groupId) => GroupValue(groupScroll, groupId, 1.0);
+          public double GroupVelocityFactor(int groupId) => GroupValue(groupVelocity, groupId, 1.0);
 
         double GroupLaneValue(double[] values, int groupId, int lane, double fallback)
         {
@@ -274,8 +283,9 @@ namespace InfinityCreating.Play
             if (groupXOffsetB.Length < count) Array.Resize(ref groupXOffsetB, count);
             if (groupYOffsetB.Length < count) Array.Resize(ref groupYOffsetB, count);
             if (groupAlpha.Length < count) Array.Resize(ref groupAlpha, count);
-            if (groupRotation.Length < count) Array.Resize(ref groupRotation, count);
-            if (groupScroll.Length < count) Array.Resize(ref groupScroll, count);
+              if (groupRotation.Length < count) Array.Resize(ref groupRotation, count);
+              if (groupFieldRotation.Length < count) Array.Resize(ref groupFieldRotation, count);
+              if (groupScroll.Length < count) Array.Resize(ref groupScroll, count);
             if (groupVelocity.Length < count) Array.Resize(ref groupVelocity, count);
 
             int laneSlots = count * NoteMotion.LaneCount;
@@ -299,9 +309,10 @@ namespace InfinityCreating.Play
             groupYOffset[index] = 0.0;
             groupXOffsetB[index] = 0.0;
             groupYOffsetB[index] = 0.0;
-            groupAlpha[index] = 1.0;
-            groupRotation[index] = 0.0;
-            groupScroll[index] = 1.0;
+              groupAlpha[index] = 1.0;
+              groupRotation[index] = 0.0;
+              groupFieldRotation[index] = 0.0;
+              groupScroll[index] = 1.0;
             groupVelocity[index] = 1.0;
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
                 ResetGroupLaneValues(index * NoteMotion.LaneCount + lane);
@@ -330,8 +341,9 @@ namespace InfinityCreating.Play
                 groupXOffsetB[i] = ModRead.At(store, timeline, "xoffsetb" + suffix, timeMs, 0.0);
                 groupYOffsetB[i] = ModRead.At(store, timeline, "yoffsetb" + suffix, timeMs, 0.0);
                 groupAlpha[i] = ModRead.At(store, timeline, "notealp" + suffix, timeMs, 1.0);
-                groupRotation[i] = ModRead.At(store, timeline, "noterot" + suffix, timeMs, 0.0);
-                groupScroll[i] = ModRead.At(store, timeline, "scrollspeed" + suffix, timeMs, 1.0);
+                  groupRotation[i] = ModRead.At(store, timeline, "noterot" + suffix, timeMs, 0.0);
+                  groupFieldRotation[i] = ModRead.At(store, timeline, "fieldrot" + suffix, timeMs, 0.0);
+                  groupScroll[i] = ModRead.At(store, timeline, "scrollspeed" + suffix, timeMs, 1.0);
                 groupVelocity[i] = ModRead.At(store, timeline, "velocity" + suffix, timeMs, 1.0);
 
                 for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
@@ -372,6 +384,16 @@ namespace InfinityCreating.Play
 
         /// <summary>Noterot plus the group's "...groupN" rotation delta.</summary>
         public double Rotation(int groupId) => NoteRotation + GroupRotation(groupId);
+
+        /// <summary>
+        /// fieldrot for one note: the global track plus its lane's <c>fieldrotindN</c> and its
+        /// timinggroup's <c>fieldrotgroupN</c>. All three are additive clockwise degrees.
+        /// </summary>
+        public double FieldRotationFor(int lane, int groupId)
+        {
+            double laneValue = lane >= 0 && lane < NoteMotion.LaneCount ? laneFieldRotation[lane] : 0.0;
+            return FieldRotation + laneValue + GroupFieldRotation(groupId);
+        }
 
         public double ScrollForLane(int lane) => ScrollForLane(lane, 0);
 
@@ -442,6 +464,7 @@ namespace InfinityCreating.Play
         static readonly string[] LaneXOffsetTracks = BuildLaneTracks("xoffsetind");
         static readonly string[] LaneSecondaryXOffsetTracks = BuildLaneTracks("xoffsetindb");
         static readonly string[] LaneNoteAlphaTracks = BuildLaneTracks("notealpind");
+        static readonly string[] LaneFieldRotationTracks = BuildLaneTracks("fieldrotind");
 
         public static NoteMotionSnapshot Sample(VsmTimeline timeline, double visualTimeMs,
             double noteSpeed, ModValueStore store = null, VscChart chart = null,
@@ -477,6 +500,7 @@ namespace InfinityCreating.Play
             s.XOffset = 0.0;
             s.BeatMotion = 0.0;
             s.NoteRotation = 0.0;
+            s.FieldRotation = 0.0;
             s.NoteAlpha = 1.0;
             s.BackgroundAlpha = 1.0;
             s.HoldOverlayAlpha = 1.0;
@@ -500,6 +524,7 @@ namespace InfinityCreating.Play
                     s.laneBoostDistance[lane] = 0.0;
                     s.laneXOffset[lane] = 0.0;
                     s.laneNoteAlpha[lane] = 1.0;
+                    s.laneFieldRotation[lane] = 0.0;
                 }
                 return s;
             }
@@ -518,6 +543,7 @@ namespace InfinityCreating.Play
                 + Val("xoffsetb", 0.0);
             s.BeatMotion = Val("beat", 0.0);
             s.NoteRotation = Val("noterot", 0.0);
+            s.FieldRotation = Val("fieldrot", 0.0);
             s.NoteAlpha = Val("notealp", 1.0);
             s.BackgroundAlpha = Val("bgalph", 1.0);
             s.HoldOverlayAlpha = Val("holdoverlayalpha", 1.0);
@@ -540,9 +566,10 @@ namespace InfinityCreating.Play
                 s.laneXOffset[lane] = s.XOffset
                     + Val(LaneXOffsetTracks[lane], 0.0)
                     + Val(LaneSecondaryXOffsetTracks[lane], 0.0);
-                s.laneNoteAlpha[lane] = s.NoteAlpha
-                    * Val(LaneNoteAlphaTracks[lane], 1.0);
-            }
+                  s.laneNoteAlpha[lane] = s.NoteAlpha
+                      * Val(LaneNoteAlphaTracks[lane], 1.0);
+                  s.laneFieldRotation[lane] = Val(LaneFieldRotationTracks[lane], 0.0);
+              }
             return s;
         }
 

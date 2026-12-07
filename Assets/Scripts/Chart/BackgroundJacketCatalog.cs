@@ -63,13 +63,12 @@ namespace InfinityCreating
             var catalog = new BackgroundJacketCatalog();
             if (song == null) return catalog;
 
-            string directory = Path.Combine(song.Root, song.FolderRel);
+            // a merged song can live in both the portable Charts folder and the Steam library;
+            // the first folder that carries the file wins
+            var folders = FoldersOf(song);
             catalog.DefaultJacketPath = song.JacketPath;
-            string specificConfig = Path.Combine(directory, (difficulty ?? string.Empty) + "_cgmk_config.json");
-            string globalConfig = Path.Combine(directory, "cgmk_config.json");
-            string config = File.Exists(specificConfig) ? specificConfig
-                : File.Exists(globalConfig) ? globalConfig
-                : null;
+            string config = FirstExisting(folders, (difficulty ?? string.Empty) + "_cgmk_config.json")
+                            ?? FirstExisting(folders, "cgmk_config.json");
             string mode = config == null ? null : ChartLibrary.ReadJsonString(config, "JACKET_MANAGE_MODE");
             if (!string.IsNullOrEmpty(mode))
                 catalog.Mode = mode.Trim().ToLowerInvariant();
@@ -82,25 +81,46 @@ namespace InfinityCreating
             if (catalog.Mode == "custom")
             {
                 int maxId = 0;
-                foreach (string path in Directory.GetFiles(directory))
+                foreach (string directory in folders)
                 {
-                    string extension = Path.GetExtension(path);
-                    if (!extension.Equals(".png", StringComparison.OrdinalIgnoreCase) &&
-                        !extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
-                        !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    string stem = Path.GetFileNameWithoutExtension(path);
-                    if (!stem.StartsWith("jacket[", StringComparison.OrdinalIgnoreCase)) continue;
-                    string idText = stem.Substring("jacket[".Length);
-                    if (!int.TryParse(idText, out int id) || id < 0) continue;
-                    maxId = Math.Max(maxId, id);
-                    if (!catalog.custom.ContainsKey(id) ||
-                        extension.Equals(".png", StringComparison.OrdinalIgnoreCase))
-                        catalog.custom[id] = path;
+                    foreach (string path in Directory.GetFiles(directory))
+                    {
+                        string extension = Path.GetExtension(path);
+                        if (!extension.Equals(".png", StringComparison.OrdinalIgnoreCase) &&
+                            !extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+                            !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string stem = Path.GetFileNameWithoutExtension(path);
+                        if (!stem.StartsWith("jacket[", StringComparison.OrdinalIgnoreCase)) continue;
+                        string idText = stem.Substring("jacket[".Length);
+                        if (!int.TryParse(idText, out int id) || id < 0) continue;
+                        maxId = Math.Max(maxId, id);
+                        if (!catalog.custom.ContainsKey(id))
+                            catalog.custom[id] = path;
+                    }
                 }
                 catalog.CustomArrayLength = Math.Max(1, maxId + 1);
             }
             return catalog;
+        }
+
+        static List<string> FoldersOf(SongEntry song)
+        {
+            if (song.Folders.Count > 0) return song.Folders;
+            var fallback = new List<string>(1);
+            string combined = Path.Combine(song.Root ?? string.Empty, song.FolderRel ?? string.Empty);
+            if (!string.IsNullOrEmpty(combined)) fallback.Add(combined);
+            return fallback;
+        }
+
+        static string FirstExisting(List<string> folders, string fileName)
+        {
+            foreach (string folder in folders)
+            {
+                string candidate = Path.Combine(folder, fileName);
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
         }
 
         public BackgroundJacketSelection Resolve(VsmTimeline timeline, double timeMs,

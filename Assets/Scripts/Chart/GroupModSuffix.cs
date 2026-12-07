@@ -18,7 +18,7 @@ namespace InfinityCreating
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "xoffset", "yoffset", "xoffsetb", "yoffsetb", "noterot",
-                "notealp", "scrollspeed", "velocity",
+                "notealp", "scrollspeed", "velocity", "fieldrot",
             };
 
         // Longest prefixes first: "xoffsetindb" must win over "xoffsetind".

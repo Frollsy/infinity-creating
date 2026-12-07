@@ -108,7 +108,11 @@ namespace InfinityCreating.View
                 mode = nextMode;
             renderer.sortingOrder = GimmickChecker.PriorityForMode(mode);
             alpha = GimmickChecker.Alpha(timeline, timeMs, store);
-            renderer.color = new Color(1f, 0f, 0f, alpha);
+            // angelstar_checker_col (IC extension, decimal 0xRRGGBB) replaces the hardcoded red;
+            // the default 0xFF0000 is what the reference's hue-0 tint draws.
+            Color32 tint = GimmickChecker.ColorAt(timeline, timeMs, store);
+            renderer.color = new Color32(tint.r, tint.g, tint.b,
+                (byte)Mathf.RoundToInt(alpha * 255f));
             previousMs = timeMs;
             ApplyVisibility();
         }

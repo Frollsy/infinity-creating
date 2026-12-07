@@ -46,6 +46,8 @@ namespace InfinityCreating
         const string SaveFileName = "InfinityCreating.json";
         const int MenuFrameRate = 60;
         const int BackgroundFrameRate = 15;
+        /// <summary>The cursor has to rest this long before a preview is decoded (see TickSongPreview).</summary>
+        const float PreviewSettleSeconds = 0.2f;
 
         static string GameRoot => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
         static string ContentRoot => Path.Combine(GameRoot, "Content");
@@ -90,6 +92,7 @@ namespace InfinityCreating
         string lastPlayedFolder = string.Empty;
         string lastPlayedDifficulty = string.Empty;
         bool audioLoading;
+        int appliedResolutionScale = Play.GimmickResolution.DefaultScale;
         bool hasFocus = true;
         readonly bool[] laneHeld = new bool[4];
         readonly bool[] lanePressed = new bool[4];
@@ -106,6 +109,16 @@ namespace InfinityCreating
 
         App.AudioClock audioClock;
         Audio.TrackPlayer track;
+        Audio.PreviewPlayer preview;
+        readonly View.CalibrationView calibrationView = new View.CalibrationView();
+        readonly Play.CalibrationSession calibration = new Play.CalibrationSession();
+        Audio.CalibrationClick calibrationClick;
+        readonly List<double> calibrationTicks = new List<double>(8);
+        /// <summary>Clicks are queued this far ahead so PlayScheduled lands on the sample.</summary>
+        const double CalibrationLookaheadMs = 120.0;
+        // song-select preview state: which path the cursor wants, and since when
+        string previewPendingPath = string.Empty;
+        float previewPendingSince;
         readonly Play.NoteMotionSnapshot noteMotion = new Play.NoteMotionSnapshot();
         string debugCapturePath;
         double debugCaptureAtMs = -1.0;
@@ -179,13 +192,15 @@ namespace InfinityCreating
             proxyComposite.TrapezoidEnabled = !HasCommandLineFlag("-no-proxy-trapezoid");
             view.Gimmicks = proxyComposite;
 
-            string chartsRoot = ResolveChartsRoot(customSongsRoot);
+            List<string> chartRoots = ResolveChartRoots(customSongsRoot);
 
             // audio drives the playhead (M1); the clock falls back to frame deltas while a clip loads
             audioClock = new App.AudioClock(() => AudioSettings.dspTime) { AudioDriven = false };
             track = new Audio.TrackPlayer(gameObject);
+            preview = new Audio.PreviewPlayer(this);
+            calibrationClick = new Audio.CalibrationClick(gameObject);
 
-            app = new App.AppController(chartsRoot, audioClock) { Log = Debug.Log };
+            app = new App.AppController(chartRoots, audioClock) { Log = Debug.Log };
             app.ChartStarted += OnChartStarted;
             app.PlaybackJumped += OnPlaybackJumped;
             app.PlaybackSpeedChanged += OnPlaybackSpeedChanged;
@@ -202,12 +217,14 @@ namespace InfinityCreating
             particleGlow.Mods = app.Mods;
             distortedBackground.Mods = app.Mods;
             view.Mods = app.Mods;
-            Debug.Log($"[Infinity/Creating] charts root = {chartsRoot}  songs = {app.Songs.Count}  skin = {skinMode}");
+            Debug.Log($"[Infinity/Creating] charts roots = {string.Join("; ", chartRoots)}  songs = {app.Songs.Count}  skin = {skinMode}");
         }
 
         void Start()
         {
             LoadSettings();
+            // -autoplay: deterministic frames for capture runs; not persisted to the save
+            if (HasCommandLineFlag("-autoplay")) settings.Autoplay = true;
             app.Autoplay = settings.Autoplay;
             app.LeadInMs = leadInMs;
             debugCapturePath = CommandLineValue("-capturePath");
@@ -377,17 +394,27 @@ namespace InfinityCreating
         }
 
         /// <summary>
-        /// Charts live in a "Charts" folder next to the executable (project root when playing in the
-        /// editor): Charts/&lt;song&gt;/*.vsc. The configured Steam path stays as a dev fallback.
+        /// Both song sources are read and merged: the portable "Charts" folder (next to the executable,
+        /// plus the project root when the player runs out of <c>Build/</c> — that is where
+        /// Infinity/Creating's own .icc charts live), then the configured Steam library. A folder that
+        /// exists in both is merged, with .icc winning over .vsc (ChartLibrary.Scan).
         /// </summary>
-        static string ResolveChartsRoot(string configured)
+        static List<string> ResolveChartRoots(string configured)
         {
+            var roots = new List<string>(3);
             string baseDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, ".."));
-            string portable = System.IO.Path.Combine(baseDir, "Charts");
-            if (System.IO.Directory.Exists(portable) &&
-                System.IO.Directory.GetDirectories(portable).Length > 0)
-                return portable;
-            return configured;
+            AddChartRoot(roots, System.IO.Path.Combine(baseDir, "Charts"));
+            AddChartRoot(roots, System.IO.Path.Combine(System.IO.Path.GetFullPath(
+                System.IO.Path.Combine(baseDir, "..")), "Charts"));
+            AddChartRoot(roots, configured);
+            return roots;
+        }
+
+        static void AddChartRoot(List<string> roots, string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !System.IO.Directory.Exists(path)) return;
+            if (roots.Exists(r => string.Equals(r, path, StringComparison.OrdinalIgnoreCase))) return;
+            roots.Add(path);
         }
 
         // ----------------------------------------------------------------- update
@@ -397,6 +424,8 @@ namespace InfinityCreating
             long traceStart = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             long traceAllocStart = traceFrameSpikes ? GC.GetAllocatedBytesForCurrentThread() : 0;
             HandleKeys();
+            TickSongPreview();
+            TickCalibration();
             long traceInput = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             var session = app.Session;
@@ -442,6 +471,19 @@ namespace InfinityCreating
             // the playfield only exists while a chart is on screen
             bool inPlay = app.State == App.AppState.Play;
             bool proxyAllowed = inPlay && !audioLoading && app.IsRunning;
+            // set_resolution (CSGMK): render-resolution multiplier for the gameplay surface.
+            // 1 = the 1280x720 base, i.e. charts that never write the track look exactly as before.
+            int resolutionScale = Play.GimmickResolution.Normalize(Play.ModRead.At(
+                app.Mods, app.Vsm, "set_resolution", app.GimmickTimeMs,
+                Play.GimmickResolution.DefaultScale));
+            if (resolutionScale != appliedResolutionScale)
+            {
+                appliedResolutionScale = resolutionScale;
+                proxyComposite.SetResolutionScale(resolutionScale);
+                Debug.Log($"[Infinity/Creating] set_resolution x{resolutionScale} "
+                    + $"({View.ProxyCompositeView.CaptureWidth * resolutionScale}x"
+                    + $"{View.ProxyCompositeView.CaptureHeight * resolutionScale})");
+            }
             bool proxyActive = proxyComposite.BeginFrame(app.Vsm, app.GimmickTimeMs,
                 string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase), proxyAllowed, app.NewTrapezoidCalculation);
@@ -678,20 +720,34 @@ namespace InfinityCreating
             int judge = (int)hit.Judge;
             bool wide = lane >= 4;
             double noteDistance = noteMotion != null ? hit.NoteMs - noteMotion.ScrollTimeMs : 0.0;
-            float x = view.LaneX(lane)
-                      + (noteMotion != null ? (float)noteMotion.X(noteDistance, lane) : 0f);
-            float y = (float)(noteMotion != null ? noteMotion.JudgementLineY : 144.0);
+            // One anchor for everything that sits on a note: the same function the note drawer
+            // uses, so xoffset / fieldrot (and any future movement gimmick) move effects too.
+            float rotationDeg;
+            float x, y;
+            if (Play.NoteFieldGeometry.TryJudgeAnchor(noteMotion, lane, hit.GroupId, noteDistance,
+                    out double anchorX, out double anchorY, out float fieldDeg))
+            {
+                x = (float)anchorX;
+                y = (float)(180.0 - anchorY);   // emitters take GameMaker-space y
+                rotationDeg = fieldDeg;
+            }
+            else
+            {
+                x = view.LaneX(lane);
+                y = 144f;
+                rotationDeg = 0f;
+            }
 
             // The GML passes three independent flags: indicator, square sparks and diamond dust.
             // Passive misses therefore get only the red box; a hold tick hit gets only dust.
-            if (hit.Indicator) view.HitBoxes?.Emit(x, y, judge, wide, t);
+            if (hit.Indicator) view.HitBoxes?.Emit(x, y, judge, wide, t, rotationDeg);
             if (hit.Kind == Play.HitKind.HoldTick)
             {
-                if (hit.Dust) view.HitFx?.EmitHoldTick(x, y, judge, t, lane);
+                if (hit.Dust) view.HitFx?.EmitHoldTick(x, y, judge, t, lane, rotationDeg);
             }
             else if (hit.Particles || hit.Dust)
             {
-                view.HitFx?.EmitHit(x, y, judge, wide, lane, t, hit.Particles, hit.Dust);
+                view.HitFx?.EmitHit(x, y, judge, wide, lane, t, hit.Particles, hit.Dust, rotationDeg);
             }
 
             // handle_judgement dispatches o_combodisplay's event_user(0) for every non-miss
@@ -763,6 +819,132 @@ namespace InfinityCreating
             audioLoading = false;
         }
 
+        /// <summary>
+        /// Item 8: the song-select preview. The original starts a looped <c>preview.ogg</c> (or the
+        /// song's own audio when that file is missing) as soon as the cursor lands on a song, at
+        /// <c>global.op_music_volume</c>, and hard-cuts it with <c>audio_stop_all()</c> whenever the
+        /// selection changes or the room is left.
+        ///
+        /// Unity has to decode the whole ogg before it can play it (GameMaker streams), so the
+        /// cursor has to rest for <see cref="PreviewSettleSeconds"/> first — otherwise scrolling
+        /// through the list would decode a song per row. Everything else is copied verbatim: cut the
+        /// old preview immediately, loop, start at 0, share the music volume.
+        /// </summary>
+        void TickSongPreview()
+        {
+            if (app == null || preview == null) return;
+            preview.SetVolume(settings.MusicVolume / 100f);
+
+            string wanted = app.State == App.AppState.SongSelect ? SelectedPreviewPath() : null;
+            if (string.IsNullOrEmpty(wanted))
+            {
+                previewPendingPath = string.Empty;
+                if (preview.HasClip || preview.IsPlaying) preview.Stop();
+                return;
+            }
+
+            if (string.Equals(wanted, preview.CurrentPath, StringComparison.OrdinalIgnoreCase))
+            {
+                previewPendingPath = string.Empty;
+                return;
+            }
+
+            if (!string.Equals(wanted, previewPendingPath, StringComparison.OrdinalIgnoreCase))
+            {
+                // new row under the cursor: the reference cuts the old track right here
+                previewPendingPath = wanted;
+                previewPendingSince = Time.unscaledTime;
+                preview.Stop();
+                return;
+            }
+
+            if (Time.unscaledTime - previewPendingSince < PreviewSettleSeconds) return;
+            previewPendingPath = string.Empty;
+            preview.Play(wanted);
+        }
+
+        string SelectedPreviewPath()
+        {
+            var songs = app.Songs;
+            if (songs == null || songs.Count == 0) return null;
+            SongEntry song = songs[Math.Min(app.SongIndex, songs.Count - 1)];
+            return song?.PreviewPath;
+        }
+
+        // -------------------------------------------------------------- calibration
+        static double DspNowMs() => AudioSettings.dspTime * 1000.0;
+
+        void BeginCalibration()
+        {
+            if (calibration.Current == Play.CalibrationSession.Phase.Timing ||
+                calibration.Current == Play.CalibrationSession.Phase.Visual) return;
+            calibration.SetOffsets(settings.TimingOffsetMs, settings.VisualOffsetMs);
+            calibration.Begin(Play.CalibrationSession.Phase.Timing, DspNowMs());
+            calibrationClick.Stop();
+            Debug.Log($"[Infinity/Creating] calibration start timing={settings.TimingOffsetMs:0} "
+                + $"visual={settings.VisualOffsetMs:0} beat=0.5s loop=5 target=4");
+        }
+
+        /// <summary>
+        /// Drives the calibration screen. Beat clicks are scheduled ahead in DSP time, presses are
+        /// stamped with the DSP clock, so the measured offset covers the whole audio chain (the same
+        /// thing the original measured against <c>current_time</c>).
+        /// </summary>
+        void TickCalibration()
+        {
+            if (app == null || app.State != App.AppState.Calibration) return;
+
+            double now = DspNowMs();
+            bool timingPhase = calibration.Current == Play.CalibrationSession.Phase.Timing;
+            int scheduled = calibration.PullTicks(now, CalibrationLookaheadMs, calibrationTicks);
+            if (timingPhase)
+            {
+                // the visual phase is silent in the reference (obj_timing_calibration event_user 1)
+                for (int i = 0; i < scheduled; i++)
+                {
+                    double tickMs = calibrationTicks[i];
+                    int beat = (int)Math.Round((tickMs - calibration.StartMs)
+                        / Play.CalibrationSession.BeatMs) % Play.CalibrationSession.BeatsPerLoop;
+                    calibrationClick.Schedule(tickMs / 1000.0,
+                        beat == Play.CalibrationSession.TargetBeat);
+                }
+            }
+
+            bool sampled = Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space);
+            for (int lane = 0; lane < 4 && !sampled; lane++)
+                sampled = Input.GetKeyDown(laneKeyCodes[lane]);
+            if (sampled) calibration.Press(now);
+
+            if (Input.GetKeyDown(KeyCode.R)) calibration.Reset();
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+                ConfirmCalibration(now);
+            else if (Input.GetKeyDown(KeyCode.Escape))
+                LeaveCalibration();
+        }
+
+        /// <summary>Phase 1 confirm writes judge_offset, phase 2 confirm writes visual_offset.</summary>
+        void ConfirmCalibration(double now)
+        {
+            int samples = calibration.SampleCount;
+            bool finished = calibration.Confirm(now);
+            settings.TimingOffsetMs = calibration.TimingOffsetMs;
+            settings.VisualOffsetMs = calibration.VisualOffsetMs;
+            settings.Clamp();
+            ApplySettings();
+            SaveSettings();
+            Debug.Log($"[Infinity/Creating] calibration {(finished ? "done" : "timing")} "
+                + $"timing={settings.TimingOffsetMs:0} visual={settings.VisualOffsetMs:0} "
+                + $"samples={samples}");
+            if (finished) LeaveCalibration();
+        }
+
+        void LeaveCalibration()
+        {
+            calibrationClick.Stop();
+            calibration.Stop();
+            NavigateMenu(app.CloseCalibration, true);
+        }
+
         /// <summary>Stops the audio when the chart ends so the results screen is quiet.</summary>
         void ReactToStateChange()
         {
@@ -773,6 +955,12 @@ namespace InfinityCreating
                 audioLoading = false;
             }
             if (app.State == App.AppState.Results) resultsView.Reset();
+            if (app.State == App.AppState.Calibration) BeginCalibration();
+            else if (lastState == App.AppState.Calibration)
+            {
+                calibration.Stop();
+                calibrationClick.Stop();
+            }
             lastState = app.State;
             UpdateActiveFrameRate();
         }
@@ -817,6 +1005,7 @@ namespace InfinityCreating
         void OnDestroy()
         {
             menuAtmosphere.Dispose();
+            preview?.Stop();
             proxyComposite?.Dispose();
             particleGlow.Dispose();
             backgroundZoom.Dispose();
@@ -942,7 +1131,10 @@ namespace InfinityCreating
         {
             audioClock.AudioDriven = false;
             track.Unload();
-            string path = Audio.TrackPlayer.PathFor(app.ChartsRoot, song.FolderRel);
+            // the song may live in either root, so the scan already produced an absolute path
+            string path = !string.IsNullOrEmpty(song.AudioPath)
+                ? song.AudioPath
+                : PreviewTrack.PathFor(app.ChartsRoot, song.FolderRel, song.Audio);
             yield return track.Load(path);
 
             int jacketsBefore = skin.CachedJacketCount;
@@ -1301,7 +1493,9 @@ namespace InfinityCreating
         void OnGUI()
         {
             bool menu = app.State == App.AppState.MainMenu ||
-                        app.State == App.AppState.SongSelect || app.State == App.AppState.Settings;
+                        app.State == App.AppState.SongSelect ||
+                        app.State == App.AppState.Settings ||
+                        app.State == App.AppState.Calibration;
             if (!menu)
             {
                 DrawUi();
@@ -1353,6 +1547,10 @@ namespace InfinityCreating
                     ApplySettingsResult(result);
                     break;
                 }
+
+                case App.AppState.Calibration:
+                    calibrationView.Draw(menuAtmosphere, calibration, DspNowMs(), app.LastError);
+                    break;
 
                 case App.AppState.Results:
                     HandleResultsAction(resultsView.Draw(BuildResults(), skin, menuAtmosphere));
@@ -1430,7 +1628,7 @@ namespace InfinityCreating
         {
             // Re-resolve every time: a portable Charts directory may be created after startup,
             // especially during the first run or while the game is waiting on song select.
-            bool ok = app.ReloadLibrary(ResolveChartsRoot(customSongsRoot));
+            bool ok = app.ReloadLibrary(ResolveChartRoots(customSongsRoot));
             if (ok) skin.ClearChartJacketCache();
             songSelectView.ShowNotice(ok ? app.LibraryRefreshMessage : app.LastError);
         }
@@ -1450,6 +1648,12 @@ namespace InfinityCreating
             }
             if (result.Commit) SaveSettings();
             if (result.Command == SettingsCommand.Back) NavigateMenu(app.CloseSettings, true);
+            if (result.Command == SettingsCommand.Calibrate)
+                NavigateMenu(() =>
+                {
+                    app.OpenCalibration();
+                    BeginCalibration();
+                });
         }
 
         void HandlePauseAction(PauseAction action)

@@ -23,6 +23,29 @@ namespace InfinityCreating.Play
                 "angelstar_checker_alpha", timeMs, 0.0));
 
         /// <summary>
+        /// Default tint, 0xFF0000. The reference draws the checker with
+        /// <c>make_color_hsv(obj_angelstar_gimmick.curcolor, 255, 255)</c> and <c>curcolor</c> starts
+        /// at 0, i.e. pure red — so a chart that never writes the colour track keeps its old look.
+        /// </summary>
+        public const int DefaultColor = 0xFF0000;
+
+        /// <summary>
+        /// <c>angelstar_checker_col</c>: an Infinity/Creating extension (the original only has the
+        /// recolor hue). Decimal <c>0xRRGGBB</c>, clamped and rounded the same way the other
+        /// <c>*_col</c> tracks are (<see cref="SlashGimmick.DefaultColor"/>).
+        /// </summary>
+        public static int RgbAt(VsmTimeline timeline, double timeMs, ModValueStore store = null)
+        {
+            double value = ModRead.At(store, timeline, "angelstar_checker_col", timeMs, DefaultColor);
+            if (!double.IsFinite(value)) return DefaultColor;
+            return Math.Clamp((int)Math.Round(value), 0, SlashGimmick.DefaultColor);
+        }
+
+        /// <summary>Checker tint as a colour, alpha left to <see cref="Alpha"/>.</summary>
+        public static Color32 ColorAt(VsmTimeline timeline, double timeMs, ModValueStore store = null)
+            => SlashGimmick.Color(RgbAt(timeline, timeMs, store), false);
+
+        /// <summary>
         /// The original compares the mode variable with exact integer literals. During a tween it
         /// therefore keeps its current depth until an endpoint reaches 0, 1 or 2.
         /// </summary>

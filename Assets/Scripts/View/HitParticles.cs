@@ -115,9 +115,12 @@ namespace InfinityCreating.View
         /// <summary>
         /// One judged note. <paramref name="lane"/> is 0..6; a wide (bumper) hit fans out over three
         /// lanes and throws its dust sideways, exactly like the GML branches.
+        /// <para><paramref name="rotationDeg"/> is the fieldrot angle (clockwise, playfield space);
+        /// the cluster offsets and dust velocities rotate with it so the burst stays attached to the
+        /// note's orientation.</para>
         /// </summary>
         public void EmitHit(float cx, float cy, int tier, bool wide, int lane, double timeMs,
-            bool emitSparks = true, bool emitDust = true)
+            bool emitSparks = true, bool emitDust = true, float rotationDeg = 0f)
         {
             uint seed = unchecked((uint)(long)System.Math.Round(timeMs) * 131u + (uint)lane * 17u);
             Color tint = TierColors[Mathf.Clamp(tier, 0, 4)];
@@ -126,38 +129,79 @@ namespace InfinityCreating.View
             {
                 if (emitSparks)
                     for (int cluster = -1; cluster <= 1; cluster++)
-                        Sparks(cx + cluster * 22f, cy, timeMs, seed + (uint)(cluster + 1) * 64, tier);
+                    {
+                        float ox = cluster * 22f, oy = 0f;
+                        RotateGmVector(rotationDeg, ref ox, ref oy);
+                        Sparks(cx + ox, cy + oy, timeMs, seed + (uint)(cluster + 1) * 64, tier);
+                    }
 
                 // lane 4/5/6 shoot outward: (dx, vx, vy)
                 if (emitDust)
                 {
                     float[] d = BumperBursts(lane);
-                    Dust(cx + d[0], cy, timeMs, seed + 8u * 64u, d[1], d[2], WideDustLife, tint, DustCount, DustAlpha);
-                    Dust(cx + d[3], cy, timeMs, seed + 9u * 64u, d[4], d[5], WideDustLife, tint, DustCount, DustAlpha);
+                    DustRotated(cx, cy, timeMs, seed + 8u * 64u, d[0], d[1], d[2],
+                        WideDustLife, tint, rotationDeg);
+                    DustRotated(cx, cy, timeMs, seed + 9u * 64u, d[3], d[4], d[5],
+                        WideDustLife, tint, rotationDeg);
                 }
             }
             else
             {
                 if (emitSparks)
                 {
-                    Sparks(cx - 11f, cy, timeMs, seed, tier);
-                    Sparks(cx + 11f, cy, timeMs, seed + 64u, tier);
+                    float ox = -11f, oy = 0f;
+                    RotateGmVector(rotationDeg, ref ox, ref oy);
+                    Sparks(cx + ox, cy + oy, timeMs, seed, tier);
+                    ox = 11f; oy = 0f;
+                    RotateGmVector(rotationDeg, ref ox, ref oy);
+                    Sparks(cx + ox, cy + oy, timeMs, seed + 64u, tier);
                 }
                 if (emitDust)
                 {
-                    Dust(cx - 11f, cy, timeMs, seed + 128u, -0.4f, -1.3f, DustLife, tint, DustCount, DustAlpha);
-                    Dust(cx + 11f, cy, timeMs, seed + 192u, 0.4f, -1.3f, DustLife, tint, DustCount, DustAlpha);
+                    DustRotated(cx, cy, timeMs, seed + 128u, -11f, -0.4f, -1.3f,
+                        DustLife, tint, rotationDeg);
+                    DustRotated(cx, cy, timeMs, seed + 192u, 11f, 0.4f, -1.3f,
+                        DustLife, tint, rotationDeg);
                 }
             }
         }
 
         /// <summary>Hold body ticks only get the two dust clusters (no box, no sparks).</summary>
-        public void EmitHoldTick(float cx, float cy, int tier, double timeMs, int lane)
+        public void EmitHoldTick(float cx, float cy, int tier, double timeMs, int lane,
+            float rotationDeg = 0f)
         {
             uint seed = unchecked((uint)(long)System.Math.Round(timeMs) * 131u + (uint)lane * 17u);
             Color tint = TierColors[Mathf.Clamp(tier, 0, 4)];
-            Dust(cx - 11f, cy, timeMs, seed + 128u, -0.4f, -1.3f, DustLife, tint, DustCount, DustAlpha);
-            Dust(cx + 11f, cy, timeMs, seed + 192u, 0.4f, -1.3f, DustLife, tint, DustCount, DustAlpha);
+            DustRotated(cx, cy, timeMs, seed + 128u, -11f, -0.4f, -1.3f, DustLife, tint, rotationDeg);
+            DustRotated(cx, cy, timeMs, seed + 192u, 11f, 0.4f, -1.3f, DustLife, tint, rotationDeg);
+        }
+
+        /// <summary>A dust cluster whose spawn offset and velocity follow the field rotation.</summary>
+        void DustRotated(float cx, float cy, double timeMs, uint seed, float offsetX,
+            float vx, float vy, double life, Color tint, float rotationDeg)
+        {
+            float oy = 0f;
+            RotateGmVector(rotationDeg, ref offsetX, ref oy);
+            float rvx = vx, rvy = vy;
+            RotateGmVector(rotationDeg, ref rvx, ref rvy);
+            Dust(cx + offsetX, cy + oy, timeMs, seed, rvx, rvy, life, tint, DustCount, DustAlpha);
+        }
+
+        /// <summary>
+        /// Rotates a GameMaker-space vector (y down) by a clockwise playfield angle. Keeping the
+        /// conversion here means callers only ever deal with the same sign as <c>fieldrot</c>.
+        /// </summary>
+        static void RotateGmVector(float clockwiseDeg, ref float x, ref float y)
+        {
+            if (Mathf.Abs(clockwiseDeg) < 1e-4f) return;
+            float radians = -clockwiseDeg * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(radians);
+            float sin = Mathf.Sin(radians);
+            float playfieldY = -y;
+            float nx = x * cos - playfieldY * sin;
+            float ny = x * sin + playfieldY * cos;
+            x = nx;
+            y = -ny;
         }
 
         /// <summary>The four clusters o_combodisplay spits out on every hit (white, y = 16).</summary>

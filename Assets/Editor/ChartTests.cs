@@ -165,6 +165,12 @@ namespace InfinityCreating.EditorTools
             CheckAppFlow(sb);
             CheckCaptureArguments(sb);
             CheckAudioClockSmoothing(sb);
+            CheckSongPreview(sb);
+            CheckChartSources(sb);
+            CheckCalibration(sb);
+            CheckFieldRotation(sb);
+            CheckNoteAnchor(sb);
+            CheckSetResolution(sb);
             CheckGimmickMask(sb);
             CheckGimmickSine(sb);
             CheckGimmickTrapezoid(sb);
@@ -2278,23 +2284,23 @@ namespace InfinityCreating.EditorTools
                 && Near(Play.GimmickGlow.Radius(0), 2.6905670699651423f)
                 && Near(Play.GimmickGlow.Radius(1), -7.239151157980811f)
                 && Near(Play.GimmickGlow.Radius(2), 19.477421720163196f)
-                && Near(Play.GimmickGlow.Radius(3), -52.40530948809492f)
-                && Near(Play.GimmickGlow.Radius(4), 141f)
-                && Near(Play.GimmickGlow.LiftLuma(0f), 0f)
-                && Near(Play.GimmickGlow.LiftLuma(0.01f), 0f)
-                && Play.GimmickGlow.LiftLuma(0.1f) > 0.1f
-                && Play.GimmickGlow.LiftLuma(0.1f) < 0.3f
-                && Play.GimmickGlow.LiftLuma(1f) == 1f
-                && Play.GimmickGlow.LumaScale(0.1f) > 1f
-                && Play.GimmickGlow.PassWeight(0) == 1f
-                && Play.GimmickGlow.PassWeight(4) < 0.2f
-                && Play.GimmickGlow.ScreenComposite(0f, 0f) == 0f
-                && Play.GimmickGlow.ScreenComposite(0.5f, 0.5f) > 0.5f
-                && Play.GimmickGlow.ScreenComposite(1f, 0.5f) == 1f
-                && Play.GimmickGlow.ResponseIntensity(0f) == 0f
-                && Play.GimmickGlow.ResponseIntensity(0.1f) > 0.25f
-                && Play.GimmickGlow.ResponseIntensity(0.1f) < 0.35f
-                && Play.GimmickGlow.ResponseIntensity(1f) == 1f
+                  && Near(Play.GimmickGlow.Radius(3), -52.40530948809492f)
+                  && Near(Play.GimmickGlow.Radius(4), 141f)
+                  && Near(Play.GimmickGlow.LiftLuma(0f), 0f)
+                  && Near(Play.GimmickGlow.LiftLuma(0.01f), 0f)
+                  && Play.GimmickGlow.LiftLuma(0.1f) > 0.1f
+                  && Play.GimmickGlow.LiftLuma(0.1f) < 0.3f
+                  && Play.GimmickGlow.LiftLuma(1f) == 1f
+                  && Play.GimmickGlow.LumaScale(0.1f) > 1f
+                  && Play.GimmickGlow.PassWeight(0) == 1f
+                  && Play.GimmickGlow.PassWeight(4) < 0.2f
+                  && Play.GimmickGlow.ScreenComposite(0f, 0f) == 0f
+                  && Play.GimmickGlow.ScreenComposite(0.5f, 0.5f) > 0.5f
+                  && Play.GimmickGlow.ScreenComposite(1f, 0.5f) == 1f
+                  && Play.GimmickGlow.ResponseIntensity(0f) == 0f
+                  && Play.GimmickGlow.ResponseIntensity(0.1f) > 0.25f
+                  && Play.GimmickGlow.ResponseIntensity(0.1f) < 0.35f
+                  && Play.GimmickGlow.ResponseIntensity(1f) == 1f
                 && Play.GimmickGlow.ShouldUpdate(double.NegativeInfinity, 0, 0f, 0f)
                 && !Play.GimmickGlow.ShouldUpdate(1000, 1001, 0.4f, 0.4f)
                 && Play.GimmickGlow.ShouldUpdate(1000, 1017, 0.4f, 0.4f)
@@ -2649,9 +2655,44 @@ namespace InfinityCreating.EditorTools
             if (frame1 != null) UnityEngine.Object.DestroyImmediate(frame1);
             if (frame2 != null) UnityEngine.Object.DestroyImmediate(frame2);
 
-            bool ok = activeQuery && refresh && modes && constants && fallbackFrames;
+            var colorTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,0,linear,_,16711680,angelstar_checker_col,-1\n" +
+                "4,0,linear,_,65280,angelstar_checker_col,-1\n" +
+                "8,0,linear,_,20000000,angelstar_checker_col,-1\n" +
+                "12,0,linear,_,-5,angelstar_checker_col,-1\n",
+                chart, 120);
+            var tweenTimeline = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n" +
+                "0,4,linear,16711680,0,angelstar_checker_col,-1\n",
+                chart, 120);
+            var store = new Play.ModValueStore();
+            store.Write("angelstar_checker_col", 255);
+            Color32 green = Play.GimmickChecker.ColorAt(colorTimeline, 2000);
+            // default is the reference's hue-0 red, so charts without the track keep their look;
+            // beat k sits at k * 500 ms at 120 BPM
+            bool colorDefault = Play.GimmickChecker.RgbAt(timeline, 0)
+                                == Play.GimmickChecker.DefaultColor
+                                && Play.GimmickChecker.DefaultColor == 16711680;
+            bool colorEvents = Play.GimmickChecker.RgbAt(colorTimeline, 0) == 16711680
+                               && Play.GimmickChecker.RgbAt(colorTimeline, 1999) == 16711680
+                               && Play.GimmickChecker.RgbAt(colorTimeline, 2000) == 65280
+                               && green.r == 0 && green.g == 255 && green.b == 0 && green.a == 255
+                               && Play.GimmickChecker.RgbAt(colorTimeline, 4000) == 16777215
+                               && Play.GimmickChecker.RgbAt(colorTimeline, 6000) == 0;
+            int tweenStart = Play.GimmickChecker.RgbAt(tweenTimeline, 0);
+            int tweenMid = Play.GimmickChecker.RgbAt(tweenTimeline, 1000);
+            int tweenEnd = Play.GimmickChecker.RgbAt(tweenTimeline, 2000);
+            bool colorTween = tweenStart == 16711680 && tweenEnd == 0
+                              && tweenMid > 0 && tweenMid < tweenStart;
+            bool colorStore = Play.GimmickChecker.RgbAt(timeline, 0, store) == 255;
+
+            bool ok = activeQuery && refresh && modes && constants && fallbackFrames
+                      && colorDefault && colorEvents && colorTween && colorStore;
             sb.AppendLine($"ANGELSTAR CHECKER active={activeQuery} refresh={refresh} "
                 + $"modes={modes} constants={constants} fallback={fallbackFrames}");
+            sb.AppendLine($"ANGELSTAR CHECKER color default={colorDefault} events={colorEvents} "
+                + $"tween={colorTween}({tweenStart}/{tweenMid}/{tweenEnd}) store={colorStore}");
             sb.AppendLine("angelstar checker checks failed=" + (ok ? 0 : 1));
         }
 
@@ -5431,6 +5472,613 @@ namespace InfinityCreating.EditorTools
                 split ? "ok" : "FAIL"));
 
             sb.AppendLine("gimmick offset checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// Item 8: song-select preview resolution. The reference chain is
+        /// <c>info.json:preview_id -&gt; preview.ogg -&gt; audio_id</c> (and <c>audio_id</c> itself is
+        /// <c>info.json:audio_id -&gt; music.ogg -&gt; first ogg</c>), see
+        /// <c>gml_GlobalScript_load_custom_song_info.gml</c>. Only file names matter here, so the
+        /// fixtures are empty files.
+        /// </summary>
+        static void CheckSongPreview(StringBuilder sb)
+        {
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "IcPreviewTest_" + Guid.NewGuid().ToString("N"));
+            string songsRoot = Path.Combine(root, "Custom Songs");
+            try
+            {
+                MakePreviewSongFixture(songsRoot, "Alpha", "{\"name\":\"Alpha\"}", "ENCORE.vsc",
+                    "preview.ogg", "music.ogg");
+                MakePreviewSongFixture(songsRoot, "Bravo", "{\"name\":\"Bravo\"}", "ENCORE.vsc",
+                    "music.ogg");
+                MakePreviewSongFixture(songsRoot, "Charlie",
+                    "{\"name\":\"Charlie\",\"audio_id\":\"music2.ogg\",\"preview_id\":\"preview2.ogg\"}",
+                    "ENCORE.vsc", "music.ogg", "music2.ogg", "preview.ogg", "preview2.ogg");
+                MakePreviewSongFixture(songsRoot, "Delta",
+                    "{\"name\":\"Delta\",\"preview_id\":\"missing.ogg\"}", "ENCORE.vsc",
+                    "preview.ogg", "music.ogg");
+                MakePreviewSongFixture(songsRoot, "Echo", "{\"name\":\"Echo\"}", "ENCORE.vsc",
+                    "other.ogg");
+                MakePreviewSongFixture(songsRoot, "Foxtrot", "{\"name\":\"Foxtrot\"}", "ENCORE.vsc");
+
+                var songs = ChartLibrary.Scan(songsRoot);
+                SongEntry Find(string folder) => songs.FirstOrDefault(s => s.FolderRel == folder);
+
+                bool dedicated = Name(Find("Alpha")?.PreviewPath) == "preview.ogg";
+                bool fallbackMusic = Name(Find("Bravo")?.PreviewPath) == "music.ogg";
+                bool declaredBoth = Name(Find("Charlie")?.PreviewPath) == "preview2.ogg"
+                                    && string.Equals(Find("Charlie")?.Audio, "music2.ogg",
+                                        StringComparison.OrdinalIgnoreCase);
+                bool missingDeclared = Name(Find("Delta")?.PreviewPath) == "preview.ogg";
+                bool firstOgg = Name(Find("Echo")?.PreviewPath) == "other.ogg";
+                bool none = Find("Foxtrot") != null && Find("Foxtrot").PreviewPath == null;
+                if (!dedicated) fail++;
+                if (!fallbackMusic) fail++;
+                if (!declaredBoth) fail++;
+                if (!missingDeclared) fail++;
+                if (!firstOgg) fail++;
+                if (!none) fail++;
+                sb.AppendLine(string.Format(
+                    "PREVIEW resolve dedicated={0} fallback={1} declared={2} stale={3} first={4} none={5} -> {6}",
+                    dedicated, fallbackMusic, declaredBoth, missingDeclared, firstOgg, none,
+                    fail == 0 ? "ok" : "FAIL"));
+
+                // nested packs ("Pack/Song") must join through the same helper the game uses
+                string nestedDir = Path.Combine(songsRoot, "Pack", "Song");
+                Directory.CreateDirectory(nestedDir);
+                File.WriteAllText(Path.Combine(nestedDir, "preview.ogg"), string.Empty);
+                string joined = PreviewTrack.PathFor(songsRoot, "Pack/Song", "preview.ogg");
+                bool nestedJoin = string.Equals(joined, Path.Combine(nestedDir, "preview.ogg"),
+                    StringComparison.OrdinalIgnoreCase);
+                bool musicDefault = string.Equals(PreviewTrack.PathFor(songsRoot, "Bravo", null),
+                    Path.Combine(songsRoot, "Bravo", "music.ogg"), StringComparison.OrdinalIgnoreCase);
+                bool dedicatedFlag = PreviewTrack.IsDedicatedPreview(joined)
+                                     && !PreviewTrack.IsDedicatedPreview(
+                                         Path.Combine(songsRoot, "Bravo", "music.ogg"));
+                if (!nestedJoin) fail++;
+                if (!musicDefault) fail++;
+                if (!dedicatedFlag) fail++;
+                sb.AppendLine(string.Format(
+                    "PREVIEW paths nested={0} musicDefault={1} dedicatedFlag={2} -> {3}",
+                    nestedJoin, musicDefault, dedicatedFlag, fail == 0 ? "ok" : "FAIL"));
+
+                // the real library: every preview path must exist on disk, and daikirai is the one
+                // song whose info.json renames both files (music2.ogg / preview2.ogg)
+                var library = ChartLibrary.Scan(ChartLibrary.DefaultRoot);
+                int withPreview = 0, missing = 0;
+                foreach (var song in library)
+                {
+                    if (song.PreviewPath == null) continue;
+                    withPreview++;
+                    if (!File.Exists(song.PreviewPath)) missing++;
+                }
+                var daikirai = library.FirstOrDefault(s => s.FolderRel.EndsWith("daikirai",
+                    StringComparison.OrdinalIgnoreCase));
+                bool renamed = daikirai != null && Name(daikirai.PreviewPath) == "preview2.ogg"
+                               && string.Equals(daikirai.Audio, "music2.ogg",
+                                   StringComparison.OrdinalIgnoreCase);
+                if (missing > 0) fail++;
+                if (!renamed) fail++;
+                sb.AppendLine(string.Format(
+                    "PREVIEW library songs={0} withPreview={1} missing={2} daikirai={3} -> {4}",
+                    library.Count, withPreview, missing, renamed, fail == 0 ? "ok" : "FAIL"));
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                catch (Exception) { /* temp cleanup only */ }
+            }
+
+            sb.AppendLine("song preview checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// Two song roots merged into one library, and the .icc/.vsc arbitration that goes with it:
+        /// .icc wins inside a folder and across roots, .vsc still works alone, and an earlier root
+        /// wins when both sides use the same extension.
+        /// </summary>
+        static void CheckChartSources(StringBuilder sb)
+        {
+            int fail = 0;
+            string root = Path.Combine(Path.GetTempPath(), "IcSourcesTest_" + Guid.NewGuid().ToString("N"));
+            string local = Path.Combine(root, "Charts");
+            string steam = Path.Combine(root, "Custom Songs");
+            try
+            {
+                // Alpha lives in both roots: the local copy only has ENCORE.icc, Steam has the rest
+                MakePreviewSongFixture(local, "Alpha", null, "ENCORE.icc");
+                File.WriteAllText(Path.Combine(local, "Alpha", "ENCORE.icc"), "LOCAL-ICC\n", Encoding.UTF8);
+                MakePreviewSongFixture(steam, "Alpha",
+                    "{\"name\":\"Alpha Steam\",\"bpm_display\":\"180\"}",
+                    "ENCORE.vsc", "FINALE.vsc", "music.ogg", "jacket.png");
+                File.WriteAllText(Path.Combine(steam, "Alpha", "ENCORE.vsc"), "STEAM-VSC\n", Encoding.UTF8);
+
+                // Bravo: both extensions in one folder -> .icc wins
+                MakePreviewSongFixture(steam, "Bravo", "{\"name\":\"Bravo\"}",
+                    "ENCORE.vsc", "ENCORE.icc", "music.ogg");
+
+                // Charlie: legacy only
+                MakePreviewSongFixture(steam, "Charlie", "{\"name\":\"Charlie\"}", "FINALE.vsc");
+
+                // Delta: nested pack, Steam only
+                MakePreviewSongFixture(steam, "Pack/Delta", "{\"name\":\"Delta\"}", "SHATTER.vsc");
+
+                // Echo: local only
+                MakePreviewSongFixture(local, "Echo", "{\"name\":\"Echo\"}", "ENCORE.icc");
+
+                // Foxtrot: same extension in both roots -> earlier root (local) wins
+                MakePreviewSongFixture(local, "Foxtrot", "{\"name\":\"Foxtrot\"}", "ENCORE.icc");
+                File.WriteAllText(Path.Combine(local, "Foxtrot", "ENCORE.icc"), "LOCAL-WINS\n", Encoding.UTF8);
+                MakePreviewSongFixture(steam, "Foxtrot", "{\"name\":\"Foxtrot / Steam\"}", "ENCORE.icc");
+                File.WriteAllText(Path.Combine(steam, "Foxtrot", "ENCORE.icc"), "STEAM-LOSES\n", Encoding.UTF8);
+
+                var merged = ChartLibrary.Scan(new[] { local, steam });
+                SongEntry Find(string folder) => merged.FirstOrDefault(s => s.FolderRel == folder);
+
+                SongEntry alpha = Find("Alpha");
+                bool oneEntry = merged.Count(s => s.FolderRel == "Alpha") == 1;
+                bool union = alpha != null && alpha.Difficulties.Count == 2
+                             && alpha.Difficulties.Contains("ENCORE") && alpha.Difficulties.Contains("FINALE");
+                bool iccAcrossRoots = alpha != null && Ext(alpha.ChartPathOf("ENCORE")) == ".icc"
+                                      && File.ReadAllText(alpha.ChartPathOf("ENCORE")).StartsWith("LOCAL-ICC");
+                bool vscKept = alpha != null && Ext(alpha.ChartPathOf("FINALE")) == ".vsc";
+                bool metadata = alpha != null && alpha.Title == "Alpha Steam" && alpha.BpmDisplay == "180";
+                bool audioFromLater = alpha != null && Ext(alpha.AudioPath) == ".ogg" && File.Exists(alpha.AudioPath);
+                bool twoFolders = alpha != null && alpha.Folders.Count == 2;
+                bool jacketMerged = alpha != null && Ext(alpha.JacketPath) == ".png";
+                if (!oneEntry) fail++;
+                if (!union) fail++;
+                if (!iccAcrossRoots) fail++;
+                if (!vscKept) fail++;
+                if (!metadata) fail++;
+                if (!audioFromLater) fail++;
+                if (!twoFolders) fail++;
+                if (!jacketMerged) fail++;
+                sb.AppendLine(string.Format(
+                    "SOURCES merge one={0} union={1} icc={2} vsc={3} meta={4} audio={5} folders={6} jacket={7} -> {8}",
+                    oneEntry, union, iccAcrossRoots, vscKept, metadata, audioFromLater, twoFolders,
+                    jacketMerged, fail == 0 ? "ok" : "FAIL"));
+
+                SongEntry bravo = Find("Bravo");
+                bool iccWinsInside = bravo != null && Ext(bravo.ChartPathOf("ENCORE")) == ".icc"
+                                     && bravo.Difficulties.Count == 1;
+                SongEntry charlie = Find("Charlie");
+                bool legacyWorks = charlie != null && Ext(charlie.ChartPathOf("FINALE")) == ".vsc"
+                                   && charlie.Difficulties.Count == 1;
+                SongEntry delta = Find("Pack/Delta");
+                bool nested = delta != null && delta.Difficulties.Count == 1;
+                SongEntry echo = Find("Echo");
+                bool localOnly = echo != null && Ext(echo.ChartPathOf("ENCORE")) == ".icc";
+                SongEntry foxtrot = Find("Foxtrot");
+                bool earlierRootWins = foxtrot != null
+                                       && File.ReadAllText(foxtrot.ChartPathOf("ENCORE")).StartsWith("LOCAL-WINS")
+                                       && foxtrot.Folders.Count == 2;
+                if (!iccWinsInside) fail++;
+                if (!legacyWorks) fail++;
+                if (!nested) fail++;
+                if (!localOnly) fail++;
+                if (!earlierRootWins) fail++;
+                sb.AppendLine(string.Format(
+                    "SOURCES icc-in-folder={0} legacy={1} nested={2} local={3} rootOrder={4} -> {5}",
+                    iccWinsInside, legacyWorks, nested, localOnly, earlierRootWins,
+                    fail == 0 ? "ok" : "FAIL"));
+
+                bool sorted = true;
+                for (int i = 1; i < merged.Count; i++)
+                    if (string.Compare(merged[i - 1].FolderRel, merged[i].FolderRel,
+                            StringComparison.OrdinalIgnoreCase) > 0) sorted = false;
+                bool singleRoot = ChartLibrary.Scan(steam).Count == 5;
+                bool extensions = ChartLibrary.IsChartFile("a.icc") && ChartLibrary.IsChartFile("a.VSC")
+                                  && !ChartLibrary.IsChartFile("a.vsm")
+                                  && ChartLibrary.IsChartFile(ChartLibrary.DifficultyPath(echo, "ENCORE"));
+                if (!sorted) fail++;
+                if (!singleRoot) fail++;
+                if (!extensions) fail++;
+                sb.AppendLine(string.Format(
+                    "SOURCES sorted={0} singleRoot={1} extensions={2} count={3} -> {4}",
+                    sorted, singleRoot, extensions, merged.Count, fail == 0 ? "ok" : "FAIL"));
+
+                var app = new App.AppController(new[] { local, steam });
+                bool mergedApp = app.Songs.Count == merged.Count
+                                 && app.ChartRoots.Count == 2
+                                 && string.Equals(app.ChartsRoot, local, StringComparison.OrdinalIgnoreCase);
+                bool remerged = app.ReloadLibrary(new[] { steam }) && app.ChartRoots.Count == 1
+                                && string.Equals(app.ChartsRoot, steam, StringComparison.OrdinalIgnoreCase)
+                                && app.Songs.Count == 5;
+                if (!mergedApp) fail++;
+                if (!remerged) fail++;
+                sb.AppendLine(string.Format(
+                    "SOURCES controller merged={0} reload={1} songs={2} roots={3} -> {4}",
+                    mergedApp, remerged, app.Songs.Count, app.ChartRoots.Count, fail == 0 ? "ok" : "FAIL"));
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                catch (Exception) { /* temp cleanup only */ }
+            }
+
+            sb.AppendLine("chart source checks failed=" + fail);
+        }
+
+        static string Ext(string path)
+        {
+            return string.IsNullOrEmpty(path) ? string.Empty : Path.GetExtension(path).ToLowerInvariant();
+        }
+
+        static string Name(string path)
+        {
+            return string.IsNullOrEmpty(path) ? string.Empty : Path.GetFileName(path);
+        }
+
+        static void MakePreviewSongFixture(string songsRoot, string folder, string infoJson,
+            params string[] files)
+        {
+            string dir = Path.Combine(songsRoot, folder);
+            Directory.CreateDirectory(dir);
+            if (!string.IsNullOrEmpty(infoJson))
+                File.WriteAllText(Path.Combine(dir, "info.json"), infoJson, new UTF8Encoding(false));
+            foreach (string file in files)
+            {
+                string path = Path.Combine(dir, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path) ?? dir);
+                File.WriteAllText(path, string.Empty);
+            }
+        }
+
+        /// <summary>
+        /// Item 9: the timing calibration maths, ported from <c>obj_timing_calibration</c>:
+        /// 0.5 s beats, five per loop, the fourth beat is the target, only its ±500 ms window counts,
+        /// the last eight samples are averaged and floored, and both phases write their own offset.
+        /// </summary>
+        static void CheckCalibration(StringBuilder sb)
+        {
+            int fail = 0;
+            var session = new Play.CalibrationSession();
+            bool constants = Math.Abs(Play.CalibrationSession.BeatMs - 500.0) < 1e-9
+                             && Play.CalibrationSession.BeatsPerLoop == 5
+                             && Play.CalibrationSession.TargetBeat == 3
+                             && Play.CalibrationSession.MaxSamples == 8;
+
+            session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
+            var buffer = new List<double>();
+            session.PullTicks(0.0, 120.0, buffer);
+            bool firstTick = buffer.Count == 1 && Math.Abs(buffer[0]) < 1e-9;
+            session.PullTicks(890.0, 120.0, buffer);
+            bool spacing = buffer.Count == 2
+                           && Math.Abs(buffer[0] - 500.0) < 1e-9
+                           && Math.Abs(buffer[1] - 1000.0) < 1e-9;
+            if (!constants) fail++;
+            if (!firstTick) fail++;
+            if (!spacing) fail++;
+
+            // press window: -500..+500 around the fourth beat
+            bool early = session.Press(1490.0) && Math.Abs(session.LastDiffMs + 10.0) < 1e-9;
+            bool late = session.Press(1510.0) && Math.Abs(session.LastDiffMs - 10.0) < 1e-9;
+            bool tooEarly = !session.Press(1000.0);
+            bool tooLate = !session.Press(2100.0);
+            bool offWindow = session.SampleCount == 2;
+            if (!early) fail++;
+            if (!late) fail++;
+            if (!tooEarly) fail++;
+            if (!tooLate) fail++;
+            if (!offWindow) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "CALIBRATION window early={0:0} late={1:0} earlyRejected={2} lateRejected={3} samples={4} -> {5}",
+                -10.0, 10.0, tooEarly, tooLate, session.SampleCount, fail == 0 ? "ok" : "FAIL"));
+
+            // last eight samples win (+3..+10 -> mean 6.5), and the average is floored like floor(timingOffset)
+            session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
+            for (int i = 1; i <= 10; i++)
+                session.Press(1500.0 + i);   // +1 .. +10 ms, the first two are dropped
+            bool rolling = session.SampleCount == 8
+                           && Math.Abs(session.RawAverageMs - 6.5) < 1e-9;
+            bool floored = !session.Confirm(3000.0)
+                           && Math.Abs(session.TimingOffsetMs - 6.0) < 1e-9
+                           && session.Current == Play.CalibrationSession.Phase.Visual
+                           && session.SampleCount == 0;
+            if (!rolling) fail++;
+            if (!floored) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "CALIBRATION average samples={0} mean={1:0.0} timing={2:0} phase={3} -> {4}",
+                session.SampleCount, 6.5, session.TimingOffsetMs, session.Current,
+                rolling && floored ? "ok" : "FAIL"));
+
+            // floor() keeps the original's truncation for negative means too
+            session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
+            session.Press(1490.5);
+            session.Press(1490.5);
+            bool negativeFloor = !session.Confirm(3000.0)
+                                 && Math.Abs(session.TimingOffsetMs + 10.0) < 1e-9; // floor(-9.5)
+            if (!negativeFloor) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "CALIBRATION negative floor(-9.5)={0:0} -> {1}",
+                session.TimingOffsetMs, negativeFloor ? "ok" : "FAIL"));
+
+            // visual phase: same maths, silent, then finishes
+            session.Begin(Play.CalibrationSession.Phase.Visual, 0.0);
+            session.Press(1480.0);
+            session.Press(1480.0);
+            bool finished = session.Confirm(1700.0)
+                            && Math.Abs(session.VisualOffsetMs + 20.0) < 1e-9
+                            && session.Current == Play.CalibrationSession.Phase.Done;
+            bool noTicksAfterDone = session.PullTicks(9999.0, 120.0, buffer) == 0;
+            if (!finished) fail++;
+            if (!noTicksAfterDone) fail++;
+
+            // reset zeroes the current phase and drops the samples
+            session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
+            session.Press(1490.0);
+            session.Reset();
+            bool reset = session.SampleCount == 0 && Math.Abs(session.TimingOffsetMs) < 1e-9;
+            if (!reset) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "CALIBRATION visual finished={0} visual={1:0} reset={2} -> {3}",
+                finished, session.VisualOffsetMs, reset, finished && reset ? "ok" : "FAIL"));
+
+            // the pip / sweep readouts the view draws
+            session.Begin(Play.CalibrationSession.Phase.Visual, 0.0);
+            bool pips = session.LitDots(100.0) == 1
+                        && session.LitDots(1100.0) == 3
+                        && session.LitDots(1500.0) == 4
+                        && session.LitDots(2000.0) == 0
+                        && session.LitDots(2600.0) == 1;
+            bool sweep = Math.Abs(session.SweepFraction(750.0) - 0.5) < 1e-9
+                         && Math.Abs(session.SweepFraction(1500.0) - 1.0) < 1e-9
+                         && Math.Abs(session.SweepFraction(0.0)) < 1e-9
+                         && Math.Abs(session.SweepFraction(2400.0) - 1.0) < 1e-9;
+            bool target = Math.Abs(session.TargetTime(1400.0) - 1500.0) < 1e-9
+                          && Math.Abs(session.TargetTime(2600.0) - 4000.0) < 1e-9;
+            if (!pips) fail++;
+            if (!sweep) fail++;
+            if (!target) fail++;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "CALIBRATION view pips={0} sweep={1} target={2} -> {3}",
+                pips, sweep, target, pips && sweep && target ? "ok" : "FAIL"));
+
+            sb.AppendLine("timing calibration checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// fieldrot (IC extension): clockwise degrees that rotate the whole note layer around the
+        /// judgement line midpoint. Rendering-only, so the assertions cover the sampled value, the
+        /// pivot maths and the sprite-angle sign (judgement itself never sees the value).
+        /// </summary>
+        static void CheckFieldRotation(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+
+            var none = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,1,notealp,-1\n", chart, 120);
+            var hold = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,90,fieldrot,-1\n", chart, 120);
+            var tween = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,4,linear,0,180,fieldrot,-1\n", chart, 120);
+
+            double defaultValue = Play.NoteMotionSampler.Sample(none, 1000, 1).FieldRotation;
+            double heldValue = Play.NoteMotionSampler.Sample(hold, 1000, 1).FieldRotation;
+            double tweenStart = Play.NoteMotionSampler.Sample(tween, 1000, 1, null, null, 0).FieldRotation;
+            double tweenMid = Play.NoteMotionSampler.Sample(tween, 1000, 1).FieldRotation;
+            double tweenEnd = Play.NoteMotionSampler.Sample(tween, 1000, 1, null, null, 2000).FieldRotation;
+            // the mod time (gimmick clock) drives it, not the scroll time
+            bool sampled = Math.Abs(defaultValue) < 1e-9
+                           && Math.Abs(heldValue - 90.0) < 1e-9
+                           && Math.Abs(tweenStart) < 1e-6
+                           && Math.Abs(tweenEnd - 180.0) < 1e-6
+                           && tweenMid > 1.0 && tweenMid < 179.0;
+            if (!sampled) fail++;
+
+            Play.NoteFieldRotation.Rotate(101.0, 36.0, 100.0, 36.0, 0.0, out double x0, out double y0);
+            Play.NoteFieldRotation.Rotate(101.0, 36.0, 100.0, 36.0, 90.0, out double x90, out double y90);
+            Play.NoteFieldRotation.Rotate(101.0, 36.0, 100.0, 36.0, 180.0, out double x180, out double y180);
+            Play.NoteFieldRotation.Rotate(101.0, 36.0, 100.0, 36.0, -90.0, out double xNeg, out double yNeg);
+            Play.NoteFieldRotation.Rotate(100.0, 36.0, 100.0, 36.0, 137.0, out double xPivot, out double yPivot);
+            Play.NoteFieldRotation.Rotate(101.0, 36.0, 100.0, 36.0, double.NaN, out double xNaN, out double yNaN);
+            bool clockwise = Math.Abs(x0 - 101.0) < 1e-9 && Math.Abs(y0 - 36.0) < 1e-9
+                             && Math.Abs(x90 - 100.0) < 1e-9 && Math.Abs(y90 - 35.0) < 1e-9
+                             && Math.Abs(x180 - 99.0) < 1e-9 && Math.Abs(y180 - 36.0) < 1e-9
+                             && Math.Abs(xNeg - 100.0) < 1e-9 && Math.Abs(yNeg - 37.0) < 1e-9
+                             && Math.Abs(xPivot - 100.0) < 1e-9 && Math.Abs(yPivot - 36.0) < 1e-9
+                             && Math.Abs(xNaN - 101.0) < 1e-9 && Math.Abs(yNaN - 36.0) < 1e-9;
+            if (!clockwise) fail++;
+
+            bool spriteAngle = Math.Abs(Play.NoteFieldRotation.SpriteAngle(90.0) + 90f) < 1e-6
+                               && Math.Abs(Play.NoteFieldRotation.SpriteAngle(-45.0) - 45f) < 1e-6
+                               && Math.Abs(Play.NoteFieldRotation.SpriteAngle(double.NaN)) < 1e-9;
+            bool pivot = Math.Abs(Play.NoteFieldRotation.DefaultPivotX - 160.5) < 1e-9
+                         && Math.Abs(Play.NoteFieldRotation.PivotYOf(144.0) - 36.0) < 1e-9;
+            if (!spriteAngle) fail++;
+            if (!pivot) fail++;
+
+            // fieldrotgroupN / fieldrotindN are additive on top of the base track
+            var groupChart = VscParser.Parse("timinggroup(id=2){\n  0,0,0\n}\n");
+            var layered = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,10,10,fieldrot,-1\n"
+                + "0,0,linear,5,5,fieldrotgroup2,-1\n"
+                + "0,0,linear,90,90,fieldrotind3,-1\n", groupChart, 120, 1);
+            var layeredSnap = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(layeredSnap, layered, 0, 1, null, groupChart);
+            bool composed = Math.Abs(layeredSnap.FieldRotationFor(0, 0) - 10.0) < 1e-9
+                            && Math.Abs(layeredSnap.FieldRotationFor(3, 0) - 100.0) < 1e-9
+                            && Math.Abs(layeredSnap.FieldRotationFor(0, 2) - 15.0) < 1e-9
+                            && Math.Abs(layeredSnap.FieldRotationFor(3, 2) - 105.0) < 1e-9
+                            && Math.Abs(layeredSnap.FieldRotationFor(9, 2) - 15.0) < 1e-9;
+            bool groupMissingWarn = VsmTimeline.Parse(
+                    "0,0,linear,0,0,fieldrotgroup9,-1\n", groupChart, 120, 1)
+                .Warnings.Exists(w => w.Contains("missing timinggroup 9"));
+            // lane x group ("fieldrotind3group2") is intentionally unsupported and must warn
+            bool laneGroupWarn = VsmTimeline.Parse(
+                    "0,0,linear,0,0,fieldrotind3group2,-1\n", groupChart, 120, 1)
+                .Warnings.Exists(w => w.Contains("not a group-scoped mod"));
+            bool indDefault = Math.Abs(Play.NoteMotionSampler.Sample(hold, 0, 1).FieldRotationFor(4, 0) - 90.0) < 1e-9;
+            if (!composed) fail++;
+            if (!groupMissingWarn) fail++;
+            if (!laneGroupWarn) fail++;
+            if (!indDefault) fail++;
+
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "FIELDROT sample default={0:0.#} hold={1:0.#} tween={2:0.0}/{3:0.0}/{4:0.0} -> {5}",
+                defaultValue, heldValue, tweenStart, tweenMid, tweenEnd, sampled ? "ok" : "FAIL"));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "FIELDROT pivot cw90=({0:0},{1:0}) cw180=({2:0},{3:0}) ccw=({4:0},{5:0}) anchor={6} sprite={7} -> {8}",
+                x90, y90, x180, y180, xNeg, yNeg, pivot, spriteAngle,
+                clockwise && spriteAngle && pivot ? "ok" : "FAIL"));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "FIELDROT layers base+group={0:0} base+lane={1:0} all={2:0} warn(missing)={3} warn(lane*group)={4} -> {5}",
+                layeredSnap.FieldRotationFor(0, 2), layeredSnap.FieldRotationFor(3, 0),
+                layeredSnap.FieldRotationFor(3, 2), groupMissingWarn, laneGroupWarn,
+                composed && groupMissingWarn && laneGroupWarn && indDefault ? "ok" : "FAIL"));
+            sb.AppendLine("field rotation checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// The shared note anchor: every hit effect resolves its position through
+        /// <see cref="Play.NoteFieldGeometry"/>, which must agree with the note drawer's formula
+        /// (lane base + X offset, mirrored Y, fieldrot) and carry the judged note's timinggroup.
+        /// </summary>
+        static void CheckNoteAnchor(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+
+            var plain = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,1,notealp,-1\n", chart, 120);
+            var plainSnap = Play.NoteMotionSampler.Sample(plain, 0, 1);
+            Play.NoteFieldGeometry.TryScreen(plainSnap, 2, 0, 0, out double px, out double py,
+                out float deg0);
+            double expectedX = Play.NoteFieldLayout.BaseLaneX(2) + plainSnap.X(0, 2, 0);
+            double expectedY = 180.0 - (Play.NoteFieldLayout.NoteAlignmentOffset
+                + plainSnap.Y(0, 2, 0));
+            bool parity = Math.Abs(px - expectedX) < 1e-9
+                          && Math.Abs(py - expectedY) < 1e-9
+                          && Math.Abs(deg0) < 1e-9;
+            if (!parity) fail++;
+
+            // 90 deg clockwise about the judge line midpoint: (126, y0) -> (160.5 + (y0 - 36), 70.5)
+            var rot = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,90,fieldrot,-1\n", chart, 120);
+            var rotSnap = Play.NoteMotionSampler.Sample(rot, 0, 1);
+            double y0 = 180.0 - (Play.NoteFieldLayout.NoteAlignmentOffset + rotSnap.Y(0, 0, 0));
+            Play.NoteFieldGeometry.TryScreen(rotSnap, 0, 0, 0, out double rx, out double ry,
+                out float rotDeg);
+            bool direction = Math.Abs(rx - (160.5 + (y0 - 36.0))) < 1e-6
+                             && Math.Abs(ry - 70.5) < 1e-6
+                             && Math.Abs(rotDeg - 90.0) < 1e-6;
+            if (!direction) fail++;
+
+            // hit effects: y is the note's zero-error position (distance = 0), so yoffset still
+            // moves the effect with the note while early/late presses cannot drag it vertically
+            var shifted = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,40,yoffset,-1\n"
+                + "0,0,linear,_,30,xoffset,-1\n", chart, 120);
+            var shiftedSnap = Play.NoteMotionSampler.Sample(shifted, 1000, 1);
+            double lineY = 180.0 - shiftedSnap.JudgementLineY;
+            double idealY = 180.0 - shiftedSnap.Y(0.0, 1, 0);
+            Play.NoteFieldGeometry.TryJudgeAnchor(shiftedSnap, 1, 0, -150.0,
+                out double earlyX, out double earlyY, out _);
+            Play.NoteFieldGeometry.TryJudgeAnchor(shiftedSnap, 1, 0, 0.0,
+                out double centerX, out double centerY, out _);
+            Play.NoteFieldGeometry.TryJudgeAnchor(shiftedSnap, 1, 0, 120.0,
+                out double lateX, out double lateY, out _);
+            bool onLine = Math.Abs(earlyY - idealY) < 1e-9
+                          && Math.Abs(centerY - idealY) < 1e-9
+                          && Math.Abs(lateY - idealY) < 1e-9
+                          && Math.Abs(idealY - lineY) > 1.0;   // yoffset=40 really moves it
+            bool stableX = Math.Abs(earlyX - centerX) < 1e-9
+                           && Math.Abs(centerX - lateX) < 1e-9
+                           && Math.Abs(centerX - (Play.NoteFieldLayout.BaseLaneX(1) + 30.0)) < 1e-9;
+            if (!onLine) fail++;
+            if (!stableX) fail++;
+
+            // group + lane offsets reach the anchor: xoffsetgroupN shifts x, fieldrotindN adds angle
+            var groupChart = VscParser.Parse("timinggroup(id=2){\n  0,0,0\n}\n");
+            var layered = VsmTimeline.Parse(
+                "!obj:obj_custom_gimmick\n"
+                + "0,0,linear,_,40,xoffset,-1\n"
+                + "0,0,linear,_,25,xoffsetgroup2,-1\n"
+                + "0,0,linear,_,10,fieldrot,-1\n"
+                + "0,0,linear,_,15,fieldrotind1,-1\n"
+                + "0,0,linear,_,20,fieldrotgroup2,-1\n", groupChart, 120, 1);
+            var layeredSnap = new Play.NoteMotionSnapshot();
+            Play.NoteMotionSampler.SampleInto(layeredSnap, layered, 0, 1, null, groupChart);
+            Play.NoteFieldGeometry.TryScreen(layeredSnap, 1, 0, 0, out double laneX, out _, out float laneDeg);
+            Play.NoteFieldGeometry.TryScreen(layeredSnap, 1, 2, 0, out double groupX, out _, out float groupDeg);
+            // rotation moves both anchors, so compare the unrotated X offsets and the angles themselves
+            bool composed = Math.Abs(layeredSnap.X(0, 1, 2) - layeredSnap.X(0, 1, 0) - 25.0) < 1e-6
+                            && Math.Abs(laneDeg - 25.0) < 1e-6
+                            && Math.Abs(groupDeg - 45.0) < 1e-6;
+            if (!composed) fail++;
+
+            // JudgedHit carries the timinggroup so effects can resolve the right offsets
+            var session = new Play.PlaySession { Autoplay = true };
+            session.Build(groupChart, 240);
+            int seenGroup = -1;
+            for (double t = 0; t <= 2000; t += 1.0)
+            {
+                session.Update(t, new bool[4], new bool[4]);
+                foreach (var hit in session.JudgementsThisUpdate) seenGroup = hit.GroupId;
+            }
+            bool groupCarried = seenGroup == 2;
+            if (!groupCarried) fail++;
+
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "NOTEANCHOR parity x={0:0.##} y={1:0.##} deg={2:0} -> {3}", px, py, deg0,
+                parity ? "ok" : "FAIL"));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "NOTEANCHOR rotate cw90=({0:0.##},{1:0.##}) deg={2:0} -> {3}", rx, ry, rotDeg,
+                direction ? "ok" : "FAIL"));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "NOTEANCHOR judge y(line)={0:0.##} y(ideal)={1:0.##} early={2:0.##} center={3:0.##} late={4:0.##} x={5:0.##}/{6:0.##}/{7:0.##} -> {8}",
+                lineY, idealY, earlyY, centerY, lateY, earlyX, centerX, lateX,
+                onLine && stableX ? "ok" : "FAIL"));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "NOTEANCHOR layers laneX={0:0} groupX={1:0} laneDeg={2:0} groupDeg={3:0} judgedGroup={4} -> {5}",
+                laneX, groupX, laneDeg, groupDeg, seenGroup,
+                composed && groupCarried ? "ok" : "FAIL"));
+            sb.AppendLine("note anchor checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// set_resolution (CSGMK): render-resolution multiplier on top of the 1280x720 surface.
+        /// 1 is the default so charts without the track keep today's look; the gmk value is rounded
+        /// and clamped to 1..8 like the reference's <c>obj_resolution_handler.scale_res</c>.
+        /// </summary>
+        static void CheckSetResolution(StringBuilder sb)
+        {
+            int fail = 0;
+            bool defaults = Play.GimmickResolution.DefaultScale == 1
+                            && Play.GimmickResolution.MinScale == 1
+                            && Play.GimmickResolution.MaxScale == 8
+                            && Play.ModDefaults.TryGet("set_resolution", out double stored)
+                            && Math.Abs(stored - 1.0) < 1e-9;
+            if (!defaults) fail++;
+
+            bool normalizes = Play.GimmickResolution.Normalize(1) == 1
+                              && Play.GimmickResolution.Normalize(2) == 2
+                              && Play.GimmickResolution.Normalize(8) == 8
+                              && Play.GimmickResolution.Normalize(0) == 1
+                              && Play.GimmickResolution.Normalize(9) == 8
+                              && Play.GimmickResolution.Normalize(2.6) == 3
+                              && Play.GimmickResolution.Normalize(double.NaN) == 1;
+            if (!normalizes) fail++;
+
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            var plain = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,1,notealp,-1\n", chart, 120);
+            var raised = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,0,linear,_,3,set_resolution,-1\n", chart, 120);
+            double plainValue = Play.ModRead.At(null, plain, "set_resolution", 0, Play.GimmickResolution.DefaultScale);
+            double raisedValue = Play.ModRead.At(null, raised, "set_resolution", 0, Play.GimmickResolution.DefaultScale);
+            bool sampled = Math.Abs(plainValue - 1.0) < 1e-9
+                           && Play.GimmickResolution.Normalize(raisedValue) == 3;
+            if (!sampled) fail++;
+
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "SETRES default={0:0} track={1:0}->x{2} other={3:0}->x{4} -> {5}",
+                Play.GimmickResolution.DefaultScale, raisedValue,
+                Play.GimmickResolution.Normalize(raisedValue), plainValue,
+                Play.GimmickResolution.Normalize(plainValue),
+                defaults && normalizes && sampled ? "ok" : "FAIL"));
+            sb.AppendLine("set resolution checks failed=" + fail);
         }
 
         struct Expect

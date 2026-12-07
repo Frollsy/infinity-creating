@@ -16,6 +16,30 @@ namespace InfinityCreating.View
         public const int CaptureHeight = 720;
         public const int CompositionWidth = CaptureWidth;
         public const int CompositionHeight = CaptureHeight;
+
+        /// <summary>
+        /// <c>set_resolution</c> multiplier (Custom Gimmicks): 1 = the 1280×720 base, 2 = 1440p, …,
+        /// clamped by <see cref="Play.GimmickResolution"/>. Charts that never write the track keep
+        /// exactly today's surfaces.
+        /// </summary>
+        public int ResolutionScale { get; private set; } = Play.GimmickResolution.DefaultScale;
+
+        int CaptureWidthPx => CaptureWidth * ResolutionScale;
+        int CaptureHeightPx => CaptureHeight * ResolutionScale;
+        int CompositionWidthPx => CompositionWidth * ResolutionScale;
+        int CompositionHeightPx => CompositionHeight * ResolutionScale;
+
+        /// <summary>
+        /// Applies a new multiplier. The size-dependent surfaces are released and rebuilt lazily on
+        /// the next frame, so this must be called outside Begin/EndFrame (Game does it in Update).
+        /// </summary>
+        public void SetResolutionScale(int scale)
+        {
+            scale = Mathf.Clamp(scale, Play.GimmickResolution.MinScale, Play.GimmickResolution.MaxScale);
+            if (scale == ResolutionScale) return;
+            Dispose();
+            ResolutionScale = scale;
+        }
         const float CenterX = 160f;
         const float CenterY = 82f;
         const int FeedbackSamples = 12;
@@ -31,7 +55,7 @@ namespace InfinityCreating.View
         RenderTexture underwaterBackground;
         RenderTexture chromaCapture;
         RenderTexture chromaBackground;
-        readonly RenderTexture[,] roomFilterSurfaces = new RenderTexture[4, 2];
+        readonly RenderTexture[,] roomFilterSurfaces = new RenderTexture[4, 3];
         RenderTexture roomBackgroundSource;
         RenderTexture compositionSource;
         RenderTexture glowSource;
@@ -77,6 +101,7 @@ namespace InfinityCreating.View
         public ProxyCompositionState Composition { get; private set; } = ProxyCompositionState.Identity;
         public ProxyPostProcessSettings PostProcess => postProcess;
         public float GlowIntensity => glowIntensity;
+
         public bool FullSurfaceOnly { get; private set; }
         public bool PostProcessEnabled { get; set; } = true;
         public bool TrapezoidEnabled { get; set; } = true;
@@ -228,9 +253,8 @@ namespace InfinityCreating.View
                 }
                 if (PostProcessEnabled)
                 {
-                    if (postProcess.EdgeEnabled) ApplyRoomFilter(1);       // FX_edge: -2000
-                    if (postProcess.PosterizeEnabled) ApplyRoomFilter(2);  // FX_posterize: -2100
-                    if (postProcess.TwirlAngle != 0f) ApplyRoomFilter(3);  // FX_twirl: -2200
+                      if (postProcess.EdgeEnabled) ApplyRoomFilter(1);       // FX_edge: -2000
+                      if (postProcess.TwirlAngle != 0f) ApplyRoomFilter(3);  // FX_twirl: -2200
                 }
                 Graphics.SetRenderTarget(composition);
                 GL.Clear(true, true,
@@ -286,7 +310,7 @@ namespace InfinityCreating.View
 
         void DrawComposition()
         {
-            float scale = CompositionHeight / 180f;
+            float scale = CompositionHeightPx / 180f;
             float originX = 0f;
 
             if (FullSurfaceOnly)
@@ -355,16 +379,38 @@ namespace InfinityCreating.View
                     finalTexture = postProcessed;
                 }
             }
-            if (PostProcessEnabled && GimmickGlow.IsVisible(glowIntensity))
-            {
-                RenderTexture glow = DrawGlow(finalTexture);
-                if (glow != null) finalTexture = glow;
-            }
-            Graphics.SetRenderTarget(null);
-            GUI.DrawTexture(destination, finalTexture, ScaleMode.StretchToFill, false);
+              if (PostProcessEnabled && GimmickGlow.IsVisible(glowIntensity))
+              {
+                  RenderTexture glow = DrawGlow(finalTexture);
+                  if (glow != null) finalTexture = glow;
+              }
+              // FX_posterize runs after the glow so the colour bands are not washed out by the
+              // halo (the glow covered the posterized image when it ran first).
+              if (PostProcessEnabled && postProcess.PosterizeEnabled)
+                  finalTexture = ApplyFinalPosterize(finalTexture);
+              Graphics.SetRenderTarget(null);
+              GUI.DrawTexture(destination, finalTexture, ScaleMode.StretchToFill, false);
         }
 
-        RenderTexture DrawUnderwater(RenderTexture source, ref RenderTexture target)
+          /// <summary>
+          /// Final-stage FX_posterize pass (after the glow). Uses the room filter material's
+          /// posterize variant; the scratch slot is channel 2 of <see cref="roomFilterSurfaces"/>.
+          /// </summary>
+          RenderTexture ApplyFinalPosterize(RenderTexture source)
+          {
+              if (roomFilterMaterial == null)
+              {
+                  var shader = Shader.Find("InfinityCreating/RoomFilters");
+                  if (shader == null || !shader.isSupported) return source;
+                  roomFilterMaterial = new Material(shader);
+              }
+              roomFilterMaterial.SetFloat("_ContrastMix", postProcess.ContrastMix);
+              roomFilterMaterial.SetFloat("_Levels", postProcess.PosterizeLevels);
+              roomFilterMaterial.SetFloat("_TwirlAngle", postProcess.TwirlAngle);
+              return DrawRoomFilter(source, 2, 2);
+          }
+
+          RenderTexture DrawUnderwater(RenderTexture source, ref RenderTexture target)
         {
             if (underwaterMaterial == null)
             {
@@ -659,7 +705,7 @@ namespace InfinityCreating.View
         void EnsureCaptureTexture()
         {
             if (capture != null) return;
-            capture = new RenderTexture(CaptureWidth, CaptureHeight, 0,
+            capture = new RenderTexture(CaptureWidthPx, CaptureHeightPx, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = "LegacyProxyCapture",
@@ -675,7 +721,7 @@ namespace InfinityCreating.View
         void EnsureCompositionTexture()
         {
             if (composition != null) return;
-            composition = new RenderTexture(CompositionWidth, CompositionHeight, 0,
+            composition = new RenderTexture(CompositionWidthPx, CompositionHeightPx, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = "LegacyProxyComposition",
@@ -691,7 +737,7 @@ namespace InfinityCreating.View
         void EnsureBackgroundTexture()
         {
             if (backgroundCapture != null) return;
-            backgroundCapture = new RenderTexture(CaptureWidth, CaptureHeight, 0,
+            backgroundCapture = new RenderTexture(CaptureWidthPx, CaptureHeightPx, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = "LegacyProxyBackground",
@@ -707,7 +753,7 @@ namespace InfinityCreating.View
         void EnsurePostProcessedTexture()
         {
             if (postProcessed != null) return;
-            postProcessed = new RenderTexture(CompositionWidth, CompositionHeight, 0,
+            postProcessed = new RenderTexture(CompositionWidthPx, CompositionHeightPx, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = "LegacyProxyPostProcessed",
@@ -803,9 +849,9 @@ namespace InfinityCreating.View
             return texture;
         }
 
-        static RenderTexture CreateCompositionTexture(string name)
+        RenderTexture CreateCompositionTexture(string name)
         {
-            var texture = new RenderTexture(CompositionWidth, CompositionHeight, 0,
+            var texture = new RenderTexture(CompositionWidthPx, CompositionHeightPx, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = name,

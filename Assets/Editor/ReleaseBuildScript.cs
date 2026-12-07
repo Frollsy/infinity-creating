@@ -46,7 +46,10 @@ namespace InfinityCreating.EditorTools
                 string charts = Path.Combine(stage, "Charts");
                 Directory.CreateDirectory(charts);
                 File.WriteAllText(Path.Combine(charts, "README.txt"),
-                    "Place one folder per song here. Each song folder must directly contain its .vsc files.\n" +
+                    "Place one folder per song here. Each song folder must directly contain its chart files.\n" +
+                    "Charts authored for Infinity/Creating use .icc; the original's .vsc is still read, and\n" +
+                    ".icc wins when both describe the same difficulty. The Steam Custom Songs library is\n" +
+                    "merged with this folder.\n" +
                     "Use F5 or the in-game Refresh Library button after changing this folder.\n",
                     new UTF8Encoding(false));
                 File.Copy("RELEASE-README.md", Path.Combine(stage, "README.md"));

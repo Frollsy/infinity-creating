@@ -16,6 +16,9 @@ namespace InfinityCreating.View
     {
         None,
         Back,
+        /// <summary>Original "Timing Calibration" entry (define_options type 2): opens the
+        /// calibration screen, which returns to this page.</summary>
+        Calibrate,
     }
 
     public sealed class SettingsResult
@@ -47,14 +50,15 @@ namespace InfinityCreating.View
 
         static readonly string[] SectionNames = { "游玩", "键位", "音频", "显示" };
 
-        // The gameplay section is the only two-column page: six rows on the left, six on the
-        // right. Rows are slightly shorter than the full-width sections so twelve of them fit.
+        // The gameplay section is the only two-column page: six rows on the left, seven on the
+        // right (the seventh is the calibration entry point). Rows are shorter than the full-width
+        // sections so thirteen of them fit inside the panel.
         public const float GameplayPanelX = 480f, GameplayPanelY = 220f;
         public const float GameplayPanelW = 1320f, GameplayPanelH = 730f;
         public const float GameplayLeftX = 526f, GameplayRightX = 1154f;
         public const float GameplayColumnW = 590f;
-        public const float GameplayRowTop = 380f, GameplayRowH = 88f, GameplayRowStep = 92f;
-        public const int GameplayRowCount = 12;
+        public const float GameplayRowTop = 380f, GameplayRowH = 78f, GameplayRowStep = 82f;
+        public const int GameplayRowCount = 13;
         public const int GameplayLeftRows = 6;
 
         // A column narrower than this uses the compact control layout instead of the full-width
@@ -275,6 +279,10 @@ namespace InfinityCreating.View
             if (changed) result.Settings.PauseUnfocus = pauseUnfocus;
             result.Changed |= changed;
             result.Commit |= commit;
+
+            // Original options list has "Timing Calibration" right before the offset sliders; it is
+            // an action row here so the gameplay page keeps its two-column layout.
+            ActionRow(result, 12, ref y, "偏移矫正", "用节拍测量判定与视觉偏移", "开始 ›");
 
             rowX = GameplayLeftX;
             rowWidth = 1218f;
@@ -660,6 +668,47 @@ namespace InfinityCreating.View
         {
             ui.PanelRect(row, focused ? new Color(0.10f, 0.14f, 0.19f, 0.78f) : ModernUi.MenuPanel,
                 focused ? ModernUi.Cyan : ModernUi.Line, focused ? 2f : 1f);
+        }
+
+        /// <summary>Row that opens another screen instead of editing a value (calibration).</summary>
+        void ActionRow(SettingsResult result, int index, ref float y, string label, string description,
+            string buttonText)
+        {
+            var row = RowRect(y);
+            bool narrow = IsNarrowRow(rowWidth);
+            bool hover = row.Contains(Event.current.mousePosition);
+            if (hover && (Event.current.type == EventType.MouseMove ||
+                          Event.current.type == EventType.MouseDown)) rowFocus = index;
+            bool focused = !focusNavigation && rowFocus == index;
+            DrawRowBackground(row, focused);
+
+            float labelWidth = narrow ? NarrowDescWidth : row.width * 0.48f;
+            ui.Label(label, new Rect(row.x + ui.Px(22f), row.y + ui.Px(RowLabelTop), labelWidth,
+                ui.Px(RowLabelH)), 21f, ModernUi.Text, true);
+            if (!string.IsNullOrEmpty(description))
+                ui.Label(description, new Rect(row.x + ui.Px(22f), row.y + ui.Px(RowDescTop),
+                    labelWidth, ui.Px(RowDescH)), 16f, ModernUi.TextDim);
+
+            var button = narrow
+                ? new Rect(row.x + ui.Px(NarrowButtonX), row.y + ui.Px(RowControlTop),
+                    ui.Px(NarrowButtonW), ui.Px(RowControlH))
+                : new Rect(row.x + row.width * 0.58f, row.y + ui.Px(RowControlTop),
+                    row.width * 0.34f, ui.Px(RowControlH));
+
+            bool activate = ui.Button(button, buttonText, focused, false, true, 20f);
+            if (focused && Event.current.type == EventType.KeyDown &&
+                (Event.current.keyCode == KeyCode.Return ||
+                 Event.current.keyCode == KeyCode.KeypadEnter))
+            {
+                activate = true;
+                Event.current.Use();
+            }
+            if (activate)
+            {
+                result.Command = SettingsCommand.Calibrate;
+                Event.current.Use();
+            }
+            y += rowStep;
         }
 
         void HandleNavigationKeys(ref SettingsResult result)

@@ -20,13 +20,13 @@ namespace InfinityCreating.View
         // ---- original-grid constants ------------------------------------
         // GameMaker's canvas is 320x180 with Y growing downward (judge line at y=144).
         // Unity's Y grows upward, so the field is mirrored: judge at 36, top of field at 180.
-        public const double JudgeY = 36;
-        public const double TopY = 180;
-        public const double LaneWidth = 23;
-        public const double NoteHeight = 7;
-        public const double HoldBodyWidth = 9;
-        public const double JudgeLineHalfWidth = 52;
-        public const double NoteAlignmentOffset = 3;
+        public const double JudgeY = Play.NoteFieldLayout.JudgeY;
+        public const double TopY = Play.NoteFieldLayout.FieldHeight;
+        public const double LaneWidth = Play.NoteFieldLayout.LaneWidth;
+        public const double NoteHeight = Play.NoteFieldLayout.NoteHeight;
+        public const double HoldBodyWidth = Play.NoteFieldLayout.HoldBodyWidth;
+        public const double JudgeLineHalfWidth = Play.NoteFieldLayout.JudgeLineHalfWidth;
+        public const double NoteAlignmentOffset = Play.NoteFieldLayout.NoteAlignmentOffset;
         const float HoldBodyCapOverlap = 1f;
 
         // ---- scroll mods (gmlNoteModsY) ---------------------------------
@@ -118,6 +118,14 @@ namespace InfinityCreating.View
         int stableLane;
         int stableNoteIndex;
         int stablePart;
+
+        // fieldrot (IC extension): clockwise degrees applied to the drawn note sprites around the
+        // judgement line midpoint. The active value is refreshed per note (global + fieldrotindN +
+        // fieldrotgroupN); the lane background, judge line and overlays are written directly, so
+        // they stay upright.
+        double fieldRotationActive;
+        double fieldPivotX = Play.NoteFieldRotation.DefaultPivotX;
+        double fieldPivotY = Play.NoteFieldRotation.DefaultPivotY;
 
         // ------------------------------------------------------------------ init
         public void Init(Transform parent, SkinProvider skinProvider)
@@ -319,12 +327,19 @@ namespace InfinityCreating.View
         /// Bumper positions are integer pixels, not half-pixel seam coordinates.
         /// </summary>
         public static double BaseLaneX(int lane)
-        {
-            if (lane < 4) return 126 + LaneWidth * lane;
-            return 137 + LaneWidth * (lane - 4);
-        }
+            => Play.NoteFieldLayout.BaseLaneX(lane);
 
         double XOf(int lane) => BaseLaneX(lane);
+
+        /// <summary>Rotates an unrotated playfield point for this note's lane/group (fieldrot).</summary>
+        static void RotateAnchor(Play.NoteMotionSnapshot motion, int lane, int groupId,
+            float x, float y, out float rotatedX, out float rotatedY)
+        {
+            Play.NoteFieldGeometry.Rotate(motion, x, y, lane, groupId,
+                out double rx, out double ry);
+            rotatedX = (float)rx;
+            rotatedY = (float)ry;
+        }
 
         /// <summary>Lane centre in playfield x, for callers that emit effects (e.g. hit particles).</summary>
         public float LaneX(int lane) => (float)XOf(lane);
@@ -363,6 +378,10 @@ namespace InfinityCreating.View
             UpdateOverlayAlpha(motion);
             UpdateDrivenLine(motion);
             float judgeLineY = (float)(180.0 - motion.JudgementLineY);
+            // fieldrot pivot: the middle of the judgement line, which is where notes are judged
+            fieldPivotX = Play.NoteFieldRotation.DefaultPivotX;
+            fieldPivotY = Play.NoteFieldRotation.PivotYOf(motion.JudgementLineY);
+            fieldRotationActive = motion.FieldRotation;
 
             double futureDistance = 0.0;
             for (int lane = 0; lane < Play.NoteMotion.LaneCount; lane++)
@@ -394,6 +413,7 @@ namespace InfinityCreating.View
                 float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
                 float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane, n.GroupId));
                 float rotation = (float)motion.Rotation(n.GroupId);
+                fieldRotationActive = motion.FieldRotationFor(n.Lane, n.GroupId);
                 float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
                 float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
                 // The original picks frame 0/1 with `subimg = i >= 2`: blue on lanes 0-1,
@@ -430,60 +450,86 @@ namespace InfinityCreating.View
                     {
                         float h = bodyTop - bodyBottom;
                         float mid = (bodyTop + bodyBottom) * 0.5f;
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, mid,
+                            out float bodyX, out float bodyY);
                         if (holdArt != null)
-                            DrawSkinned(SkinPart.Body, side, holdArt, green, x, mid,
+                            DrawSkinned(SkinPart.Body, side, holdArt, green, bodyX, bodyY,
                                 1f, h, holdOrder, holdTint);
                         else
-                            DrawQuad(x, mid, (float)HoldBodyWidth, h,
+                            DrawQuad(bodyX, bodyY, (float)HoldBodyWidth, h,
                                 new Color(0.93f, 0.93f, 0.93f, 0.16f * alpha), holdOrder);
                     }
 
+                    RotateAnchor(motion, n.Lane, n.GroupId, x, 180f - headGm,
+                        out float headX, out float headY);
+                    RotateAnchor(motion, n.Lane, n.GroupId, x, tailAnchorY,
+                        out float tailX, out float tailY);
                     if (!activeHold && !headConsumed &&
                         IsHoldEndCapAboveJudgeLine(180f - headGm, judgeLineY))
-                        DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, alpha, SkinPart.Head);
+                        DrawHeadTail(headX, headY, RenderPriority.Note, side, alpha, SkinPart.Head);
                     if (IsHoldEndCapAboveJudgeLine(tailAnchorY, judgeLineY))
-                        DrawHeadTail(x, tailAnchorY, holdOrder, side, alpha, SkinPart.Tail);
+                        DrawHeadTail(tailX, tailY, holdOrder, side, alpha, SkinPart.Tail);
                     continue;
                 }
 
                 switch (n.Kind)
                 {
                     case Play.NoteKind.Chip:
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, y - rotOffsetY,
+                            out float ax, out float ay);
                         if (chipArt != null)
                             DrawSkinned(SkinPart.Chip, side, chipArt, green,
-                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                                ax, ay, 1f, 1f, RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
-                            DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
+                            DrawQuad(ax, ay, (float)LaneWidth, (float)NoteHeight,
                                 new Color(0.93f, 0.93f, 0.93f, noteAlpha),
                                 RenderPriority.Note, rotation);
                         break;
+                    }
                     case Play.NoteKind.BumperWide:
-                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(0, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
+                    }
                     case Play.NoteKind.BumperChip:
-                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(1, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 8 = bumper timing
                         break;
+                    }
                     case Play.NoteKind.MineKey:
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, y - rotOffsetY,
+                            out float ax, out float ay);
                         if (mineSprite != null)
                             DrawSkinned(SkinPart.Mine, 0, mineSprite, green,
-                                x, y - rotOffsetY, 1f, 1f,
+                                ax, ay, 1f, 1f,
                                 RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
-                            DrawQuad(x, y - rotOffsetY, (float)NoteHeight, (float)NoteHeight,
+                            DrawQuad(ax, ay, (float)NoteHeight, (float)NoteHeight,
                                 new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha),
                                 RenderPriority.Note, rotation);
                         break;
+                    }
                     case Play.NoteKind.MineBumper:
-                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(2, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);   // type 7 = bumper mine
                         break;
+                    }
                 }
             }
 
@@ -521,9 +567,10 @@ namespace InfinityCreating.View
                     ? 1f
                     : Mathf.Clamp01((float)(1.0 + tailDistance / VisualFadeMs));
                 float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane, n.GroupId)) * fade;
-                float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
-                float rotation = (float)motion.Rotation(n.GroupId);
-                float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
+                  float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
+                  float rotation = (float)motion.Rotation(n.GroupId);
+                  fieldRotationActive = motion.FieldRotationFor(n.Lane, n.GroupId);
+                  float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
                 float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
                 int side = n.Lane >= 2 ? 1 : 0;
                 var chipArt = chipSprites[side];
@@ -541,16 +588,22 @@ namespace InfinityCreating.View
                     {
                         float h = bodyTop - bodyBottom;
                         float mid = (bodyTop + bodyBottom) * 0.5f;
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, mid,
+                            out float bodyX, out float bodyY);
                         if (holdArt != null)
-                            DrawSkinned(SkinPart.Body, side, holdArt, green, x, mid,
+                            DrawSkinned(SkinPart.Body, side, holdArt, green, bodyX, bodyY,
                                 1f, h, RenderPriority.Hold(false), tint);
                         else
-                            DrawQuad(x, mid, (float)HoldBodyWidth, h,
+                            DrawQuad(bodyX, bodyY, (float)HoldBodyWidth, h,
                                 new Color(0.93f, 0.93f, 0.93f, 0.16f * noteAlpha),
                                 RenderPriority.Hold(false));
                     }
-                    DrawHeadTail(x, 180f - headGm, RenderPriority.Note, side, noteAlpha, SkinPart.Head);
-                    DrawHeadTail(x, 180f - tailGm, RenderPriority.Hold(false), side,
+                    RotateAnchor(motion, n.Lane, n.GroupId, x, 180f - headGm,
+                        out float headX, out float headY);
+                    RotateAnchor(motion, n.Lane, n.GroupId, x, 180f - tailGm,
+                        out float tailX, out float tailY);
+                    DrawHeadTail(headX, headY, RenderPriority.Note, side, noteAlpha, SkinPart.Head);
+                    DrawHeadTail(tailX, tailY, RenderPriority.Hold(false), side,
                         noteAlpha, SkinPart.Tail);
                     continue;
                 }
@@ -559,40 +612,60 @@ namespace InfinityCreating.View
                 switch (n.Kind)
                 {
                     case Play.NoteKind.Chip:
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, y - rotOffsetY,
+                            out float ax, out float ay);
                         if (chipArt != null)
                             DrawSkinned(SkinPart.Chip, side, chipArt, green,
-                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                                ax, ay, 1f, 1f, RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
-                            DrawQuad(x, y - rotOffsetY, (float)LaneWidth, (float)NoteHeight,
+                            DrawQuad(ax, ay, (float)LaneWidth, (float)NoteHeight,
                                 new Color(0.93f, 0.93f, 0.93f, noteAlpha),
                                 RenderPriority.Note, rotation);
                         break;
+                    }
                     case Play.NoteKind.BumperWide:
-                        DrawBumper(0, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(0, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
+                    }
                     case Play.NoteKind.BumperChip:
-                        DrawBumper(1, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(1, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
+                    }
                     case Play.NoteKind.MineKey:
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x, y - rotOffsetY,
+                            out float ax, out float ay);
                         if (mineSprite != null)
                             DrawSkinned(SkinPart.Mine, 0, mineSprite, green,
-                                x, y - rotOffsetY, 1f, 1f, RenderPriority.Note,
+                                ax, ay, 1f, 1f, RenderPriority.Note,
                                 new Color(1f, 1f, 1f, noteAlpha), rotation);
                         else
-                            DrawQuad(x, y - rotOffsetY, (float)NoteHeight, (float)NoteHeight,
+                            DrawQuad(ax, ay, (float)NoteHeight, (float)NoteHeight,
                                 new Color(1f, 0.30f, 0.34f, 0.95f * noteAlpha),
                                 RenderPriority.Note, rotation);
                         break;
+                    }
                     case Play.NoteKind.MineBumper:
-                        DrawBumper(2, n.Lane - 4, x + rotOffsetX, y - rotOffsetY,
+                    {
+                        RotateAnchor(motion, n.Lane, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                            out float ax, out float ay);
+                        DrawBumper(2, n.Lane - 4, ax, ay,
                             RenderPriority.Note,
                             new Color(1f, 1f, 1f, noteAlpha), rotation);
                         break;
+                    }
                 }
             }
         }
@@ -756,9 +829,11 @@ namespace InfinityCreating.View
             if (sr == null) return;
             sr.sprite = whiteSprite;
             sr.color = color;
+            // callers pass the already field-rotated anchor (NoteFieldGeometry / RotateAnchor)
             sr.transform.position = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(w, h, 1f);
-            sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
+            sr.transform.localRotation = Quaternion.Euler(0, 0,
+                rotationDeg + Play.NoteFieldRotation.SpriteAngle(fieldRotationActive));
             sr.sortingOrder = order;
         }
 
@@ -772,7 +847,8 @@ namespace InfinityCreating.View
             sr.color = tint ?? Color.white;
             sr.transform.position = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
-            sr.transform.localRotation = Quaternion.Euler(0, 0, rotationDeg);
+            sr.transform.localRotation = Quaternion.Euler(0, 0,
+                rotationDeg + Play.NoteFieldRotation.SpriteAngle(fieldRotationActive));
             sr.sortingOrder = order;
             return sr;
         }

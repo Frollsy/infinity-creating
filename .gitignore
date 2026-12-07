@@ -99,3 +99,5 @@ desktop.ini
 /vivid_dump/
 /WorkSpaceBackup/
 /examples/
+# Portable song library (chart data, like Save/: local only)
+/Charts/

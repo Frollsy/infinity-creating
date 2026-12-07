@@ -1,8 +1,8 @@
 1.gimmick offset（参考原版）
 2.暂停界面按钮样式统一主界面，结算界面风格和动画统一，谱面或音乐结束后预留结算反应时间，full combo、all crit提示
-3.更多combo显示内容，左下角判定信息统计，rank等级预估（均参考原版）
+3.更多combo显示内容，左下角判定信息统计，rank等级预估（均参考原版）【暂缓：主体已完成，DF COUNTDOWN、stopmotion 按循环数的连击显示不做】
 4.FC/AC指示灯（参考原版），uialpha为0时autoplay的正确显示位置（参考原版），combo dust不被proxy捕捉
-5.主菜单 选曲界面fps优化
+5.主菜单 选曲界面fps优化【暂缓，不做】
 6.游戏内底部信息栏的曲名、曲师位置纠正，exscore，左上角escape补全
 7.选曲界面chip stream burst tech chord gimmick 6个维度显示（参考原版）
 8.选曲界面歌曲预览：preview.ogg的读取（无此文件时读取music.ogg）
