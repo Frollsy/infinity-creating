@@ -1,4 +1,4 @@
-﻿# Gimmick（演出系统）审查与实施规划
+# Gimmick（演出系统）审查与实施规划
 
 > 依据：本地 `E:\datawintest\笔记_all\CodeEntries` 的原版参考实现观察 + `KuroakiGimmick` 源码（WTFPL）
 > + `Custom Songs` 里 71 个真实 `.vsm` 的统计。所有结论都标了出处，便于复核。
@@ -41,6 +41,10 @@
 | 2 | hold | `parts = floor(max(0, end-ms-150)/msdelay)`，msdelay = 60000/bpm |
 | 3 | BPM | `b:` 值进 `bpmlist`；`start_time` 单位是**秒**，`start_beat` 是累计 beat |
 | 6/7/8 | mine / bumper mine / bumper timing | — |
+
+> 本播放器另外支持 Custom Songs Mod 的宽 bumper：type `9` / `10`（3 宽 / 4 宽，普通）、
+> type `11` / `12`（同形状的 strict）与 type `13` / `14`（同形状的地雷）。它们不是 gmk，
+> 判定与素材口径见 `docs/VSC-WIDE-BUMPER.md`。
 
 > **以前的误解**：我在早期文档里写过"`.vsc` type 9–12 是 CGM 事件"。这是错的——
 > 真实语料里 `.vsc` 只出现 type 0/1/2/3/6/7/8，gimmick 全在 `.vsm`。修正见 §6。

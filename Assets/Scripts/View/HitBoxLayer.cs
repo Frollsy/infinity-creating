@@ -26,6 +26,8 @@ namespace InfinityCreating.View
             public Color Tint;
             public bool Alive;
             public bool Wide;         // obj_noteIndicatorWideNew uses dx -> 27 and x +- dx
+            /// <summary>Explicit half width for the grown box (wide bumpers); 0 keeps the GML rule.</summary>
+            public float HalfWidth;
             /// <summary>fieldrot angle (clockwise, playfield space) applied to the whole box.</summary>
             public float RotationDeg;
             public Transform Container;
@@ -78,9 +80,13 @@ namespace InfinityCreating.View
                 root.gameObject.SetActive(value);
         }
 
-        /// <summary>Emits one indicator at a grid position (x, y) with the judgement's colour.</summary>
+        /// <summary>
+        /// Emits one indicator at a grid position (x, y) with the judgement's colour.
+        /// <paramref name="halfWidth"/> overrides the grown half width for bars wider than a bumper
+        /// (a 4-wide note spans 92 px, more than the 54 px <paramref name="wide"/> box).
+        /// </summary>
         public void Emit(float x, float y, int judgement, bool wide, double timeMs,
-            float rotationDeg = 0f)
+            float rotationDeg = 0f, float halfWidth = 0f)
         {
             var b = Take();
             if (b == null) return;
@@ -89,6 +95,7 @@ namespace InfinityCreating.View
             b.BirthMs = timeMs;
             b.Tint = Tint(judgement);
             b.Wide = wide;
+            b.HalfWidth = halfWidth;
             b.RotationDeg = rotationDeg;
             b.Alive = true;
         }
@@ -108,7 +115,7 @@ namespace InfinityCreating.View
 
                 float grow = Mathf.Clamp01((float)(age / GrowSeconds));
                 grow = 1f - Mathf.Pow(1f - grow, 3f);        // EaseOutExpo-ish
-                float dx = (b.Wide ? 27f : 15f) * grow;
+                float dx = (b.HalfWidth > 0f ? b.HalfWidth : (b.Wide ? 27f : 15f)) * grow;
                 float dy = 7f * grow;
 
                 float fade = AlphaAt(age);

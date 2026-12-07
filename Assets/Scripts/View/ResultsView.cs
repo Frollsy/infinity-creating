@@ -88,7 +88,7 @@ namespace InfinityCreating.View
             string level = s.Song != null && s.Song.DifficultyDisplay.TryGetValue(
                 s.Difficulty ?? string.Empty, out string shown) ? shown : string.Empty;
 
-            ui.Label("缁撶畻", P(120, 62, 500, 74), 46f, ModernUi.Text, true);
+            ui.Label("结算", P(120, 62, 500, 74), 46f, ModernUi.Text, true);
             ui.Label(title, P(122, 146, 1100, 46), 25f, ModernUi.Text);
             ui.Label((s.Difficulty ?? string.Empty) + (string.IsNullOrEmpty(level) ? string.Empty : "   " + level),
                 P(122, 192, 500, 30), 17f, ModernUi.Cyan);

@@ -99,6 +99,8 @@ desktop.ini
 /vivid_dump/
 /WorkSpaceBackup/
 /examples/
+# Hand-placed sprite exports (wide bumper mine frames etc.): local only, never committed.
+/WideBumperSprites/
 # Portable song library (chart data, like Save/: local only)
 /Charts/
 

@@ -146,6 +146,109 @@ namespace InfinityCreating.View
                 "Play/sp_note_bumper_" + names[Mathf.Clamp(set, 0, 2)] + "_" + index);
         }
 
+        /// <summary>
+        /// Custom Songs Mod "wide bumper" bar: 3-wide left / 3-wide right / 4-wide, normal or
+        /// strict (timing) art. Every exported frame is 107x7 with the bar painted somewhere inside
+        /// that canvas, so the sprite pivot is moved onto the artwork's own bounds; the renderer can
+        /// then simply place it on the centre of the covered columns. Returns null when the art is
+        /// absent, which makes the playfield draw its procedural bar instead (rule 3).
+        /// </summary>
+        public Sprite WideBumper(int mask, bool strict)
+        {
+            if (!LoadExternalArt) return null;
+            string path = strict
+                ? "Play/sp_note_bumper_timing_normal_" + Play.WideBumper.StrictArtSuffix(mask) + "_0"
+                : "Play/sp_note_bumper_" + Play.WideBumper.ArtSuffix(mask) + "_0";
+            var sprite = LoadCenteredOnArt(path);
+            // A chart that asks for strict art on a machine that only has the normal set still gets
+            // the right shape, just without the timing frame.
+            if (sprite == null && strict)
+                sprite = LoadCenteredOnArt(
+                    "Play/sp_note_bumper_" + Play.WideBumper.ArtSuffix(mask) + "_0");
+            return sprite;
+        }
+
+        /// <summary>
+        /// Wide bumper mine art (<c>_3b</c> / <c>_4b</c>). Both the reference's flat naming and the
+        /// game's <c>sp_note_bumper_mine_normal_*</c> series are accepted, so a hand-placed export
+        /// works either way. Returns null when neither exists (the playfield then draws a red bar).
+        /// </summary>
+        public Sprite WideMine(int mask)
+        {
+            if (!LoadExternalArt) return null;
+            string suffix = Play.WideBumper.MineArtSuffix(mask);
+            var sprite = LoadCenteredOnArt("Play/sp_note_bumper_mine_normal_" + suffix + "_0");
+            if (sprite == null)
+                sprite = LoadCenteredOnArt("Play/sp_note_bumper_" + suffix + "_0");
+            return sprite;
+        }
+
+        /// <summary>
+        /// Loads a sprite whose pivot sits on the centre of the <b>bar</b>, i.e. the longest opaque
+        /// horizontal run — not on the bounding box. The exported wide-bumper frames carry cap
+        /// decorations outside the bar (3l's cap at x=5, 3r's at x=84..87, the 4-wide dashes at
+        /// x=0/106), and a bounding-box pivot shifts the bar off the covered columns by ~4 px.
+        /// </summary>
+        Sprite LoadCenteredOnArt(string path)
+        {
+            if (spriteCache.TryGetValue(path, out var cached)) return cached;
+            if (!textureCache.TryGetValue(path, out var texture))
+            {
+                texture = LoadReadableTexture(path);
+                if (texture == null)
+                {
+                    spriteCache[path] = null;
+                    return null;
+                }
+            }
+
+            var pivot = ArtPivot(texture);
+            var sprite = Sprite.Create(texture,
+                new Rect(0f, 0f, texture.width, texture.height), pivot,
+                1f, 0, SpriteMeshType.FullRect);
+            spriteCache[path] = sprite;
+            return sprite;
+        }
+
+        /// <summary>
+        /// Pivot of the bar: the longest opaque horizontal run's centre on X, the artwork's vertical
+        /// centre on Y. Normalised for <see cref="Sprite.Create"/>.
+        /// </summary>
+        static Vector2 ArtPivot(Texture2D texture)
+        {
+            int width = texture.width, height = texture.height;
+            var pixels = texture.GetPixels32();
+            int minY = height, maxY = -1;
+            int barStart = 0, barLength = 0;
+            for (int y = 0; y < height; y++)
+            {
+                int rowBase = y * width;
+                bool rowHasPixels = false;
+                int x = 0;
+                while (x < width)
+                {
+                    while (x < width && pixels[rowBase + x].a == 0) x++;
+                    int start = x;
+                    while (x < width && pixels[rowBase + x].a != 0) x++;
+                    if (x == start) break;
+                    rowHasPixels = true;
+                    int length = x - start;
+                    if (length > barLength)
+                    {
+                        barLength = length;
+                        barStart = start;
+                    }
+                }
+                if (!rowHasPixels) continue;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+            if (barLength <= 0) return new Vector2(0.5f, 0.5f);
+            float pivotX = (barStart + barLength * 0.5f) / width;
+            float pivotY = maxY < minY ? 0.5f : (minY + maxY + 1) * 0.5f / height;
+            return new Vector2(pivotX, pivotY);
+        }
+
         public Sprite LaneOverlay() => LoadSprite(laneOverlay, 0, "Play/sp_laneOverlay_0");
 
         /// <summary>

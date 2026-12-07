@@ -718,14 +718,20 @@ namespace InfinityCreating
         {
             int lane = hit.Lane;
             int judge = (int)hit.Judge;
-            bool wide = lane >= 4;
+            // Wide bumpers are judged on their first covered column but their effects belong on the
+            // middle of the bar (Custom Songs Mod lists the anchor-only position as a known bug).
+            bool wide = lane >= 4 || hit.Covered != 0;
+            double wideOffset = hit.Covered != 0 ? Play.WideBumper.CenterOffset(hit.Covered) : 0.0;
+            float wideHalfWidth = hit.Covered != 0
+                ? (float)(Play.WideBumper.Width(hit.Covered) * 0.5)
+                : 0f;
             double noteDistance = noteMotion != null ? hit.NoteMs - noteMotion.ScrollTimeMs : 0.0;
             // One anchor for everything that sits on a note: the same function the note drawer
             // uses, so xoffset / fieldrot (and any future movement gimmick) move effects too.
             float rotationDeg;
             float x, y;
             if (Play.NoteFieldGeometry.TryJudgeAnchor(noteMotion, lane, hit.GroupId, noteDistance,
-                    out double anchorX, out double anchorY, out float fieldDeg))
+                    wideOffset, out double anchorX, out double anchorY, out float fieldDeg))
             {
                 x = (float)anchorX;
                 y = (float)(180.0 - anchorY);   // emitters take GameMaker-space y
@@ -740,7 +746,8 @@ namespace InfinityCreating
 
             // The GML passes three independent flags: indicator, square sparks and diamond dust.
             // Passive misses therefore get only the red box; a hold tick hit gets only dust.
-            if (hit.Indicator) view.HitBoxes?.Emit(x, y, judge, wide, t, rotationDeg);
+            if (hit.Indicator)
+                view.HitBoxes?.Emit(x, y, judge, wide, t, rotationDeg, wideHalfWidth);
             if (hit.Kind == Play.HitKind.HoldTick)
             {
                 if (hit.Dust) view.HitFx?.EmitHoldTick(x, y, judge, t, lane, rotationDeg);

@@ -60,6 +60,8 @@ namespace InfinityCreating.EditorTools
                     Path.Combine(docs, "VSC-TIMINGGROUP.md"));
                 File.Copy("docs/VSC-TIMINGGROUP-SPEC.md",
                     Path.Combine(docs, "VSC-TIMINGGROUP-SPEC.md"));
+                File.Copy("docs/VSC-WIDE-BUMPER.md",
+                    Path.Combine(docs, "VSC-WIDE-BUMPER.md"));
                 ZipFile.CreateFromDirectory(stage, pendingArchive,
                     System.IO.Compression.CompressionLevel.Optimal, true);
                 string hash = Hash(pendingArchive);

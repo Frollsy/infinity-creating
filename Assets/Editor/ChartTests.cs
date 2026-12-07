@@ -125,6 +125,8 @@ namespace InfinityCreating.EditorTools
             CheckHitIndicatorFade(sb);
             CheckMultiHitBatch(sb);
             CheckBumperLaneArbitration(sb);
+            CheckWideBumper(sb);
+            CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
             CheckSettingsLayout(sb);
@@ -1081,6 +1083,357 @@ namespace InfinityCreating.EditorTools
             sb.AppendLine($"BUMPER arbitration chip-first={chipFirst} bumper-first={bumperFirst} -> "
                           + (fail == 0 ? "ok" : "FAIL"));
             sb.AppendLine("bumper arbitration checks failed=" + fail);
+        }
+
+        /// <summary>
+        /// The C# sources are UTF-8. A GBK-based tool once rewrote the results title into mojibake
+        /// (U+7F01 U+64B6 U+757B is "结算" read back through the wrong code page), and the compiler
+        /// happily accepted it. This scans the sources so the trap cannot come back unnoticed.
+        /// </summary>
+        static void CheckSourceTextEncoding(StringBuilder sb)
+        {
+            var problems = new List<string>();
+            var strict = new UTF8Encoding(false, true);
+            foreach (string dir in new[]
+                     {
+                         Path.Combine(Application.dataPath, "Scripts"),
+                         Path.Combine(Application.dataPath, "Editor"),
+                     })
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (string path in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+                {
+                    string text;
+                    try
+                    {
+                        text = strict.GetString(File.ReadAllBytes(path));
+                    }
+                    catch (Exception)
+                    {
+                        problems.Add(Path.GetFileName(path) + ": not valid UTF-8");
+                        continue;
+                    }
+                    // Fragments that only ever appear when UTF-8 Chinese was read as GBK.
+                    foreach (string fragment in MojibakeFragments)
+                        if (text.IndexOf(fragment, StringComparison.Ordinal) >= 0)
+                            problems.Add(Path.GetFileName(path) + ": '" + fragment + "'");
+                }
+            }
+
+            bool ok = problems.Count == 0;
+            sb.AppendLine("SOURCE TEXT problems=" + problems.Count
+                + (ok ? string.Empty : " -> " + string.Join("; ", problems))
+                + " -> " + (ok ? "ok" : "FAIL"));
+            sb.AppendLine("source text checks failed=" + (ok ? 0 : 1));
+        }
+
+        /// <summary>GBK round-trip artifacts of strings this project actually uses.</summary>
+        static readonly string[] MojibakeFragments =
+        {
+            "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
+        };
+
+        /// <summary>
+        /// Custom Songs Mod wide bumpers (.vsc types 9..12): a bar spanning 3 or 4 key columns that
+        /// any covered column's key hits. Covered-column math, the loose window for the normal
+        /// types, the graded windows for the strict types and the auto-miss are all pure C#.
+        /// </summary>
+        static void CheckWideBumper(StringBuilder sb)
+        {
+            int fail = 0;
+
+            bool masks = Play.WideBumper.MaskFor(9, 0) == Play.WideBumper.Left3
+                && Play.WideBumper.MaskFor(9, 2) == Play.WideBumper.Left3
+                && Play.WideBumper.MaskFor(9, 3) == Play.WideBumper.Right3
+                && Play.WideBumper.MaskFor(10, 0) == Play.WideBumper.Full4
+                && Play.WideBumper.MaskFor(11, 3) == Play.WideBumper.Right3
+                && Play.WideBumper.MaskFor(12, 1) == Play.WideBumper.Full4
+                && Play.WideBumper.MaskFor(1, 0) == 0
+                && Play.WideBumper.IsWideType(9) && Play.WideBumper.IsWideType(12)
+                && !Play.WideBumper.IsWideType(8)
+                && Play.WideBumper.IsStrictType(11) && !Play.WideBumper.IsStrictType(10)
+                && Play.WideBumper.Count(Play.WideBumper.Left3) == 3
+                && Play.WideBumper.Count(Play.WideBumper.Full4) == 4
+                && Play.WideBumper.Covers(Play.WideBumper.Left3, 2)
+                && !Play.WideBumper.Covers(Play.WideBumper.Left3, 3)
+                && Play.WideBumper.Covers(Play.WideBumper.Right3, 3);
+            bool geometry = Play.WideBumper.First(Play.WideBumper.Right3) == 1
+                && Play.WideBumper.Last(Play.WideBumper.Right3) == 3
+                && Near((float)Play.WideBumper.CenterOffset(Play.WideBumper.Left3), 23f)
+                && Near((float)Play.WideBumper.CenterOffset(Play.WideBumper.Right3), 23f)
+                && Near((float)Play.WideBumper.CenterOffset(Play.WideBumper.Full4), 34.5f)
+                && Near((float)Play.WideBumper.Width(Play.WideBumper.Left3), 69f)
+                && Near((float)Play.WideBumper.Width(Play.WideBumper.Full4), 92f)
+                && Play.WideBumper.ArtSuffix(Play.WideBumper.Left3) == "3l"
+                && Play.WideBumper.ArtSuffix(Play.WideBumper.Right3) == "3r"
+                && Play.WideBumper.ArtSuffix(Play.WideBumper.Full4) == "4"
+                && Play.WideBumper.StrictArtSuffix(Play.WideBumper.Left3) == "3sl"
+                && Play.WideBumper.StrictArtSuffix(Play.WideBumper.Right3) == "3sr"
+                && Play.WideBumper.StrictArtSuffix(Play.WideBumper.Full4) == "4";
+            if (!masks) fail++;
+            if (!geometry) fail++;
+
+            // ---- build: wide rows land in the wide cursor, not in a lane
+            var chart = VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "1000,9,0\n"
+                + "2000,9,3\n"
+                + "3000,10,0\n"
+                + "4000,11,3\n"
+                + "5000,12,1\n");
+            var built = new Play.PlaySession();
+            built.Build(chart, 240);
+            bool buildOk = chart.Events.Count == 6
+                && built.NoteCount == 5
+                && built.WideLaneNotes.Count == 5
+                && built.WideLaneNotes[0].Covered == Play.WideBumper.Left3
+                && built.WideLaneNotes[1].Covered == Play.WideBumper.Right3
+                && built.WideLaneNotes[2].Covered == Play.WideBumper.Full4
+                && built.WideLaneNotes[3].Covered == Play.WideBumper.Right3
+                && built.WideLaneNotes[3].Kind == Play.NoteKind.WideStrict
+                && built.WideLaneNotes[4].Kind == Play.NoteKind.WideStrict
+                && built.WideLaneNotes[4].Covered == Play.WideBumper.Full4
+                && built.Lanes[0].Count == 0 && built.Lanes[4].Count == 0;
+            if (!buildOk) fail++;
+            sb.AppendLine($"WIDE BUMPER masks={masks} geometry={geometry} build={buildOk} "
+                + $"notes={built.WideLaneNotes.Count} count={built.NoteCount} -> "
+                + (buildOk ? "ok" : "FAIL"));
+
+            // ---- one covered column is enough to hit a bar
+            Play.PlaySession Press(string text, int lane, double atMs)
+            {
+                var session = new Play.PlaySession();
+                session.Build(VscParser.Parse(text), 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                for (double t = 0; t <= atMs + 400; t += 1.0)
+                {
+                    bool down = t >= atMs && t < atMs + 1.0;
+                    pressed[lane] = down;
+                    held[lane] = down;
+                    session.Update(t, held, pressed);
+                }
+                return session;
+            }
+
+            var hitByMiddle = Press("0,3,0,b:120\n1000,9,0\n", 2, 1000);
+            var hitByOuter = Press("0,3,0,b:120\n1000,9,3\n", 3, 1000);
+            var uncovered = Press("0,3,0,b:120\n1000,9,0\n", 3, 1000);
+            var fullAny = Press("0,3,0,b:120\n1000,10,0\n", 3, 1000);
+            bool coveredHits = hitByMiddle.Acrit == 1 && hitByMiddle.Miss == 0
+                && hitByOuter.Acrit == 1 && hitByOuter.Miss == 0
+                && fullAny.Acrit == 1 && fullAny.Miss == 0
+                && uncovered.Acrit == 0 && uncovered.Miss == 1;
+            if (!coveredHits) fail++;
+            sb.AppendLine($"WIDE BUMPER covered-hit 3l/col2={hitByMiddle.Acrit} "
+                + $"3r/col3={hitByOuter.Acrit} 4/col3={fullAny.Acrit} "
+                + $"3l/col3(miss)={uncovered.Miss} -> " + (coveredHits ? "ok" : "FAIL"));
+
+            // ---- normal types take the loose bumper window and score a.critical
+            var early = Press("0,3,0,b:120\n1000,9,0\n", 0, 800);     // 200 ms early
+            var late = Press("0,3,0,b:120\n1000,10,0\n", 1, 1150);    // 150 ms late
+            bool loose = early.Acrit == 1 && early.Miss == 0
+                && late.Acrit == 1 && late.Miss == 0;
+            if (!loose) fail++;
+            sb.AppendLine($"WIDE BUMPER loose window early200={early.Acrit}/{early.Miss} "
+                + $"late150={late.Acrit}/{late.Miss} -> " + (loose ? "ok" : "FAIL"));
+
+            // ---- strict types grade like a bumper timing note
+            var strictCenter = Press("0,3,0,b:120\n1000,11,0\n", 1, 990);
+            var strictCrit = Press("0,3,0,b:120\n1000,11,0\n", 1, 960);
+            var strictGood = Press("0,3,0,b:120\n1000,12,0\n", 3, 1120);
+            var strictEarlyMiss = Press("0,3,0,b:120\n1000,11,0\n", 2, 830);
+            bool graded = strictCenter.Acrit == 1
+                && strictCrit.Crit == 1 && strictCrit.Acrit == 0
+                && strictGood.Good == 1 && strictGood.Miss == 0
+                && strictEarlyMiss.Miss == 1 && strictEarlyMiss.Acrit == 0;
+            if (!graded) fail++;
+            sb.AppendLine($"WIDE BUMPER strict grade acrit={strictCenter.Acrit} "
+                + $"crit={strictCrit.Crit} good={strictGood.Good} earlyMiss={strictEarlyMiss.Miss} -> "
+                + (graded ? "ok" : "FAIL"));
+
+            // ---- judgement carries the mask so effects can centre on the bar
+            var anchored = new Play.PlaySession();
+            anchored.Build(VscParser.Parse("0,3,0,b:120\n1000,10,0\n"), 240);
+            anchored.Update(999, new bool[4], new bool[4]);
+            anchored.Update(1000, new[] { true, false, false, false },
+                new[] { true, false, false, false });
+            bool hitFields = anchored.JudgementsThisUpdate.Count == 1
+                && anchored.JudgementsThisUpdate[0].Kind == Play.HitKind.Wide
+                && anchored.JudgementsThisUpdate[0].Lane == 0
+                && anchored.JudgementsThisUpdate[0].Covered == Play.WideBumper.Full4;
+            if (!hitFields) fail++;
+            sb.AppendLine("WIDE BUMPER hit fields kind="
+                + (anchored.JudgementsThisUpdate.Count > 0
+                    ? anchored.JudgementsThisUpdate[0].Kind + "/lane" + anchored.JudgementsThisUpdate[0].Lane
+                      + "/mask" + anchored.JudgementsThisUpdate[0].Covered
+                    : "none")
+                + " -> " + (hitFields ? "ok" : "FAIL"));
+
+            // ---- autoplay clears the whole wide cursor
+            var autoChart = VscParser.Parse(
+                "0,3,0,b:120\n1000,9,0\n1100,9,3\n1300,10,0\n1500,11,3\n1700,12,0\n");
+            var auto = new Play.PlaySession { Autoplay = true };
+            auto.Build(autoChart, 240);
+            var autoHit = new bool[4];
+            for (double t = 0; t <= 3000; t += 1.0) auto.Update(t, autoHit, autoHit);
+            bool autoplayOk = auto.Acrit == auto.NoteCount && auto.Miss == 0 && auto.IsComplete();
+            if (!autoplayOk) fail++;
+            sb.AppendLine($"WIDE BUMPER autoplay acrit={auto.Acrit}/{auto.NoteCount} "
+                + $"miss={auto.Miss} complete={auto.IsComplete()} -> "
+                + (autoplayOk ? "ok" : "FAIL"));
+
+            // ---- noinput groups draw wide bars without judging them
+            var fake = new Play.PlaySession();
+            fake.Build(VscParser.Parse(
+                "0,3,0,b:120\n"
+                + "timinggroup(noinput){\n1000,10,0\n};\n"), 240);
+            bool fakeOk = fake.NoteCount == 0 && fake.WideLaneNotes.Count == 0
+                && fake.VisualWideLaneNotes.Count == 1
+                && fake.VisualWideLaneNotes[0].Covered == Play.WideBumper.Full4;
+            if (!fakeOk) fail++;
+            sb.AppendLine($"WIDE BUMPER noinput judged={fake.WideLaneNotes.Count} "
+                + $"visual={fake.VisualWideLaneNotes.Count} count={fake.NoteCount} -> "
+                + (fakeOk ? "ok" : "FAIL"));
+
+            // ---- one key press belongs to one bar, even when two bars overlap in their columns
+            Play.PlaySession RunWide(string text, double untilMs, int[] lanes, double[] times)
+            {
+                var session = new Play.PlaySession();
+                session.Build(VscParser.Parse(text), 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                for (double t = 0; t <= untilMs; t += 1.0)
+                {
+                    Array.Clear(pressed, 0, pressed.Length);
+                    for (int i = 0; i < times.Length; i++)
+                    {
+                        bool down = t >= times[i] && t < times[i] + 1.0;
+                        if (down) pressed[lanes[i]] = true;
+                        held[lanes[i]] = down;
+                    }
+                    session.Update(t, held, pressed);
+                }
+                return session;
+            }
+
+            // 3-left then 3-right 150 ms later: the shared middle column used to judge both.
+            const string pairText = "0,3,0,b:120\n1000,9,0\n1150,9,3\n";
+            var onePress = RunWide(pairText, 1500, new[] { 1 }, new[] { 1010.0 });
+            var twoPress = RunWide(pairText, 1500, new[] { 1, 1 }, new[] { 1010.0, 1150.0 });
+            var chord = RunWide("0,3,0,b:120\n1000,9,0\n1000,9,3\n", 1500,
+                new[] { 0, 3 }, new[] { 1000.0, 1000.0 });
+            var wideThen = RunWide("0,3,0,b:120\n1000,10,0\n1080,9,0\n", 1500,
+                new[] { 1 }, new[] { 1000.0 });
+            bool singlePressOnly = onePress.Acrit == 1 && onePress.Miss == 1
+                && twoPress.Acrit == 2 && twoPress.Miss == 0
+                && chord.Acrit == 2 && chord.Miss == 0
+                && wideThen.Acrit == 1 && wideThen.Miss == 1;
+            if (!singlePressOnly) fail++;
+            sb.AppendLine($"WIDE BUMPER one-press-one-bar overlap="
+                + $"{onePress.Acrit}/{onePress.Miss} two-press={twoPress.Acrit}/{twoPress.Miss} "
+                + $"chord={chord.Acrit}/{chord.Miss} wide-first={wideThen.Acrit}/{wideThen.Miss} -> "
+                + (singlePressOnly ? "ok" : "FAIL"));
+
+            // ---- wide mines (13/14) follow the original mine rule: let go to dodge, hold to step
+            bool mineMasks = Play.WideBumper.MaskFor(13, 0) == Play.WideBumper.Left3
+                && Play.WideBumper.MaskFor(13, 3) == Play.WideBumper.Right3
+                && Play.WideBumper.MaskFor(14, 0) == Play.WideBumper.Full4
+                && Play.WideBumper.IsMineType(13) && Play.WideBumper.IsMineType(14)
+                && !Play.WideBumper.IsMineType(9) && !Play.WideBumper.IsStrictType(13)
+                && Play.WideBumper.MineArtSuffix(Play.WideBumper.Left3) == "3b"
+                && Play.WideBumper.MineArtSuffix(Play.WideBumper.Full4) == "4b";
+            if (!mineMasks) fail++;
+
+            var mineBuilt = new Play.PlaySession();
+            mineBuilt.Build(VscParser.Parse("0,3,0,b:120\n1000,13,0\n2000,14,0\n"), 240);
+            bool mineBuildOk = mineBuilt.NoteCount == 2
+                && mineBuilt.WideLaneNotes.Count == 2
+                && mineBuilt.WideLaneNotes[0].Kind == Play.NoteKind.WideMine
+                && mineBuilt.WideLaneNotes[0].Covered == Play.WideBumper.Left3
+                && mineBuilt.WideLaneNotes[1].Covered == Play.WideBumper.Full4;
+            if (!mineBuildOk) fail++;
+            sb.AppendLine($"WIDE MINE masks={mineMasks} build={mineBuildOk} -> "
+                + (mineMasks && mineBuildOk ? "ok" : "FAIL"));
+
+            Play.PlaySession RunMine(string text, int holdLane, double fromMs, double toMs,
+                double untilMs)
+            {
+                var session = new Play.PlaySession();
+                session.Build(VscParser.Parse(text), 240);
+                var held = new bool[4];
+                var pressed = new bool[4];
+                for (double t = 0; t <= untilMs; t += 1.0)
+                {
+                    Array.Clear(held, 0, held.Length);
+                    Array.Clear(pressed, 0, pressed.Length);
+                    if (holdLane >= 0)
+                    {
+                        bool down = t >= fromMs && t <= toMs;
+                        held[holdLane] = down;
+                        pressed[holdLane] = down && t < fromMs + 1.0;
+                    }
+                    session.Update(t, held, pressed);
+                }
+                return session;
+            }
+
+            const string mine3 = "0,3,0,b:120\n1000,13,0\n";
+            const string mine4 = "0,3,0,b:120\n1000,14,0\n";
+            var dodged = RunMine(mine3, -1, 0, 0, 1400);
+            var stepped = RunMine(mine3, 1, 980, 1040, 1400);
+            var outsideColumn = RunMine(mine3, 3, 980, 1040, 1400);
+            var steppedFull = RunMine(mine4, 3, 980, 1040, 1400);
+            var notYet = RunMine(mine3, -1, 0, 0, 1030);
+            bool minesOk = dodged.Acrit == 1 && dodged.Miss == 0
+                && stepped.Miss == 1 && stepped.Acrit == 0
+                && outsideColumn.Acrit == 1 && outsideColumn.Miss == 0
+                && steppedFull.Miss == 1
+                && notYet.AccuracyCount == 0;
+            if (!minesOk) fail++;
+            sb.AppendLine($"WIDE MINE dodge={dodged.Acrit}/{dodged.Miss} "
+                + $"stepped={stepped.Acrit}/{stepped.Miss} "
+                + $"outside-col={outsideColumn.Acrit}/{outsideColumn.Miss} "
+                + $"4wide-stepped={steppedFull.Miss} early={notYet.AccuracyCount} -> "
+                + (minesOk ? "ok" : "FAIL"));
+
+            var mineAuto = new Play.PlaySession { Autoplay = true };
+            mineAuto.Build(VscParser.Parse(mine3 + "1200,13,3\n1400,14,0\n"), 240);
+            var mineAutoKeys = new bool[4];
+            for (double t = 0; t <= 2000; t += 1.0) mineAuto.Update(t, mineAutoKeys, mineAutoKeys);
+            bool mineAutoOk = mineAuto.Acrit == mineAuto.NoteCount && mineAuto.Miss == 0
+                && mineAuto.IsComplete();
+            if (!mineAutoOk) fail++;
+            sb.AppendLine($"WIDE MINE autoplay acrit={mineAuto.Acrit}/{mineAuto.NoteCount} "
+                + $"miss={mineAuto.Miss} complete={mineAuto.IsComplete()} -> "
+                + (mineAutoOk ? "ok" : "FAIL"));
+
+            // ---- a press belongs to one note across the lane pass and the wide cursor
+            // Bumper lane 4 is hit by keys 0|1, and a 3-wide bar covers column 1: one press used to
+            // judge both. The bar is due first, so it keeps the press and the bumper has to miss.
+            var bumperSameBeat = RunWide("0,3,0,b:120\n1000,8,0\n1000,9,0\n", 1600,
+                new[] { 1 }, new[] { 1000.0 });
+            // Reversed order: the bumper is due first, so it keeps the press and the bar misses.
+            var bumperEarlier = RunWide("0,3,0,b:120\n1000,8,0\n1200,9,0\n", 1600,
+                new[] { 1 }, new[] { 1000.0 });
+            // Two real presses still judge both (key 1 for the bar, key 0 for the bumper).
+            var bumperTwoKeys = RunWide("0,3,0,b:120\n1000,8,0\n1000,9,0\n", 1600,
+                new[] { 1, 0 }, new[] { 1000.0, 1010.0 });
+            // A key chip on a covered column behaves the same way.
+            var chipSameBeat = RunWide("0,3,0,b:120\n1000,0,1\n1000,9,0\n", 1600,
+                new[] { 1 }, new[] { 1000.0 });
+            bool laneConflict = bumperSameBeat.Acrit == 1 && bumperSameBeat.Miss == 1
+                && bumperEarlier.Acrit == 1 && bumperEarlier.Miss == 1
+                && bumperTwoKeys.Acrit == 2 && bumperTwoKeys.Miss == 0
+                && chipSameBeat.Acrit == 1 && chipSameBeat.Miss == 1;
+            if (!laneConflict) fail++;
+            sb.AppendLine($"WIDE BUMPER vs lanes bumper-same={bumperSameBeat.Acrit}/"
+                + $"{bumperSameBeat.Miss} bumper-first={bumperEarlier.Acrit}/"
+                + $"{bumperEarlier.Miss} two-keys={bumperTwoKeys.Acrit}/"
+                + $"{bumperTwoKeys.Miss} chip-same={chipSameBeat.Acrit}/{chipSameBeat.Miss} -> "
+                + (laneConflict ? "ok" : "FAIL"));
+
+            sb.AppendLine("wide bumper checks failed=" + fail);
         }
 
         static void CheckSongQuery(StringBuilder sb)

@@ -76,13 +76,24 @@ namespace InfinityCreating.Play
         /// </summary>
         public static bool TryJudgeAnchor(NoteMotionSnapshot motion, int lane, int groupId,
             double distance, out double x, out double y, out float clockwiseDeg)
+            => TryJudgeAnchor(motion, lane, groupId, distance, 0.0,
+                out x, out y, out clockwiseDeg);
+
+        /// <summary>
+        /// Same anchor with the lane pushed sideways by <paramref name="xShift"/> original pixels.
+        /// A wide bumper is judged on its first covered column but must emit its effects on the
+        /// middle of the bar (see <see cref="WideBumper.CenterOffset"/>).
+        /// </summary>
+        public static bool TryJudgeAnchor(NoteMotionSnapshot motion, int lane, int groupId,
+            double distance, double xShift, out double x, out double y, out float clockwiseDeg)
         {
             x = 0.0;
             y = 0.0;
             clockwiseDeg = 0f;
             if (motion == null || lane < 0 || lane >= NoteFieldLayout.LaneCount) return false;
 
-            double unrotatedX = NoteFieldLayout.BaseLaneX(lane) + motion.X(distance, lane, groupId);
+            double unrotatedX = NoteFieldLayout.BaseLaneX(lane) + xShift
+                + motion.X(distance, lane, groupId);
             // zero-error y: same Y the note drawer uses, but sampled at distance 0
             double unrotatedY = NoteFieldLayout.PlayfieldY(motion.Y(0.0, lane, groupId));
             clockwiseDeg = (float)motion.FieldRotationFor(lane, groupId);

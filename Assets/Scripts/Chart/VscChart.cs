@@ -11,7 +11,11 @@ namespace InfinityCreating
     public struct VscEvent
     {
         public double Ms;      // note time (ms)
-        public int Type;       // raw .vsc type: 0,1,2,3,6,7,8 (9..12 are CGM extensions)
+        /// <summary>
+        /// Raw .vsc type: 0 chip, 1 bumper, 2 hold, 3 BPM, 6/7 mine, 8 bumper timing, and the
+        /// Custom Songs Mod wide bumpers 9/10 (normal) and 11/12 (strict).
+        /// </summary>
+        public int Type;
         public int Lane;       // 0..3 for keys, 0..2 for bumpers (lane field as written)
         public double End;     // type 2: hold end time (ms); else 0
         public double Bpm;     // type 3: new BPM; else 0

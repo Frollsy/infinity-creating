@@ -1,4 +1,4 @@
-# Infinity/Creating 1.3.1
+# Infinity/Creating 1.3.2
 
 Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（以及本播放器自己的 `.icc`）谱面，
 与 `.vsm` / `.vsp` / 文本 / `cmpf` 脚本，按 Custom Gimmicks 的语义还原演出。完全离线运行。
@@ -14,7 +14,20 @@ Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（�
 默认主轨 D、F、J、K，bumper 用相邻主轨键；Space 或 Esc 暂停/继续，暂停时 R 重开、Q 返回选曲，都可在设置里改。
 存档在程序旁的 `Save/InfinityCreating.json`。
 
-## 本版（1.3.1）新增
+## 本版（1.3.2）新增
+
+- **宽 Bumper（Custom Songs Mod）**：`.vsc` / `.icc` 新增 type `9` / `10`（3 宽 / 4 宽，普通）、
+  `11` / `12`（同形状的 strict）与 `13` / `14`（同形状的地雷）。命中判「任意一个覆盖列被按下」，
+  一根条在一次按下里只会被判一次；地雷完全按原版 mine 的躲雷规则判（见下面「宽 Bumper」一节）。
+- **`fx_posterize` 移到 `fx_glow` 之后**：色阶不再被发光冲掉，因此它现在作用于整帧（含 HUD），
+  与之前几版的行为不同。
+- **斜切（`slash_anycol` / `lr_slash`）恢复应有宽度**：合成到 RenderTexture 之后，反相材质的混合把
+  目标 alpha 清成 0，只剩抗锯齿边缘，看起来像一条细线；改成只反相 RGB、保留 alpha 后恢复正常粗细。
+- **结算界面标题乱码修正**：标题曾是一段 GBK 编码往返后的字符串（显示成「缁撶畻」），现已改回「结算」。
+- 宽条贴图的轴心改为落在「条本体」上（而不是整张图的外接框），3 宽左/右不再各偏约 4 px；
+  strict 帧的资产名修正为 `_3sl` / `_3sr` / `_4`。
+
+## 1.3.1 的新增（历史）
 
 - **`set_resolution`**：CSGMK 的渲染分辨率倍率，取值四舍五入后夹在 1..8。IC 的渲染面是 1280×720，
   所以 **1（默认）就是现在的 720p**，2 是 1440p，以此类推；不写这条轨道的谱面外观与之前完全一致。
@@ -88,6 +101,31 @@ timinggroup(id=2, noinoput, speed=-0.75){
 支持的组级字段：`xoffset`、`yoffset`、`xoffsetb`、`yoffsetb`、`noterot`、`fieldrot`（增量）；
 `notealp`、`scrollspeed`、`velocity`（倍率）；以及带车道的
 `xoffsetind0..6`、`yoffsetind0..6`、`xoffsetindb0..6`、`yoffsetindb0..6`、`notealpind0..6`、`scrollind0..6`（同样规则）。
+
+## 宽 Bumper（3宽 / 4宽）
+
+自定义谱面除了原有类型，还认 Custom Songs Mod 的宽 bumper：`type 9` 是横跨三列的条（`lane 0` 靠左 `0,1,2`、
+`lane 3` 靠右 `1,2,3`），`type 10` 横跨全部四列；`type 11` / `12` 是同样两种形状的 strict 版本，
+`type 13` / `14` 是同样两种形状的**地雷**。按住**任意一个覆盖列**的键即可命中，不需要按满。
+
+```vsc
+1000,9,0       // 3宽靠左
+1600,9,3       // 3宽靠右
+2200,10,0      // 4宽
+2800,11,0      // 3宽靠左，strict
+3400,13,0      // 3宽地雷靠左
+4000,14,0      // 4宽地雷
+```
+
+普通宽条用 bumper 的宽松窗口、命中一律 A.CRITICAL；strict 宽条按 CRIT/GREAT/GOOD 分档（与 timing bumper 一致）。
+地雷沿用原版 mine（type 6/7）的规则：在它前方 35 ms 内按住**任意一个覆盖列**就算踩中判 MISS，
+那段时间内覆盖列都没被按住则判 A.CRITICAL；判定发生在它自己的时间 +35 ms，autoplay 自动躲开。
+一次按键只判一个 note：宽条之间、以及宽条与原版 bumper / 普通 note 之间都按「谁的时间更早」归属，
+不会一次按键连判两根（3 宽左/右本来就共享中间两列，bumper 轨道又与相邻两列按键共用输入）。
+火花、钻石尘与判定框落在宽条正中，判定框宽度按覆盖列数放大。素材沿用原 mod 的资产名
+（`sp_note_bumper_3l/3r/4`、strict 用 `sp_note_bumper_timing_normal_3sl/3sr/4`），放在 `Content/Play/` 即可；
+地雷用 `sp_note_bumper_3b/4b`（也接受 `sp_note_bumper_mine_normal_3b/4b` 这套命名）；
+缺图时回退程序化色块。写法与边界见随包 `docs/VSC-WIDE-BUMPER.md`。
 
 ## 当前可用的 GMK
 
@@ -179,6 +217,8 @@ RAM 路径识别名称里的 `@195@`、`@472@`、`@981@` 标记。VSP 图片 ID 
 ## 已知差异与限制
 
 - `.vsv` 变速仍按恒等映射处理并给出告警；未列出的 GMK 不在兼容范围内。部分原版专用对象与图层顺序存在差异。
+- 宽 bumper 只有普通 / strict / 地雷三种语义，没有「strict 的地雷」这种组合；也不随镜像翻转（本播放器没有 mirror 开关）；
+  同拍与普通 note 重叠时不做仲裁，按谱面作者的约定处理；宽地雷与普通 mine 一样只看按住状态，不吃按下边沿。
 - 时间组只做「速度 / 长条密度 / 假 note」：没有每组独立判定窗口，没有每组独立 BPM 或拍相位（块内 type 3 会被拒绝）；
   组级视觉只有 gmk 的数值轨道，没有每组 tint / 层级 / 皮肤属性。
 - 组级 gmk 支持整组和车道 × 组；`boost_timeind0group3` 这类未列入白名单的组合会警告并忽略。

@@ -8,6 +8,12 @@ KuroakiGimmick
   Timing, rendering and scoring behavior was studied against the KuroakiGimmick
   source and the documented WTFPL-licensed implementation.
 
+Custom Songs Mod / wide bumper add-on
+  The .vsc type 9..12 wide-bumper semantics (covered columns, loose vs strict
+  windows) follow the Custom Songs Mod community add-on's documented behavior.
+  Its bar artwork is not redistributed: development mode reads it from the
+  local Content/Play folder, and the public build draws generated bars instead.
+
 Unity
   Built with Unity 6. See the Unity runtime files and Unity licensing terms for
   runtime redistribution terms.

@@ -67,6 +67,10 @@ namespace InfinityCreating.View
         readonly Sprite[] holdBodySprites = new Sprite[2];  // sp_note_hold_normal_0/1 (blue / pink, 22x1)
         // 0 = normal, 1 = timing, 2 = mine; each holds the L/M/R frames
         readonly Sprite[][] bumperSets = { new Sprite[3], new Sprite[3], new Sprite[3] };
+        // Custom Songs Mod wide bumpers (.vsc type 9..12): normal + strict per shape (3l / 3r / 4)
+        readonly Sprite[] wideBumperSprites = new Sprite[6];
+        // wide bumper mines (.vsc type 13/14): 3-wide (_3b) and 4-wide (_4b)
+        readonly Sprite[] wideMineSprites = new Sprite[2];
         Sprite laneOverlaySprite;   // sp_noteLaneOverlay   (16x20)
         Sprite holdOverlaySprite;   // sp_holdnote_overlay  (93x36)
         SpriteRenderer laneOverlayRenderer;
@@ -149,6 +153,16 @@ namespace InfinityCreating.View
                 bumperSets[1][b] = skin.Bumper(1, b);
                 bumperSets[2][b] = skin.Bumper(2, b);
             }
+            for (int s = 0; s < wideBumperSprites.Length; s++)
+            {
+                int shape = s / 2;
+                int mask = shape == 1 ? Play.WideBumper.Right3
+                    : shape == 2 ? Play.WideBumper.Full4
+                    : Play.WideBumper.Left3;
+                wideBumperSprites[s] = skin.WideBumper(mask, strict: (s % 2) == 1);
+            }
+            wideMineSprites[0] = skin.WideMine(Play.WideBumper.Left3);
+            wideMineSprites[1] = skin.WideMine(Play.WideBumper.Full4);
             laneOverlaySprite = skin.LaneOverlay();
             holdOverlaySprite = skin.HoldOverlay();
             if (skin.CurrentMode == SkinProvider.Mode.Dev && chipSprites[0] == null)
@@ -534,6 +548,91 @@ namespace InfinityCreating.View
             }
 
             RenderVisualNotes(motion, futureDistance, scrollTimeMs, judgeLineY);
+            RenderWideNotes(motion, futureDistance, scrollTimeMs);
+        }
+
+        /// <summary>
+        /// Wide bumpers (Custom Songs Mod types 9..12). A bar is judged from its first covered
+        /// column, so its motion, alpha and fieldrot sample that lane, and the drawing x adds the
+        /// distance from there to the middle of the covered span.
+        /// </summary>
+        void RenderWideNotes(Play.NoteMotionSnapshot motion, double futureDistance,
+            double scrollTimeMs)
+        {
+            if (session == null) return;
+            DrawWideNotes(motion, futureDistance, scrollTimeMs, session.WideLaneNotes, judged: true);
+            DrawWideNotes(motion, futureDistance, scrollTimeMs, session.VisualWideLaneNotes,
+                judged: false);
+        }
+
+        void DrawWideNotes(Play.NoteMotionSnapshot motion, double futureDistance,
+            double scrollTimeMs, IReadOnlyList<Play.LaneNote> list, bool judged)
+        {
+            if (list == null || list.Count == 0) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (judged && !session.IsWideNotePending(i)) continue;
+                var n = list[i];
+                if (n.Ms > motion.DrawUntilMs) break;
+                double distance = n.Ms - scrollTimeMs;
+                if (distance > futureDistance) break;
+                if (!judged && distance < -VisualFadeMs) continue;
+
+                int anchor = Play.WideBumper.First(n.Covered);
+                float y = YOf(distance, anchor, n.GroupId, motion);
+                if (y < -50f) continue;
+
+                float fade = judged || distance >= 0
+                    ? 1f
+                    : Mathf.Clamp01((float)(1.0 + distance / VisualFadeMs));
+                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(anchor, n.GroupId)) * fade;
+                float x = (float)(XOf(anchor) + Play.WideBumper.CenterOffset(n.Covered)
+                    + motion.X(distance, anchor, n.GroupId));
+                float rotation = (float)motion.Rotation(n.GroupId);
+                fieldRotationActive = motion.FieldRotationFor(anchor, n.GroupId);
+                float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
+                float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
+
+                RotateAnchor(motion, anchor, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                    out float ax, out float ay);
+                bool mine = n.Kind == Play.NoteKind.WideMine;
+                var art = mine
+                    ? wideMineSprites[WideMineSpriteIndex(n.Covered)]
+                    : wideBumperSprites[WideSpriteIndex(n.Covered,
+                        n.Kind == Play.NoteKind.WideStrict)];
+                if (art != null)
+                    DrawArt(art, ax, ay, 1f, 1f, RenderPriority.Note,
+                        new Color(1f, 1f, 1f, noteAlpha), rotation);
+                else if (mine)
+                    DrawQuad(ax, ay, (float)(Play.WideBumper.Width(n.Covered) - 1.0),
+                        (float)NoteHeight, new Color(0.95f, 0.10f, 0.16f, 0.95f * noteAlpha),
+                        RenderPriority.Note, rotation);
+                else
+                    DrawQuad(ax, ay, (float)Play.WideBumper.Width(n.Covered), (float)NoteHeight,
+                        WideBumperColor(n.Covered, noteAlpha), RenderPriority.Note, rotation);
+            }
+        }
+
+        static int WideMineSpriteIndex(int mask)
+            => mask == Play.WideBumper.Full4 ? 1 : 0;
+
+        static int WideSpriteIndex(int mask, bool strict)
+        {
+            int shape = mask == Play.WideBumper.Right3 ? 1
+                : mask == Play.WideBumper.Full4 ? 2
+                : 0;
+            return shape * 2 + (strict ? 1 : 0);
+        }
+
+        /// <summary>Placeholder bar colours sampled from the mod's own 3l / 3r / 4 sprites.</summary>
+        static Color WideBumperColor(int mask, float alpha)
+        {
+            Color rgb;
+            if (mask == Play.WideBumper.Right3) rgb = new Color(0.824f, 0.773f, 0.012f);   // yellow
+            else if (mask == Play.WideBumper.Full4) rgb = new Color(0.012f, 0.824f, 0.012f); // green
+            else rgb = new Color(0.012f, 0.820f, 0.820f);                                   // cyan
+            rgb.a = alpha;
+            return rgb;
         }
 
         /// <summary>How long a noinput note keeps drawing after it passes the judgement line.</summary>

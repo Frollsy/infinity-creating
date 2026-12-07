@@ -31,7 +31,10 @@ namespace InfinityCreating.Play
         BumperChip,  // .vsc type 8  (graded like a chip)
         Hold,        // .vsc type 2
         MineKey,     // .vsc type 6  (must be held at note time)
-        MineBumper   // .vsc type 7
+        MineBumper,  // .vsc type 7
+        WideNormal,  // .vsc type 9 / 10 (Custom Songs Mod wide bumper, loose window, acrit)
+        WideStrict,  // .vsc type 11 / 12 (wide bumper with graded windows)
+        WideMine     // .vsc type 13 / 14 (wide bumper mine, dodged like type 6/7)
     }
 
     /// <summary>
@@ -55,6 +58,8 @@ namespace InfinityCreating.Play
         public double MsPerBeat;  // hold only
         public int Parts;         // hold only
         public int GroupId;       // .vsc timinggroup, 0 = main timeline
+        /// <summary>Wide bumper only: bitmask of covered key columns (see <see cref="WideBumper"/>).</summary>
+        public int Covered;
     }
 
     sealed class HoldRuntime
@@ -80,9 +85,15 @@ namespace InfinityCreating.Play
             public readonly double NoteMs;
             /// <summary>Timinggroup of the judged note; 0 = main timeline. Drives effect positioning.</summary>
             public readonly int GroupId;
+            /// <summary>
+            /// Wide bumper columns that were judged (0 for everything else). The lane is the first
+            /// covered column, so effects need this mask to centre themselves on the bar.
+            /// </summary>
+            public readonly int Covered;
 
             public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
-                bool indicator, bool particles, bool dust, double noteMs, int groupId = 0)
+                bool indicator, bool particles, bool dust, double noteMs, int groupId = 0,
+                int covered = 0)
             {
                 Judge = judge;
                 Lane = lane;
@@ -93,6 +104,7 @@ namespace InfinityCreating.Play
                 Dust = dust;
                 NoteMs = noteMs;
                 GroupId = groupId;
+                Covered = covered;
             }
     }
 
@@ -123,12 +135,26 @@ namespace InfinityCreating.Play
         /// </summary>
         public readonly List<LaneNote>[] VisualLanes = new List<LaneNote>[7];
 
+        /// <summary>
+        /// Wide bumpers (.vsc type 9..12). They are judged by their own cursor: a press on any
+        /// covered key column hits the bar, so they cannot live in a single lane's note list.
+        /// </summary>
+        public readonly List<LaneNote> WideNotes = new List<LaneNote>();
+
+        /// <summary>Wide bumpers from a noinput timinggroup: drawn, never judged.</summary>
+        public readonly List<LaneNote> VisualWideNotes = new List<LaneNote>();
+
         readonly int[] next = new int[7];
+        int nextWide;
         readonly double[] lastHeld = new double[7];
         readonly List<HoldRuntime> holds = new List<HoldRuntime>();
         readonly List<JudgedHit> judgementsThisUpdate = new List<JudgedHit>();
         readonly bool[] lanesBlocked = new bool[7];
         readonly bool[] pressedNow = new bool[7];
+        /// <summary>This frame's key edges, so a judgement can report which key it consumed.</summary>
+        bool[] pressedKeysThisFrame;
+        /// <summary>Key columns whose press already went to a lane note this frame.</summary>
+        int pressSpentKeys;
 
         public int NoteCount { get; private set; }
         public double NoteValue { get { return 1000000.0 / Math.Max(1, NoteCount); } }
@@ -260,6 +286,15 @@ namespace InfinityCreating.Play
                         AddNote(4 + e.Lane, NoteKind.BumperChip, e.Ms, e.GroupId,
                             IsNoInput(chart, e.GroupId));
                         break;
+                    case 9:
+                    case 10:
+                    case 11:
+                    case 12:
+                    case 13:
+                    case 14:
+                        AddWideNote(e.Type, e.Lane, e.Ms, e.GroupId,
+                            IsNoInput(chart, e.GroupId));
+                        break;
                     case 6:
                         AddNote(e.Lane, NoteKind.MineKey, e.Ms, e.GroupId,
                             IsNoInput(chart, e.GroupId));
@@ -321,6 +356,32 @@ namespace InfinityCreating.Play
         }
 
         /// <summary>
+        /// Wide bumpers are stored once, on the first covered column, but judged from their own
+        /// cursor because any covered column's key may hit them (Custom Songs Mod wide_loadsong).
+        /// </summary>
+        void AddWideNote(int type, int lane, double ms, int groupId, bool noInput)
+        {
+            int covered = WideBumper.MaskFor(type, lane);
+            if (covered == 0) return;
+            var note = new LaneNote
+            {
+                Ms = ms,
+                Kind = WideBumper.IsMineType(type) ? NoteKind.WideMine
+                    : WideBumper.IsStrictType(type) ? NoteKind.WideStrict
+                    : NoteKind.WideNormal,
+                GroupId = groupId,
+                Covered = covered,
+            };
+            if (noInput)
+            {
+                VisualWideNotes.Add(note);
+                return;
+            }
+            WideNotes.Add(note);
+            NoteCount++;
+        }
+
+        /// <summary>
         /// Rebuilds the judgement cursor at a jumpto_beat destination without scoring the notes
         /// that were skipped. Debug jumps therefore do not flood the HUD with misses or keep a
         /// stale score that mixes both sides of the jump.
@@ -343,6 +404,8 @@ namespace InfinityCreating.Play
                 lastHeld[lane] = double.NegativeInfinity;
             }
 
+            nextWide = FirstPendingIndex(WideNotes, nowMs - JudgeWindow(4));
+
             holds.Clear();
             judgementsThisUpdate.Clear();
             Array.Clear(lanesBlocked, 0, lanesBlocked.Length);
@@ -362,11 +425,31 @@ namespace InfinityCreating.Play
             LastJudgeEarly = false;
         }
 
+        /// <summary>Binary search for the first note at or after <paramref name="earliestMs"/>.</summary>
+        static int FirstPendingIndex(List<LaneNote> notes, double earliestMs)
+        {
+            int low = 0, high = notes.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (notes[mid].Ms < earliestMs) low = mid + 1;
+                else high = mid;
+            }
+            return low;
+        }
+
         // ----------------------------------------------------------------- update
         public void Update(double nowMs, bool[] keyHeld, bool[] keyPressed)
         {
             judgementsThisUpdate.Clear();
             Array.Clear(lanesBlocked, 0, lanesBlocked.Length);
+            pressedKeysThisFrame = keyPressed;
+            pressSpentKeys = 0;
+
+            // A wide bar whose own time has already arrived owns its pressed column over notes that
+            // are still early, so the lane pass must not spend that press first. A wide bar that is
+            // still ahead reserves nothing: the earlier lane note wins, exactly like two lane notes.
+            int reservedKeys = Autoplay ? 0 : ReserveDueWideColumns(nowMs, keyPressed);
 
             for (int lane = 0; lane < 7; lane++)
             {
@@ -374,14 +457,15 @@ namespace InfinityCreating.Play
                 if (lane < 4)
                 {
                     inputHeld = keyHeld != null && keyHeld[lane];
-                    pressed = Autoplay ? false : (keyPressed != null && keyPressed[lane]);
+                    pressed = Autoplay ? false
+                        : keyPressed != null && keyPressed[lane] && (reservedKeys & (1 << lane)) == 0;
                     if (inputHeld) lastHeld[lane] = nowMs;
                 }
                 else
                 {
                     int a = lane - 4; // 0=L, 1=M, 2=R
                     inputHeld = BumperHeld(a, keyHeld);
-                    pressed = Autoplay ? false : BumperPressed(a, keyPressed);
+                    pressed = Autoplay ? false : BumperPressed(a, keyPressed, reservedKeys);
                     lastHeld[lane] = Math.Max(lastHeld[lane - 4], lastHeld[lane - 3]);
                 }
 
@@ -411,7 +495,119 @@ namespace InfinityCreating.Play
                 }
             }
 
+            UpdateWide(nowMs, keyPressed, pressSpentKeys);
             UpdateHolds(nowMs, keyHeld);
+        }
+
+        /// <summary>
+        /// Columns a wide bar that is due right now would use, so the lane pass can leave that press
+        /// alone. Only the cursor note can be due first, and mines never take a press.
+        /// </summary>
+        int ReserveDueWideColumns(double now, bool[] keyPressed)
+        {
+            if (keyPressed == null || nextWide >= WideNotes.Count) return 0;
+            var note = WideNotes[nextWide];
+            if (note.Kind == NoteKind.WideMine) return 0;
+            double distance = note.Ms - now;
+            if (distance > 0 || distance < -JudgeWindow(4)) return 0;
+            return FreePressedColumns(note.Covered, keyPressed, 0);
+        }
+
+        /// <summary>
+        /// Judges the wide-bumper cursor. Custom Songs Mod (wide_step_case.gml / wide_miss.gml):
+        /// the normal types take the loose bumper window and always score A.CRITICAL, the strict
+        /// types grade like a bumper timing note, and both miss once the 200 ms window has passed.
+        /// A hit needs a press on <b>any</b> covered key column (wide_step_pressed.gml).
+        ///
+        /// <para>A 3-wide-left and a 3-wide-right bar always share columns 1 and 2, so two bars
+        /// inside one another's window would both consume the same key press. One press belongs to
+        /// one bar: the earlier bar spends the pressed columns and the next bar in the cursor has
+        /// to wait for its own press.</para>
+        /// </summary>
+        void UpdateWide(double now, bool[] keyPressed, int laneSpentKeys)
+        {
+            double window = JudgeWindow(4);
+            // Presses this frame that already hit a lane note first, or an earlier bar.
+            int spentColumns = laneSpentKeys;
+            while (nextWide < WideNotes.Count)
+            {
+                var n = WideNotes[nextWide];
+                double distance = n.Ms - now;    // > 0: the bar is still ahead
+                if (distance > window) break;    // nothing can happen yet
+
+                if (n.Kind == NoteKind.WideMine)
+                {
+                    // obj_note_rendering_Step_0's mine branch: judged 35 ms after its own time, and
+                    // holding ANY covered column inside the 35 ms before it steps on the mine.
+                    if (distance > -JudgeWindow(0)) break;
+                    bool dodged = Autoplay
+                        || !AnyCoveredHeldSince(n.Covered, n.Ms - JudgeWindow(0));
+                    JudgeNow(dodged ? Judge.Acrit : Judge.Miss, false, WideBumper.First(n.Covered),
+                        HitKind.Mine, indicator: !dodged, particles: false, dust: false,
+                        noteMs: n.Ms, groupId: n.GroupId, covered: n.Covered);
+                    nextWide++;
+                    continue;
+                }
+
+                if (!Autoplay && distance < -window)
+                {
+                    JudgeNow(Judge.Miss, false, WideBumper.First(n.Covered), HitKind.Wide,
+                        indicator: true, particles: false, dust: false, noteMs: n.Ms,
+                        groupId: n.GroupId, covered: n.Covered);
+                    nextWide++;
+                    continue;
+                }
+
+                int columns = Autoplay
+                    ? (distance <= 0 ? n.Covered : 0)
+                    : FreePressedColumns(n.Covered, keyPressed, spentColumns);
+                if (columns == 0) break;
+                spentColumns |= columns;
+
+                bool early = distance >= 0;
+                Judge judge;
+                if (n.Kind == NoteKind.WideStrict)
+                {
+                    double abs = Math.Abs(distance);
+                    if (abs <= JudgeWindow(0)) judge = Judge.Acrit;
+                    else if (abs <= JudgeWindow(1)) judge = Judge.Crit;
+                    else if (abs <= JudgeWindow(2)) judge = Judge.Great;
+                    else if (abs <= JudgeWindow(3)) judge = Judge.Good;
+                    else judge = early ? Judge.Miss : Judge.Good;   // same asymmetry as a chip
+                }
+                else
+                {
+                    // The reference compares the signed distance: anything up to 200 ms early or
+                    // any lateness before the auto-miss is an acritical.
+                    judge = Judge.Acrit;
+                }
+
+                JudgeNow(judge, early, WideBumper.First(n.Covered), HitKind.Wide,
+                    noteMs: n.Ms, groupId: n.GroupId, covered: n.Covered);
+                nextWide++;
+            }
+        }
+
+        /// <summary>
+        /// Covered columns that are pressed this frame and not yet spent on an earlier bar.
+        /// </summary>
+        static int FreePressedColumns(int mask, bool[] pressed, int spentColumns)
+        {
+            if (pressed == null) return 0;
+            int free = 0;
+            for (int column = 0; column < WideBumper.Columns && column < pressed.Length; column++)
+                if (WideBumper.Covers(mask, column) && pressed[column]
+                    && (spentColumns & (1 << column)) == 0)
+                    free |= 1 << column;
+            return free;
+        }
+
+        /// <summary>True when any covered key column was held at or after <paramref name="sinceMs"/>.</summary>
+        bool AnyCoveredHeldSince(int mask, double sinceMs)
+        {
+            for (int column = 0; column < WideBumper.Columns; column++)
+                if (WideBumper.Covers(mask, column) && lastHeld[column] >= sinceMs) return true;
+            return false;
         }
 
         void MarkBlockedLanes(int lane)
@@ -451,15 +647,25 @@ namespace InfinityCreating.Play
         }
 
         static bool BumperPressed(int bumper, bool[] pressed)
+            => BumperPressed(bumper, pressed, 0);
+
+        /// <summary>
+        /// Bumper press ignoring key columns already reserved by a wide bar. <paramref name="blocked"/>
+        /// holds the columns this frame may not use.
+        /// </summary>
+        static bool BumperPressed(int bumper, bool[] pressed, int blocked)
         {
             if (pressed == null) return false;
             switch (bumper)
             {
-                case 0: return pressed[0] || pressed[1];
-                case 1: return pressed[1] || pressed[2];
-                default: return pressed[2] || pressed[3];
+                case 0: return Free(pressed, 0, blocked) || Free(pressed, 1, blocked);
+                case 1: return Free(pressed, 1, blocked) || Free(pressed, 2, blocked);
+                default: return Free(pressed, 2, blocked) || Free(pressed, 3, blocked);
             }
         }
+
+        static bool Free(bool[] pressed, int column, int blocked)
+            => pressed[column] && (blocked & (1 << column)) == 0;
 
         void AutoMiss(int lane, List<LaneNote> list, double now, bool held)
         {
@@ -525,6 +731,7 @@ namespace InfinityCreating.Play
                         n.Kind == NoteKind.BumperWide || n.Kind == NoteKind.BumperChip ? HitKind.Wide : HitKind.Chip,
                         noteMs: n.Ms, groupId: n.GroupId);
                     next[lane]++;
+                    MarkPressConsumed(lane);
                     break;
                 }
                 case NoteKind.BumperWide:
@@ -535,6 +742,7 @@ namespace InfinityCreating.Play
                         JudgeNow(Judge.Acrit, early, lane, HitKind.Wide, noteMs: n.Ms,
                             groupId: n.GroupId);
                         next[lane]++;
+                        MarkPressConsumed(lane);
                     }
                     break;
                 case NoteKind.Hold:
@@ -544,9 +752,36 @@ namespace InfinityCreating.Play
                             groupId: n.GroupId);
                         holds.Add(new HoldRuntime { Note = n, Held = true });
                         next[lane]++;
+                        MarkPressConsumed(lane);
                     }
                     break;
             }
+        }
+
+        /// <summary>
+        /// Records which key columns a lane judgement spent this frame. A bumper lane covers two
+        /// key columns, so every one of its pressed keys counts as used (the press cannot also
+        /// judge a wide bar on the same column).
+        /// </summary>
+        void MarkPressConsumed(int lane)
+        {
+            if (lane < 4)
+            {
+                pressSpentKeys |= 1 << lane;
+                return;
+            }
+            if (pressedKeysThisFrame == null) return;
+            int k0, k1;
+            switch (lane - 4)
+            {
+                case 0: k0 = 0; k1 = 1; break;
+                case 1: k0 = 1; k1 = 2; break;
+                default: k0 = 2; k1 = 3; break;
+            }
+            if (k0 < pressedKeysThisFrame.Length && pressedKeysThisFrame[k0])
+                pressSpentKeys |= 1 << k0;
+            if (k1 < pressedKeysThisFrame.Length && pressedKeysThisFrame[k1])
+                pressSpentKeys |= 1 << k1;
         }
 
         void AutoplayPress(int lane, LaneNote n, double now, bool held)
@@ -668,7 +903,7 @@ namespace InfinityCreating.Play
         // ------------------------------------------------------------------ judge
         void JudgeNow(Judge j, bool early, int lane, HitKind kind,
             bool indicator = true, bool particles = true, bool dust = true,
-            double noteMs = double.NaN, int groupId = 0)
+            double noteMs = double.NaN, int groupId = 0, int covered = 0)
         {
             LastJudgeLane = lane;
             LastHitKind = kind;
@@ -692,7 +927,7 @@ namespace InfinityCreating.Play
             AccuracySum += Weight(j);
             AccuracyCount++;
             judgementsThisUpdate.Add(new JudgedHit(j, lane, kind, Combo, indicator, particles, dust,
-                noteMs, groupId));
+                noteMs, groupId, covered));
         }
 
         void JudgeGoodEarly(int lane, double noteMs, int groupId = 0)
@@ -726,12 +961,22 @@ namespace InfinityCreating.Play
         {
             for (int lane = 0; lane < 7; lane++)
                 if (next[lane] < Lanes[lane].Count) return false;
-            return holds.Count == 0;
+            return nextWide >= WideNotes.Count && holds.Count == 0;
         }
 
         public IEnumerable<LaneNote> LaneNotes(int lane) { return Lanes[lane]; }
 
         /// <summary>noinput notes for a lane; drawn only, never judged.</summary>
         public IEnumerable<LaneNote> VisualLaneNotes(int lane) { return VisualLanes[lane]; }
+
+        /// <summary>Wide bumpers in chart order (judged from their own cursor).</summary>
+        public IReadOnlyList<LaneNote> WideLaneNotes => WideNotes;
+
+        /// <summary>noinput wide bumpers; drawn only, never judged.</summary>
+        public IReadOnlyList<LaneNote> VisualWideLaneNotes => VisualWideNotes;
+
+        /// <summary>Rendering must hide a wide bar as soon as its cursor consumed it.</summary>
+        public bool IsWideNotePending(int index)
+            => index >= nextWide && index < WideNotes.Count;
     }
 }

@@ -12,6 +12,10 @@ Shader "InfinityCreating/SlashInvert"
         ZWrite Off
         ZTest Always
         Blend OneMinusDstColor Zero
+        // Invert the colour but keep the destination alpha intact: the gameplay frame is composited
+        // through a RenderTexture whose alpha is what tells the composite "this pixel exists", so
+        // letting the (1 - dst.a) blend zero it out erased the slash and left only antialiased edges.
+        ColorMask RGB
 
         Pass
         {

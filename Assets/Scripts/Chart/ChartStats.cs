@@ -747,6 +747,12 @@ namespace InfinityCreating
                     case 1:
                     case 7:
                     case 8:
+                    case 9:      // Custom Songs Mod wide bumper: counted as a bumper row
+                    case 10:
+                    case 11:
+                    case 12:
+                    case 13:     // wide bumper mine variants count the same way
+                    case 14:
                         AddBumper(lane, ms);
                         break;
                     case 2:
