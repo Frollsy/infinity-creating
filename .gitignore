@@ -101,3 +101,10 @@ desktop.ini
 /examples/
 # Portable song library (chart data, like Save/: local only)
 /Charts/
+
+# ---------------------------------------------------------------------------
+# Public-release hygiene: original-game assets and extraction tooling never ship.
+# Content/ is required at runtime but is supplied by the user's own game copy.
+/Content/
+/refs/
+/tools/

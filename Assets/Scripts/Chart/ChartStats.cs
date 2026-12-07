@@ -78,8 +78,7 @@ namespace InfinityCreating
     }
 
     /// <summary>
-    /// Port of <c>parseSongData</c> + <c>SongData</c> + <c>GetSongStats</c>
-    /// (<c>vivid_dump/CodeEntries/CodeEntries/gml_GlobalScript_LoadSongData.gml</c>).
+        /// Port of the original's song data pipeline (parse + bucket + stats).
     ///
     /// <para>The scan is streaming and allocation free per row, so a 140 MB chart costs a bounded
     /// amount of memory instead of materialising the whole file. Every place the original could

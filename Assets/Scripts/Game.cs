@@ -26,7 +26,7 @@ namespace InfinityCreating
         public double leadInMs = 0;
 
         [Header("Art")]
-        [Tooltip("Dev = original sprites from data.win; Placeholder = procedural look for public builds")]
+        [Tooltip("Dev = user-supplied sprite sheets in Content; Placeholder = procedural look for public builds")]
         public SkinProvider.Mode skinMode = SkinProvider.Mode.Auto;
 
         const string PrefTiming = "ic.timingOffsetMs";

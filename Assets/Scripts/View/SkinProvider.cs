@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -10,8 +10,9 @@ namespace InfinityCreating.View
     /// <summary>
     /// The single entry point for skin assets (rule R3 in docs/ARCHITECTURE.md).
     ///
-    /// Dev mode reads the sprites exported from the game's data.win in the game-root
-    /// <c>Content/Play</c> folder. Placeholder mode returns <c>null</c> for every asset, which
+    /// Dev mode reads sprite sheets the user places in the game-root <c>Content/Play</c> folder
+    /// (that folder is never shipped with the repository). Placeholder mode returns <c>null</c>
+    /// for every asset, which
     /// makes <see cref="PlayfieldView"/> fall back to its procedural quads — that is the build we
     /// can hand to other people without shipping extracted art.
     /// </summary>

@@ -109,17 +109,14 @@ Assets/
   Editor/
     SetupScene.cs           生成 Assets/Scenes/Main.unity
     ChartTests.cs           批量对拍 + 自动播放断言 → TestReport.txt
-    NoteMotionOracle.cs     导出 GML 数值对拍样本
-    ImageMotionOracle.cs    导出 VSP/img* 数值对拍样本
-    BuildScript.cs          构建 Build/InfinityCreating.exe
-  StreamingAssets/oracle.tsv Python 参考实现导出的期望值（137 行）
-tools/
-  export_note_sprites.csx   UMT CLI：按 sprite 名从 data.win 导出
-  export_object_sprites.csx UMT CLI：按对象名查 sprite 再导出
-  compare_shots.py          原版/我们 的截图数值对比
-  vsm_note_motion_oracle.py 独立 GML NoteMotion 数值对拍
-  vsp_image_motion_oracle.py 独立 GML .vsp/img* 数值对拍
-```
+      NoteMotionOracle.cs     生成参考实现数值对拍样本
+      ImageMotionOracle.cs    生成 VSP/img* 数值对拍样本
+      BuildScript.cs          构建 Build/InfinityCreating.exe
+    StreamingAssets/oracle.tsv 参考实现生成的期望值（137 行）
+  ```
+
+  > 本仓库**不包含**原版游戏的任何美术、字体、音频或脚本导出物。运行需要的 `Content/`
+  > 目录、谱面与音频由使用者从自己拥有的游戏副本中提供，`Content/` 不入版本库。
 
 ## 验证
 

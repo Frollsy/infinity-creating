@@ -797,8 +797,8 @@ namespace InfinityCreating.View
             var frame = bumperSets[set][index];
             if (frame != null)
             {
-                // GameMaker origin: normal/timing frames are 107px wide with origin x=53,
-                // the mine frames are 45px wide with origin x=22 (from data.win).
+                  // Original sprite origins: normal/timing frames are 107px wide with origin x=53,
+                  // the mine frames are 45px wide with origin x=22.
                 float originX = set == 2 ? 22f : 53f;
                 float offset = frame.rect.width * 0.5f - originX;
                 var part = set == 0 ? SkinPart.Bumper : set == 1 ? SkinPart.Timing : SkinPart.BumperMine;
