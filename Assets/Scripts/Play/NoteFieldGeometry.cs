@@ -60,6 +60,22 @@ namespace InfinityCreating.Play
                 motion.FieldRotationFor(lane, groupId), out rotatedX, out rotatedY);
         }
 
+        /// <summary>Same rotation for a wide bar, i.e. including its shape's <c>fieldrotind</c>.</summary>
+        public static void RotateWide(NoteMotionSnapshot motion, double x, double y, int lane,
+            int groupId, int mask, out double rotatedX, out double rotatedY)
+        {
+            if (motion == null)
+            {
+                rotatedX = x;
+                rotatedY = y;
+                return;
+            }
+            NoteFieldRotation.Rotate(x, y,
+                NoteFieldLayout.JudgeLineCenterX,
+                NoteFieldRotation.PivotYOf(motion.JudgementLineY),
+                motion.FieldRotationWide(lane, groupId, mask), out rotatedX, out rotatedY);
+        }
+
         /// <summary>
         /// The anchor a hit effect uses.
         ///
@@ -97,6 +113,31 @@ namespace InfinityCreating.Play
             // zero-error y: same Y the note drawer uses, but sampled at distance 0
             double unrotatedY = NoteFieldLayout.PlayfieldY(motion.Y(0.0, lane, groupId));
             clockwiseDeg = (float)motion.FieldRotationFor(lane, groupId);
+
+            NoteFieldRotation.Rotate(unrotatedX, unrotatedY,
+                NoteFieldLayout.JudgeLineCenterX,
+                NoteFieldRotation.PivotYOf(motion.JudgementLineY),
+                clockwiseDeg, out x, out y);
+            return true;
+        }
+
+        /// <summary>
+        /// Anchor for a wide bar. The bar is judged on its first covered column but sits on the
+        /// middle of the span, and it follows the wide channel (<c>...ind7</c>) deltas — the same
+        /// numbers <c>PlayfieldView</c> draws with, so effects stay glued to the bar.
+        /// </summary>
+        public static bool TryWideJudgeAnchor(NoteMotionSnapshot motion, int mask, int lane,
+            int groupId, double distance, out double x, out double y, out float clockwiseDeg)
+        {
+            x = 0.0;
+            y = 0.0;
+            clockwiseDeg = 0f;
+            if (motion == null || lane < 0 || lane >= NoteFieldLayout.LaneCount) return false;
+
+            double unrotatedX = NoteFieldLayout.BaseLaneX(lane) + WideBumper.CenterOffset(mask)
+                + motion.XWide(distance, lane, groupId, mask);
+            double unrotatedY = NoteFieldLayout.PlayfieldY(motion.YWide(0.0, lane, groupId, mask));
+            clockwiseDeg = (float)motion.FieldRotationWide(lane, groupId, mask);
 
             NoteFieldRotation.Rotate(unrotatedX, unrotatedY,
                 NoteFieldLayout.JudgeLineCenterX,

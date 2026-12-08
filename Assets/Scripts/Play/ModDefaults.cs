@@ -166,7 +166,11 @@ namespace InfinityCreating.Play
             string[] threeHundred = { "boost_timeind" };
             foreach (string family in threeHundred)
                 if (IsLaneScoped(name, family)) { value = 300.0; return true; }
-            string[] zero = { "xoffsetind", "yoffsetind", "yoffsetindb", "xoffsetindb", "boost_distanceind" };
+            string[] zero =
+            {
+                "xoffsetind", "yoffsetind", "yoffsetindb", "xoffsetindb",
+                "boost_distanceind", "fieldrotind",
+            };
             foreach (string family in zero)
                 if (IsLaneScoped(name, family)) { value = 0.0; return true; }
             return false;
@@ -177,7 +181,9 @@ namespace InfinityCreating.Play
             if (name.Length != family.Length + 1) return false;
             if (!name.StartsWith(family, StringComparison.OrdinalIgnoreCase)) return false;
             char lane = name[name.Length - 1];
-            return lane >= (char)48 && lane <= (char)54;
+            // 0..6 are the playfield lanes; 7..9 are the wide-bumper channels, one per shape
+            // (docs/VSC-WIDE-BUMPER.md).
+            return lane >= (char)48 && lane <= (char)57;
         }
     }
 }

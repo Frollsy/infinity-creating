@@ -28,7 +28,10 @@ namespace InfinityCreating
             "notealpind", "scrollind",
         };
 
-        /// <summary>Splits lane families such as <c>xoffsetind3</c> into family + lane 0..6.</summary>
+        /// <summary>
+        /// Splits lane families such as <c>xoffsetind3</c> into family + lane 0..7. Slots 0..6 are
+        /// the playfield lanes, 7 is the wide-bumper channel.
+        /// </summary>
         public static bool TrySplitLaneBase(string baseName, out string family, out int lane)
         {
             family = null;
@@ -39,7 +42,7 @@ namespace InfinityCreating
                 string prefix = LaneBaseOrder[i];
                 if (!baseName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                 string rest = baseName.Substring(prefix.Length);
-                if (rest.Length != 1 || rest[0] < '0' || rest[0] > '6') continue;
+                if (rest.Length != 1 || rest[0] < '0' || rest[0] > '9') continue;
                 family = prefix;
                 lane = rest[0] - '0';
                 return true;

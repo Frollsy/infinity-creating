@@ -355,6 +355,16 @@ namespace InfinityCreating.View
             rotatedY = (float)ry;
         }
 
+        /// <summary>Same rotation for a wide bar, which also carries <c>fieldrotind7</c>.</summary>
+        static void RotateWideAnchor(Play.NoteMotionSnapshot motion, int lane, int groupId,
+            int mask, float x, float y, out float rotatedX, out float rotatedY)
+        {
+            Play.NoteFieldGeometry.RotateWide(motion, x, y, lane, groupId, mask,
+                out double rx, out double ry);
+            rotatedX = (float)rx;
+            rotatedY = (float)ry;
+        }
+
         /// <summary>Lane centre in playfield x, for callers that emit effects (e.g. hit particles).</summary>
         public float LaneX(int lane) => (float)XOf(lane);
 
@@ -575,25 +585,31 @@ namespace InfinityCreating.View
                 var n = list[i];
                 if (n.Ms > motion.DrawUntilMs) break;
                 double distance = n.Ms - scrollTimeMs;
-                if (distance > futureDistance) break;
+                // The wide channel can scroll faster than the lanes, so the bar has its own horizon.
+                if (distance > Math.Max(futureDistance,
+                        motion.FutureDistanceWide(Play.WideBumper.First(n.Covered), n.GroupId,
+                            n.Covered))) break;
                 if (!judged && distance < -VisualFadeMs) continue;
 
                 int anchor = Play.WideBumper.First(n.Covered);
-                float y = YOf(distance, anchor, n.GroupId, motion);
+                float y = (float)(180.0 - (NoteAlignmentOffset
+                    + motion.YWide(distance, anchor, n.GroupId, n.Covered)));
                 if (y < -50f) continue;
 
                 float fade = judged || distance >= 0
                     ? 1f
                     : Mathf.Clamp01((float)(1.0 + distance / VisualFadeMs));
-                float noteAlpha = Mathf.Clamp01((float)motion.Alpha(anchor, n.GroupId)) * fade;
+                float noteAlpha = Mathf.Clamp01((float)motion.AlphaWide(anchor, n.GroupId,
+                    n.Covered)) * fade;
                 float x = (float)(XOf(anchor) + Play.WideBumper.CenterOffset(n.Covered)
-                    + motion.X(distance, anchor, n.GroupId));
+                    + motion.XWide(distance, anchor, n.GroupId, n.Covered));
                 float rotation = (float)motion.Rotation(n.GroupId);
-                fieldRotationActive = motion.FieldRotationFor(anchor, n.GroupId);
+                fieldRotationActive = motion.FieldRotationWide(anchor, n.GroupId, n.Covered);
                 float rotOffsetX = (((rotation % 360f) + 450f) % 360f) >= 180f ? 1f : 0f;
                 float rotOffsetY = (((rotation % 360f) + 360f) % 360f) >= 180f ? 1f : 0f;
 
-                RotateAnchor(motion, anchor, n.GroupId, x + rotOffsetX, y - rotOffsetY,
+                RotateWideAnchor(motion, anchor, n.GroupId, n.Covered,
+                    x + rotOffsetX, y - rotOffsetY,
                     out float ax, out float ay);
                 bool mine = n.Kind == Play.NoteKind.WideMine;
                 var art = mine

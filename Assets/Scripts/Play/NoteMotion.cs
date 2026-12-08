@@ -153,6 +153,20 @@ namespace InfinityCreating.Play
           /// <summary>fieldrotind0..6: per-lane extra clockwise degrees on top of fieldrot.</summary>
           internal readonly double[] laneFieldRotation = new double[NoteMotion.LaneCount];
 
+        // -------------------------------------------------------------- wide bumper channels (ind7..9)
+        // Slots 7..9 of the ind families are not lanes: they are the wide-bumper channels, one per
+        // shape (7 = 3-wide left, 8 = 3-wide right, 9 = 4-wide). The values are pure deltas on top
+        // of what a bar's anchor lane already contributes, because the global xoffset / yoffset /
+        // notealp reach the bar through that lane and folding them in again would double-count them.
+        // See docs/VSC-WIDE-BUMPER.md.
+        /// <summary>Index 0/1/2 = slot 7/8/9 = 3-wide left / 3-wide right / 4-wide.</summary>
+        internal readonly double[] wideXOffset = new double[WideBumper.ModSlotCount];
+        internal readonly double[] wideYOffset = new double[WideBumper.ModSlotCount];
+        internal readonly double[] wideYOffsetB = new double[WideBumper.ModSlotCount];
+        internal readonly double[] wideScroll = { 1.0, 1.0, 1.0 };
+        internal readonly double[] wideNoteAlpha = { 1.0, 1.0, 1.0 };
+        internal readonly double[] wideFieldRotation = new double[WideBumper.ModSlotCount];
+
         // .vsc timinggroup state. Position 0 is the main timeline; GroupIdAt maps a position to the
         // chart's explicit id, which is what "...groupN" track names use.
         double[] groupSpeed = Array.Empty<double>();
@@ -175,6 +189,13 @@ namespace InfinityCreating.Play
         double[] groupLaneYOffsetB = Array.Empty<double>();
         double[] groupLaneAlpha = Array.Empty<double>();
         double[] groupLaneScroll = Array.Empty<double>();
+        // Wide channels per timing group: index = groupIndex * ModSlotCount + shapeIndex.
+        double[] groupWideXOffset = Array.Empty<double>();
+        double[] groupWideYOffset = Array.Empty<double>();
+        double[] groupWideYOffsetB = Array.Empty<double>();
+        double[] groupWideScroll = Array.Empty<double>();
+        double[] groupWideAlpha = Array.Empty<double>();
+        double[] groupWideFieldRotation = Array.Empty<double>();
         string[] groupLaneXOffsetName = Array.Empty<string>();
         string[] groupLaneYOffsetName = Array.Empty<string>();
         string[] groupLaneXOffsetBName = Array.Empty<string>();
@@ -236,6 +257,64 @@ namespace InfinityCreating.Play
         public double GroupLaneScroll(int groupId, int lane)
             => GroupLaneValue(groupLaneScroll, groupId, lane, 1.0);
 
+        /// <summary>Shape index 0/1/2 for a covered-column mask; -1 when the mask is empty.</summary>
+        static int WideShape(int mask)
+            => mask == 0 ? -1 : WideBumper.ModSlot(mask) - WideBumper.FirstModSlot;
+
+        double GroupWideValue(double[] values, int groupId, int shape, double fallback)
+        {
+            int group = IndexOfGroup(groupId);
+            if (group < 0 || shape < 0) return fallback;
+            int index = group * WideBumper.ModSlotCount + shape;
+            return index < values.Length ? values[index] : fallback;
+        }
+
+        /// <summary>Wide-channel total for a bar shape in a timing group (global + group value).</summary>
+        public double WideX(int mask, int groupId)
+            => WideXValue(mask) + GroupWideValue(groupWideXOffset, groupId, WideShape(mask), 0.0);
+        public double WideY(int mask, int groupId)
+            => WideYValue(mask) + GroupWideValue(groupWideYOffset, groupId, WideShape(mask), 0.0);
+        public double WideYB(int mask, int groupId)
+            => WideYBValue(mask) + GroupWideValue(groupWideYOffsetB, groupId, WideShape(mask), 0.0);
+        public double WideScrollFor(int mask, int groupId)
+            => WideScrollValue(mask) * GroupWideValue(groupWideScroll, groupId, WideShape(mask), 1.0);
+        public double WideAlphaFor(int mask, int groupId)
+            => WideAlphaValue(mask) * GroupWideValue(groupWideAlpha, groupId, WideShape(mask), 1.0);
+        public double WideFieldRotationFor(int mask, int groupId)
+            => WideRotationValue(mask)
+                + GroupWideValue(groupWideFieldRotation, groupId, WideShape(mask), 0.0);
+
+        double WideXValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 0.0 : wideXOffset[shape];
+        }
+        double WideYValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 0.0 : wideYOffset[shape];
+        }
+        double WideYBValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 0.0 : wideYOffsetB[shape];
+        }
+        double WideScrollValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 1.0 : wideScroll[shape];
+        }
+        double WideAlphaValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 1.0 : wideNoteAlpha[shape];
+        }
+        double WideRotationValue(int mask)
+        {
+            int shape = WideShape(mask);
+            return shape < 0 ? 0.0 : wideFieldRotation[shape];
+        }
+
         /// <summary>Copies the chart's group table; a null chart clears it back to the main group.</summary>
         public void SetGroups(VscChart chart)
         {
@@ -287,6 +366,14 @@ namespace InfinityCreating.Play
               if (groupFieldRotation.Length < count) Array.Resize(ref groupFieldRotation, count);
               if (groupScroll.Length < count) Array.Resize(ref groupScroll, count);
             if (groupVelocity.Length < count) Array.Resize(ref groupVelocity, count);
+            int wideSlots = count * WideBumper.ModSlotCount;
+            if (groupWideXOffset.Length < wideSlots) Array.Resize(ref groupWideXOffset, wideSlots);
+            if (groupWideYOffset.Length < wideSlots) Array.Resize(ref groupWideYOffset, wideSlots);
+            if (groupWideYOffsetB.Length < wideSlots) Array.Resize(ref groupWideYOffsetB, wideSlots);
+            if (groupWideScroll.Length < wideSlots) Array.Resize(ref groupWideScroll, wideSlots);
+            if (groupWideAlpha.Length < wideSlots) Array.Resize(ref groupWideAlpha, wideSlots);
+            if (groupWideFieldRotation.Length < wideSlots)
+                Array.Resize(ref groupWideFieldRotation, wideSlots);
 
             int laneSlots = count * NoteMotion.LaneCount;
             if (groupLaneXOffset.Length < laneSlots) Array.Resize(ref groupLaneXOffset, laneSlots);
@@ -314,6 +401,16 @@ namespace InfinityCreating.Play
               groupFieldRotation[index] = 0.0;
               groupScroll[index] = 1.0;
             groupVelocity[index] = 1.0;
+            for (int shape = 0; shape < WideBumper.ModSlotCount; shape++)
+            {
+                int slot = index * WideBumper.ModSlotCount + shape;
+                groupWideXOffset[slot] = 0.0;
+                groupWideYOffset[slot] = 0.0;
+                groupWideYOffsetB[slot] = 0.0;
+                groupWideScroll[slot] = 1.0;
+                groupWideAlpha[slot] = 1.0;
+                groupWideFieldRotation[slot] = 0.0;
+            }
             for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
                 ResetGroupLaneValues(index * NoteMotion.LaneCount + lane);
         }
@@ -345,6 +442,28 @@ namespace InfinityCreating.Play
                   groupFieldRotation[i] = ModRead.At(store, timeline, "fieldrot" + suffix, timeMs, 0.0);
                   groupScroll[i] = ModRead.At(store, timeline, "scrollspeed" + suffix, timeMs, 1.0);
                 groupVelocity[i] = ModRead.At(store, timeline, "velocity" + suffix, timeMs, 1.0);
+                // Wide-channel tracks are deltas, so they read 0/1 when the chart does not use them.
+                for (int shape = 0; shape < WideBumper.ModSlotCount; shape++)
+                {
+                    int slot = i * WideBumper.ModSlotCount + shape;
+                    string wide = (WideBumper.FirstModSlot + shape).ToString(
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    groupWideXOffset[slot] = ModRead.At(store, timeline,
+                            "xoffsetind" + wide + suffix, timeMs, 0.0)
+                        + ModRead.At(store, timeline, "xoffsetindb" + wide + suffix, timeMs, 0.0);
+                    groupWideYOffset[slot] = ModRead.At(store, timeline,
+                        "yoffsetind" + wide + suffix, timeMs, 0.0);
+                    groupWideYOffsetB[slot] = ModRead.At(store, timeline,
+                        "yoffsetindb" + wide + suffix, timeMs, 0.0);
+                    groupWideScroll[slot] = ModRead.At(store, timeline,
+                        "scrollind" + wide + suffix, timeMs, 1.0);
+                    groupWideAlpha[slot] = ModRead.At(store, timeline,
+                        "notealpind" + wide + suffix, timeMs, 1.0);
+                    // No "fieldrotindNgroupM": the lane families do not support it either, so a
+                    // group's rotation is the group-wide "fieldrotgroupN", which a wide bar already
+                    // picks up through FieldRotationFor.
+                    groupWideFieldRotation[slot] = 0.0;
+                }
 
                 for (int lane = 0; lane < NoteMotion.LaneCount; lane++)
                 {
@@ -411,21 +530,42 @@ namespace InfinityCreating.Play
                 + GroupLaneXOffset(groupId, lane) + GroupLaneXOffsetB(groupId, lane),
                 BeatMotion);
 
+        /// <summary>
+        /// X for a wide bar: the anchor lane's x (lane + group offsets) plus the wide channel's
+        /// <c>xoffsetind7</c> / <c>xoffsetindb7</c> delta. <c>XFromValues</c> is additive in the
+        /// offset, so adding the delta afterwards is exact.
+        /// </summary>
+        public double XWide(double distance, int lane, int groupId, int mask)
+            => X(distance, lane, groupId) + WideX(mask, groupId);
+
         /// <summary>GameMaker-space Y before the Unity y-axis mirroring.</summary>
         public double Y(double distance, int lane) => Y(distance, lane, 0);
 
         /// <summary>GameMaker-space Y for a note that belongs to a timinggroup.</summary>
         public double Y(double distance, int lane, int groupId)
+            => YCore(distance, lane, groupId, 0);
+
+        /// <summary>
+        /// Y for a wide bar: same math as <see cref="Y"/> with the wide channel folded in
+        /// (<c>yoffsetind7</c> joins the offset, <c>yoffsetindb7</c> shifts the sampled distance and
+        /// <c>scrollind7</c> multiplies the scroll before wave/boost, exactly like a lane's).
+        /// </summary>
+        public double YWide(double distance, int lane, int groupId, int mask)
+            => YCore(distance, lane, groupId, mask);
+
+        double YCore(double distance, int lane, int groupId, int wideMask)
         {
+            bool wide = wideMask != 0;
             // The B offsets shift the sampled scroll distance before wave and boost.
             distance -= laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
-                + GroupLaneYOffsetB(groupId, lane);
+                + GroupLaneYOffsetB(groupId, lane) + (wide ? WideYB(wideMask, groupId) : 0.0);
             double y = NoteMotion.YFromScroll(
                 distance,
-                laneYOffset[lane] + GroupYOffset(groupId) + GroupLaneYOffset(groupId, lane),
+                laneYOffset[lane] + GroupYOffset(groupId) + GroupLaneYOffset(groupId, lane)
+                    + (wide ? WideY(wideMask, groupId) : 0.0),
                 Driven,
                 BeatsPerSecond,
-                ScrollForLane(lane, groupId),
+                ScrollForLane(lane, groupId) * (wide ? WideScrollFor(wideMask, groupId) : 1.0),
                 Wave);
             return NoteMotion.ApplyBoost(y, distance, LaneBoostTime(lane),
                 LaneBoostDistance(lane), CustomBoost);
@@ -447,6 +587,31 @@ namespace InfinityCreating.Play
                 + laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
                 + GroupLaneYOffsetB(groupId, lane);
         }
+
+        /// <summary>Culling horizon for a wide bar, with the wide channel applied.</summary>
+        public double FutureDistanceWide(int lane, int groupId, int mask)
+        {
+            return NoteMotion.FutureDistance(
+                0.0,
+                laneYOffset[lane] + GroupYOffset(groupId) + GroupLaneYOffset(groupId, lane)
+                    + WideY(mask, groupId),
+                Driven,
+                BeatsPerSecond,
+                ScrollForLane(lane, groupId) * WideScrollFor(mask, groupId),
+                Wave,
+                LaneBoostTime(lane),
+                LaneBoostDistance(lane))
+                + laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
+                + GroupLaneYOffsetB(groupId, lane) + WideYB(mask, groupId);
+        }
+
+        /// <summary>Alpha for a wide bar: the anchor lane's alpha times <c>notealpind7</c>.</summary>
+        public double AlphaWide(int lane, int groupId, int mask)
+            => Alpha(lane, groupId) * WideAlphaFor(mask, groupId);
+
+        /// <summary>fieldrot for a wide bar: the anchor lane's rotation plus its shape's channel.</summary>
+        public double FieldRotationWide(int lane, int groupId, int mask)
+            => FieldRotationFor(lane, groupId) + WideFieldRotationFor(mask, groupId);
     }
 
     /// <summary>
@@ -526,6 +691,15 @@ namespace InfinityCreating.Play
                     s.laneNoteAlpha[lane] = 1.0;
                     s.laneFieldRotation[lane] = 0.0;
                 }
+                for (int shape = 0; shape < WideBumper.ModSlotCount; shape++)
+                {
+                    s.wideXOffset[shape] = 0.0;
+                    s.wideYOffset[shape] = 0.0;
+                    s.wideYOffsetB[shape] = 0.0;
+                    s.wideScroll[shape] = 1.0;
+                    s.wideNoteAlpha[shape] = 1.0;
+                    s.wideFieldRotation[shape] = 0.0;
+                }
                 return s;
             }
 
@@ -570,6 +744,20 @@ namespace InfinityCreating.Play
                       * Val(LaneNoteAlphaTracks[lane], 1.0);
                   s.laneFieldRotation[lane] = Val(LaneFieldRotationTracks[lane], 0.0);
               }
+            // Wide-bumper channels (slots 7..9: 3-wide left / 3-wide right / 4-wide). Read raw: the
+            // global offsets already arrive through the bar's anchor lane, so these stay pure deltas.
+            for (int shape = 0; shape < WideBumper.ModSlotCount; shape++)
+            {
+                string wide = (WideBumper.FirstModSlot + shape).ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+                s.wideXOffset[shape] = Val("xoffsetind" + wide, 0.0)
+                    + Val("xoffsetindb" + wide, 0.0);
+                s.wideYOffset[shape] = Val("yoffsetind" + wide, 0.0);
+                s.wideYOffsetB[shape] = Val("yoffsetindb" + wide, 0.0);
+                s.wideScroll[shape] = Val("scrollind" + wide, 1.0);
+                s.wideNoteAlpha[shape] = Val("notealpind" + wide, 1.0);
+                s.wideFieldRotation[shape] = Val("fieldrotind" + wide, 0.0);
+            }
             return s;
         }
 

@@ -721,7 +721,6 @@ namespace InfinityCreating
             // Wide bumpers are judged on their first covered column but their effects belong on the
             // middle of the bar (Custom Songs Mod lists the anchor-only position as a known bug).
             bool wide = lane >= 4 || hit.Covered != 0;
-            double wideOffset = hit.Covered != 0 ? Play.WideBumper.CenterOffset(hit.Covered) : 0.0;
             float wideHalfWidth = hit.Covered != 0
                 ? (float)(Play.WideBumper.Width(hit.Covered) * 0.5)
                 : 0f;
@@ -730,8 +729,16 @@ namespace InfinityCreating
             // uses, so xoffset / fieldrot (and any future movement gimmick) move effects too.
             float rotationDeg;
             float x, y;
-            if (Play.NoteFieldGeometry.TryJudgeAnchor(noteMotion, lane, hit.GroupId, noteDistance,
-                    wideOffset, out double anchorX, out double anchorY, out float fieldDeg))
+            double anchorX = 0.0, anchorY = 0.0;
+            float fieldDeg = 0f;
+            // Wide bars also follow the wide channel (xoffsetind7 / fieldrotind7 ...), so they take
+            // the wide-aware anchor; everything else keeps the lane anchor.
+            bool anchored = hit.Covered != 0
+                ? Play.NoteFieldGeometry.TryWideJudgeAnchor(noteMotion, hit.Covered, lane,
+                    hit.GroupId, noteDistance, out anchorX, out anchorY, out fieldDeg)
+                : Play.NoteFieldGeometry.TryJudgeAnchor(noteMotion, lane, hit.GroupId, noteDistance,
+                    0.0, out anchorX, out anchorY, out fieldDeg);
+            if (anchored)
             {
                 x = (float)anchorX;
                 y = (float)(180.0 - anchorY);   // emitters take GameMaker-space y

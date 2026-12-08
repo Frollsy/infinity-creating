@@ -126,6 +126,7 @@ namespace InfinityCreating.EditorTools
             CheckMultiHitBatch(sb);
             CheckBumperLaneArbitration(sb);
             CheckWideBumper(sb);
+            CheckWideBumperInd7(sb);
             CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
@@ -1132,6 +1133,188 @@ namespace InfinityCreating.EditorTools
         {
             "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
         };
+
+        /// <summary>
+        /// Slots 7..9 of the ind families are the wide-bumper channels, one per shape (7 = 3-wide
+        /// left, 8 = 3-wide right, 9 = 4-wide). They are pure deltas only wide bars read, so the
+        /// lanes must stay byte-identical and each shape must follow its own slot.
+        /// </summary>
+        static void CheckWideBumperInd7(StringBuilder sb)
+        {
+            int fail = 0;
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            chart.Events.Add(new VscEvent { Ms = 2000, Type = 3, Bpm = 240 });
+            chart.Groups.Add(new VscGroup { Id = 0 });
+            chart.Groups.Add(new VscGroup { Id = 2, Speed = 1.0 });
+
+            const string head = "!obj:obj_custom_gimmick\n";
+            var wide = VsmTimeline.Parse(head
+                + "0,0,linear,-12,-12,xoffsetind7,-1\n"
+                + "0,0,linear,-5,-5,xoffsetindb7,-1\n"
+                + "0,0,linear,9,9,yoffsetind7,-1\n"
+                + "0,0,linear,4,4,yoffsetindb7,-1\n"
+                + "0,0,linear,2,2,scrollind7,-1\n"
+                + "0,0,linear,0.5,0.5,notealpind7,-1\n"
+                + "0,0,linear,30,30,fieldrotind7,-1\n"
+                + "0,0,linear,-30,-30,xoffsetind8,-1\n"
+                + "0,0,linear,-20,-20,xoffsetind9,-1\n"
+                + "0,0,linear,0.25,0.25,notealpind9,-1\n"
+                + "0,0,linear,-45,-45,fieldrotind8,-1\n"
+                + "0,0,linear,20,20,xoffsetind7group2,-1\n"
+                + "0,0,linear,5,5,xoffsetindb7group2,-1\n"
+                + "0,0,linear,3,3,yoffsetind7group2,-1\n"
+                + "0,0,linear,2,2,yoffsetindb7group2,-1\n"
+                + "0,0,linear,1.5,1.5,scrollind7group2,-1\n"
+                + "0,0,linear,0.5,0.5,notealpind7group2,-1\n"
+                + "0,0,linear,10,10,fieldrotgroup2,-1\n"
+                + "0,0,linear,-10,-10,xoffsetind8group2,-1\n"
+                + "0,0,linear,0.5,0.5,notealpind8group2,-1\n"
+                + "0,0,linear,-7,-7,xoffsetind9group2,-1\n"
+                + "0,0,linear,2,2,scrollind9group2,-1\n"
+                + "0,0,linear,7,7,xoffsetind0,-1\n", chart, 120);
+            var control = VsmTimeline.Parse(head
+                + "0,0,linear,7,7,xoffsetind0,-1\n", chart, 120);
+
+            var s = Play.NoteMotionSampler.Sample(wide, 1000, 1, null, chart);
+            var c = Play.NoteMotionSampler.Sample(control, 1000, 1, null, chart);
+            int left = Play.WideBumper.Left3;
+            int right = Play.WideBumper.Right3;
+            int full = Play.WideBumper.Full4;
+
+            bool values = Near((float)s.WideX(left, 0), -17f)     // xoffsetind7 + xoffsetindb7
+                && Near((float)s.WideX(right, 0), -30f)           // its own slot, untouched
+                && Near((float)s.WideX(full, 0), -20f)
+                && Near((float)s.WideY(left, 0), 9f)
+                && Near((float)s.WideYB(left, 0), 4f)
+                && Near((float)s.WideScrollFor(left, 0), 2f)
+                && Near((float)s.WideAlphaFor(left, 0), 0.5f)
+                && Near((float)s.WideFieldRotationFor(left, 0), 30f)
+                && Near((float)s.WideFieldRotationFor(right, 0), -45f)
+                && Near((float)s.WideAlphaFor(full, 0), 0.25f)
+                && Near((float)s.WideY(right, 0), 0f)
+                && Near((float)s.WideScrollFor(full, 0), 1f);
+            if (!values) fail++;
+            sb.AppendLine($"WIDE IND7 values 3l={s.WideX(left, 0)} 3r={s.WideX(right, 0)} "
+                + $"4w={s.WideX(full, 0)} y={s.WideY(left, 0)} yb={s.WideYB(left, 0)} "
+                + $"scroll={s.WideScrollFor(left, 0)} alpha4={s.WideAlphaFor(full, 0)} "
+                + $"rot3r={s.WideFieldRotationFor(right, 0)} -> " + (values ? "ok" : "FAIL"));
+
+            // Group-2 series covers every track on every slot: offsets add, factors multiply.
+            bool groups = Near((float)s.WideX(left, 2), 8f)        // -17 + 20 + 5
+                && Near((float)s.WideY(left, 2), 12f)              // 9 + 3
+                && Near((float)s.WideYB(left, 2), 6f)              // 4 + 2
+                && Near((float)s.WideScrollFor(left, 2), 3f)       // 2 * 1.5
+                && Near((float)s.WideAlphaFor(left, 2), 0.25f)     // 0.5 * 0.5
+                && Near((float)s.WideFieldRotationFor(left, 2), 30f)   // no fieldrotind group series
+                && Near((float)(s.FieldRotationWide(Play.WideBumper.First(left), 2, left)
+                    - s.FieldRotationFor(Play.WideBumper.First(left), 2)), 30f)
+                && Near((float)(s.FieldRotationFor(Play.WideBumper.First(left), 2)
+                    - s.FieldRotationFor(Play.WideBumper.First(left), 0)), 10f)   // fieldrotgroup2
+                && Near((float)s.WideX(right, 2), -40f)            // -30 - 10, no 3l leakage
+                && Near((float)s.WideAlphaFor(right, 2), 0.5f)
+                && Near((float)s.WideX(full, 2), -27f)             // -20 - 7
+                && Near((float)s.WideScrollFor(full, 2), 2f)
+                && Near((float)s.WideX(left, 0), -17f)             // main timeline untouched
+                && Near((float)s.WideX(right, 0), -30f)
+                && Near((float)s.WideX(full, 0), -20f);
+            if (!groups) fail++;
+            sb.AppendLine($"WIDE IND7 group scoping 3l={s.WideX(left, 2)} 3r={s.WideX(right, 2)} "
+                + $"4w={s.WideX(full, 2)} alpha={s.WideAlphaFor(left, 2)} "
+                + $"scroll={s.WideScrollFor(left, 2)} y={s.WideY(left, 2)} "
+                + $"rot={s.WideFieldRotationFor(left, 2)} -> " + (groups ? "ok" : "FAIL"));
+
+            // Every real lane must be identical to the run without the wide tracks.
+            bool lanesUntouched = true;
+            for (int lane = 0; lane < Play.NoteMotion.LaneCount; lane++)
+            {
+                lanesUntouched &= Near((float)s.X(500, lane), (float)c.X(500, lane))
+                    && Near((float)s.Y(500, lane), (float)c.Y(500, lane))
+                    && Near((float)s.Alpha(lane), (float)c.Alpha(lane))
+                    && Near((float)s.FieldRotationFor(lane, 0), (float)c.FieldRotationFor(lane, 0))
+                    && Near((float)s.ScrollForLane(lane), (float)c.ScrollForLane(lane))
+                    && Near((float)s.FutureDistance(lane), (float)c.FutureDistance(lane));
+            }
+            if (!lanesUntouched) fail++;
+            sb.AppendLine("WIDE IND7 lanes untouched=" + lanesUntouched + " -> "
+                + (lanesUntouched ? "ok" : "FAIL"));
+
+            // Each shape reads only its own slot, on its own anchor lane.
+            bool shapes = true;
+            foreach (int mask in new[] { left, right, full })
+            {
+                int anchor = Play.WideBumper.First(mask);
+                double expected = mask == right ? -30.0 : mask == full ? -20.0 : -17.0;
+                shapes &= Near((float)(s.XWide(500, anchor, 0, mask) - s.X(500, anchor, 0)),
+                        (float)expected)
+                    && Near((float)(s.AlphaWide(anchor, 0, mask) / s.Alpha(anchor, 0)),
+                        (float)(mask == full ? 0.25 : mask == left ? 0.5 : 1.0))
+                    && Near((float)(s.FieldRotationWide(anchor, 0, mask)
+                        - s.FieldRotationFor(anchor, 0)),
+                        (float)(mask == left ? 30 : mask == right ? -45 : 0));
+            }
+            if (!shapes) fail++;
+            sb.AppendLine("WIDE IND7 shapes 3l/3r/4=" + shapes + " -> " + (shapes ? "ok" : "FAIL"));
+
+            // Y goes through the same distance/offset/scroll funnel as a lane's ind offsets.
+            const double distance = 500;
+            int laneA = Play.WideBumper.First(left);
+            double expectedY = Play.NoteMotion.ApplyBoost(
+                Play.NoteMotion.YFromScroll(distance - s.WideYB(left, 0), s.WideY(left, 0), s.Driven,
+                    s.BeatsPerSecond, s.ScrollForLane(laneA, 0) * s.WideScrollFor(left, 0), s.Wave),
+                distance - s.WideYB(left, 0), s.LaneBoostTime(laneA), s.LaneBoostDistance(laneA),
+                s.CustomBoost);
+            bool yOk = Near((float)s.YWide(distance, laneA, 0, left), (float)expectedY);
+            if (!yOk) fail++;
+            sb.AppendLine($"WIDE IND7 y funnel wide={s.YWide(distance, laneA, 0, left):F3} "
+                + $"expected={expectedY:F3} lane={s.Y(distance, laneA, 0):F3} -> "
+                + (yOk ? "ok" : "FAIL"));
+
+            // The renderer and the hit effects share one anchor, per shape.
+            bool anchorOk = true;
+            foreach (int mask in new[] { left, right, full })
+            {
+                int anchor = Play.WideBumper.First(mask);
+                Play.NoteFieldRotation.Rotate(
+                    Play.NoteFieldLayout.BaseLaneX(anchor)
+                        + Play.WideBumper.CenterOffset(mask)
+                        + s.XWide(0, anchor, 0, mask),
+                    Play.NoteFieldLayout.PlayfieldY(s.YWide(0, anchor, 0, mask)),
+                    Play.NoteFieldLayout.JudgeLineCenterX,
+                    Play.NoteFieldRotation.PivotYOf(s.JudgementLineY),
+                    s.FieldRotationWide(anchor, 0, mask), out double expectedX,
+                    out double expectedAnchorY);
+                anchorOk &= Play.NoteFieldGeometry.TryWideJudgeAnchor(s, mask, anchor, 0, 0,
+                        out double wideX, out double wideY, out float wideDeg)
+                    && Near((float)wideX, (float)expectedX)
+                    && Near((float)wideY, (float)expectedAnchorY)
+                    && Near(wideDeg, (float)(mask == left ? 30 : mask == right ? -45 : 0));
+            }
+            if (!anchorOk) fail++;
+            sb.AppendLine("WIDE IND7 anchor per shape=" + anchorOk + " -> "
+                + (anchorOk ? "ok" : "FAIL"));
+
+            // Parsing plumbing: slots 7..9 have to look like lane families to ModDefaults / suffixes.
+            bool plumbing = Play.ModDefaults.TryGet("xoffsetind7", out double def7) && def7 == 0.0
+                && Play.ModDefaults.TryGet("scrollind8", out double def8) && def8 == 1.0
+                && Play.ModDefaults.TryGet("notealpind9", out double def9) && def9 == 1.0
+                && GroupModSuffix.TrySplitLaneBase("xoffsetind8", out _, out int slot8) && slot8 == 8
+                && GroupModSuffix.TrySplit("xoffsetind9group3", out string baseName, out int group)
+                && baseName == "xoffsetind9" && group == 3
+                && GroupModSuffix.IsSupportedBase("notealpind7")
+                && GroupModSuffix.IsSupportedBase("fieldrotind8") == false
+                && Play.ModDefaults.TryGet("fieldrotind8", out double defRot) && defRot == 0.0
+                && GroupModSuffix.IsSupportedBase("yoffsetindb9")
+                && GroupModSuffix.IsSupportedBase("scrollind7")
+                && Play.WideBumper.ModSlot(Play.WideBumper.Left3) == 7
+                && Play.WideBumper.ModSlot(Play.WideBumper.Right3) == 8
+                && Play.WideBumper.ModSlot(Play.WideBumper.Full4) == 9;
+            if (!plumbing) fail++;
+            sb.AppendLine("WIDE IND7 plumbing defaults/suffix/slots=" + plumbing + " -> "
+                + (plumbing ? "ok" : "FAIL"));
+
+            sb.AppendLine("wide ind7 checks failed=" + fail);
+        }
 
         /// <summary>
         /// Custom Songs Mod wide bumpers (.vsc types 9..12): a bar spanning 3 or 4 key columns that

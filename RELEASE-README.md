@@ -19,6 +19,10 @@ Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（�
 - **宽 Bumper（Custom Songs Mod）**：`.vsc` / `.icc` 新增 type `9` / `10`（3 宽 / 4 宽，普通）、
   `11` / `12`（同形状的 strict）与 `13` / `14`（同形状的地雷）。命中判「任意一个覆盖列被按下」，
   一根条在一次按下里只会被判一次；地雷完全按原版 mine 的躲雷规则判（见下面「宽 Bumper」一节）。
+- **宽条专用的 gmk 通道 `ind7` / `ind8` / `ind9`**（IC 扩展）：按形状分开的逐条轨道（3 宽左 / 3 宽右 / 4 宽），
+  支持 `xoffsetindN`、`xoffsetindbN`、`yoffsetindN`、`yoffsetindbN`、`scrollindN`、`notealpindN`、`fieldrotindN`
+  以及 `...groupM` 组级形式（`fieldrotindN` 只有全局形式，组级旋转用 `fieldrotgroupN`）。
+  这些值只作用于对应形状的宽条，普通 note 与 bumper 完全不受影响。
 - **`fx_posterize` 移到 `fx_glow` 之后**：色阶不再被发光冲掉，因此它现在作用于整帧（含 HUD），
   与之前几版的行为不同。
 - **斜切（`slash_anycol` / `lr_slash`）恢复应有宽度**：合成到 RenderTexture 之后，反相材质的混合把
@@ -122,6 +126,9 @@ timinggroup(id=2, noinoput, speed=-0.75){
 那段时间内覆盖列都没被按住则判 A.CRITICAL；判定发生在它自己的时间 +35 ms，autoplay 自动躲开。
 一次按键只判一个 note：宽条之间、以及宽条与原版 bumper / 普通 note 之间都按「谁的时间更早」归属，
 不会一次按键连判两根（3 宽左/右本来就共享中间两列，bumper 轨道又与相邻两列按键共用输入）。
+宽条还有自己的 gmk 通道，一个形状一条：`ind7`（3 宽左）、`ind8`（3 宽右）、`ind9`（4 宽），
+每条都支持 `xoffsetindN` / `xoffsetindbN` / `yoffsetindN` / `yoffsetindbN` / `scrollindN` / `notealpindN` /
+`fieldrotindN`（前六个可加 `group<id>` 后缀），只作用于对应形状的宽条，普通 note 和 bumper 完全不受影响。
 火花、钻石尘与判定框落在宽条正中，判定框宽度按覆盖列数放大。素材沿用原 mod 的资产名
 （`sp_note_bumper_3l/3r/4`、strict 用 `sp_note_bumper_timing_normal_3sl/3sr/4`），放在 `Content/Play/` 即可；
 地雷用 `sp_note_bumper_3b/4b`（也接受 `sp_note_bumper_mine_normal_3b/4b` 这套命名）；
@@ -136,6 +143,7 @@ timinggroup(id=2, noinoput, speed=-0.75){
 | --- | --- |
 | 滚动与音符 | `scrollspeed`、`velocity`、`scrollind0..6`、`wave`、`driven`、`freeze`、`drawuntil`、`beat`、`noterot`、`fieldrot`（IC 扩展：整个音符层绕判定线中点旋转，正值顺时针）、`notealp`、`notealpind0..6` |
 | 全局与逐轨偏移 | `xoffset`、`yoffset`、`xoffsetb`、`yoffsetb`、`xoffsetind0..6`、`yoffsetind0..6`、`xoffsetindb0..6`、`yoffsetindb0..6`、`fieldrotind0..6`（IC 扩展：逐轨旋转增量） |
+| 宽条专用（IC 扩展） | 槽位 `7/8/9` = 3 宽左 / 3 宽右 / 4 宽，各有 `xoffsetindN`、`xoffsetindbN`、`yoffsetindN`、`yoffsetindbN`、`scrollindN`、`notealpindN`、`fieldrotindN`，只作用于对应形状的宽 bumper，可加 `group<id>` 后缀 |
 | Boost | `boost_time`、`boost_distance`、`boost_timeind0..6`、`boost_distanceind0..6` |
 | 轨道、HUD 与播放 | `bgalph`、`holdoverlayalpha`、`uialpha`、`hide_combo`、`jumpto_beat`、`jumpto_s`、`playspeed` |
 | Proxy 平移、缩放与旋转 | `pra`、`prx`、`prxb`、`prxc`、`prxd`、`pry`、`pryb`、`pryc`、`pryd`、`przm`、`przmb`、`przmc`、`przx`、`przy`、`prrx`、`prry`、`prrz`、`prrzb`、`prsx`、`prsy`、`rotdir` |

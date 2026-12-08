@@ -141,5 +141,20 @@ namespace InfinityCreating.Play
         /// </summary>
         public static string MineArtSuffix(int mask)
             => Count(mask) >= Columns ? "4b" : "3b";
+
+        /// <summary>First <c>ind</c> slot reserved for wide bars (7 = 3-wide left).</summary>
+        public const int FirstModSlot = 7;
+
+        /// <summary>
+        /// The wide-only <c>ind</c> slot of a bar's shape: <c>7</c> = 3-wide left, <c>8</c> = 3-wide
+        /// right, <c>9</c> = 4-wide. Mines follow the shape of their mask.
+        /// </summary>
+        public static int ModSlot(int mask)
+            => Count(mask) >= Columns ? FirstModSlot + 2
+                : First(mask) >= 1 ? FirstModSlot + 1
+                : FirstModSlot;
+
+        /// <summary>Number of wide slots (3): 3-wide left, 3-wide right, 4-wide.</summary>
+        public const int ModSlotCount = 3;
     }
 }
