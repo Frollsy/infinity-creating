@@ -128,6 +128,7 @@ namespace InfinityCreating.EditorTools
             CheckWideBumper(sb);
             CheckWideBumperInd7(sb);
             CheckProxyDepth(sb);
+            CheckCameraGimmick(sb);
             CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
@@ -1134,6 +1135,87 @@ namespace InfinityCreating.EditorTools
         {
             "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
         };
+
+        /// <summary>
+        /// IC extension: the cam* tracks place the gameplay layer in 3D in front of a perspective
+        /// camera whose field of view keeps the z=0 plane 1:1. Identity has to stay identity.
+        /// </summary>
+        static void CheckCameraGimmick(StringBuilder sb)
+        {
+            int fail = 0;
+            double fov = Play.CameraGimmick.FieldOfView();
+            bool projection = Math.Abs(fov - 14.25) < 0.01
+                && Near((float)Play.CameraGimmick.VisibleHeight(fov, Play.CameraGimmick.DefaultDistance),
+                    180f)
+                && Near((float)Play.CameraGimmick.FieldOfView(0.0), (float)fov);   // bad input fallback
+            if (!projection) fail++;
+            sb.AppendLine($"CAMERA projection fov={fov:F2} height="
+                + $"{Play.CameraGimmick.VisibleHeight(fov, Play.CameraGimmick.DefaultDistance):F2} -> "
+                + (projection ? "ok" : "FAIL"));
+
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            const string head = "!obj:obj_custom_gimmick\n";
+            var idle = VsmTimeline.Parse(head + "0,0,linear,0,0,camx,-1\n", chart, 120);
+            var active = VsmTimeline.Parse(head
+                + "0,0,linear,1,1,cam3d,-1\n"
+                + "0,0,linear,40,40,camx,-1\n"
+                + "0,0,linear,-25,-25,camy,-1\n"
+                + "0,0,linear,120,120,camz,-1\n"
+                + "0,0,linear,20,20,camrotx,-1\n"
+                + "0,0,linear,-15,-15,camroty,-1\n"
+                + "0,0,linear,30,30,camrotz,-1\n"
+                + "0,0,linear,1.5,1.5,camzoom,-1\n"
+                + "0,0,linear,140,140,campivotx,-1\n", chart, 120);
+            var clamped = VsmTimeline.Parse(head
+                + "0,0,linear,1,1,cam3d,-1\n"
+                + "0,0,linear,5000,5000,camx,-1\n"
+                + "0,0,linear,5000,5000,camz,-1\n"
+                + "0,0,linear,200,200,camrotx,-1\n"
+                + "0,0,linear,0,0,camzoom,-1\n", chart, 120);
+
+            var idleState = Play.CameraGimmick.Sample(idle, null, 0);
+            var s = Play.CameraGimmick.Sample(active, null, 0);
+            var c = Play.CameraGimmick.Sample(clamped, null, 0);
+
+            bool defaults = !idleState.Enabled && Play.CameraGimmick.IsIdentity(idleState);
+            bool sampled = s.Enabled && Near((float)s.X, 40f) && Near((float)s.Y, -25f)
+                && Near((float)s.Z, 120f) && Near((float)s.RotX, 20f)
+                && Near((float)s.RotY, -15f) && Near((float)s.RotZ, 30f)
+                && Near((float)s.Zoom, 1.5f) && Near((float)s.PivotX, 140f)
+                && Near((float)s.PivotY, 90f) && !Play.CameraGimmick.IsIdentity(s);
+            bool clamps = Near((float)c.X, 2000f)
+                && Near((float)c.Z, (float)Play.CameraGimmick.MaxDepth)
+                && Near((float)c.RotX, (float)Play.CameraGimmick.MaxTiltDegrees)
+                && Near((float)c.Zoom, (float)Play.CameraGimmick.MinZoom);
+            if (!defaults) fail++;
+            if (!sampled) fail++;
+            if (!clamps) fail++;
+            sb.AppendLine($"CAMERA sample defaults={defaults} values={sampled} clamps={clamps} -> "
+                + (defaults && sampled && clamps ? "ok" : "FAIL"));
+
+            bool helpers = Near((float)Play.CameraGimmick.CullingScale(
+                    Play.CameraState.Identity), 1f)
+                && Near((float)Play.CameraGimmick.CullingScale(new Play.CameraState
+                    {
+                        Zoom = 0.5, PivotX = 160, PivotY = 90,
+                    }), 2f)
+                && Near((float)Play.CameraGimmick.CullingScale(new Play.CameraState
+                    {
+                        Zoom = 1, RotX = 60, PivotX = 160, PivotY = 90,
+                    }), 2f)
+                && Near((float)Play.CameraGimmick.CullingScale(new Play.CameraState
+                    {
+                        Zoom = 0.25, RotX = 75, PivotX = 160, PivotY = 90,
+                    }), 4f)
+                && Near((float)Play.CameraGimmick.UnityOffsetY(10), -10f)
+                && Near((float)Play.CameraGimmick.UnityRotationZ(30), -30f);
+            if (!helpers) fail++;
+            sb.AppendLine("CAMERA helpers culling/unity=" + helpers + " -> "
+                + (helpers ? "ok" : "FAIL"));
+
+            sb.AppendLine("camera checks failed=" + fail);
+        }
 
         /// <summary>
         /// IC extension <c>prz</c>: a depth axis for proxy slices. Depth 0 must be the exact

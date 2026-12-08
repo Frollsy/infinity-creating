@@ -149,6 +149,7 @@ timinggroup(id=2, noinoput, speed=-0.75){
 | Proxy 平移、缩放与旋转 | `pra`、`prx`、`prxb`、`prxc`、`prxd`、`pry`、`pryb`、`pryc`、`pryd`、`przm`、`przmb`、`przmc`、`przx`、`przy`、`prrx`、`prry`、`prrz`、`prrzb`、`prsx`、`prsy`、`rotdir` |
 | Proxy 裁切、透视与反馈 | `prcl`、`prcr`、`prct`、`prcb`、`prtrX`、`prtrY`、`prtrD`、`hom`、`proxyblackbg` |
 | Proxy 深度（IC 扩展） | `prz`：单个 proxy 离合成平面的深度（像素，正 = 推远），合成时按 `D/(D+prz)` 做透视缩放并从远到近绘制；`0` 与旧版完全一致 |
+| 摄像机（IC 扩展） | `cam3d`（开关）、`camx`、`camy`、`camz`、`camrotx`、`camroty`、`camrotz`、`camzoom`、`campivotx`、`campivoty`：把游玩层放进 3D 容器，透视摄像机的 FOV 保证 `z=0` 仍是 1:1；只在 `cam3d` 打开且本帧走 proxy 合成时生效，HUD 与背景层不跟随 |
 | Proxy 波形与蒙版 | `shxa`、`shya`、`shxs`、`shys`、`shxp`、`shyp`、`shcl`、`shcr`、`shct`、`shcb`、`shfl`、`shfr`、`shft`、`shfb` |
 | 内置 MPF 参数 | `prvib`、`spinradius`、`spinradiusx`、`spinradiusz`、`spiny`、`fakezy`、`fakezyb`、`float`、`wiggly` |
 | 主画面滤镜 | `gray`、`barrel`、`barrel2`、`hdistort`、`vdistort`、`fish`、`vig`、`bloom`、`abx`、`aby`、`barrelabx`、`barrelaby`、`glitchamp`、`glitchoffset`、`uhnoise`、`posx`、`posy`、`sina`、`sinp`、`sino`、`cosa`、`cosp`、`coso`、`tana`、`tanp`、`tano`、`twx1..4`、`twy1..4`、`twa1..4`、`twr1..4` |

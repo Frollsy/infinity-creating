@@ -61,6 +61,13 @@ namespace InfinityCreating.View
             if (root != null && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
         }
 
+        /// <summary>
+        /// Multiplier for the viewport rejection thresholds. The <c>cam*</c> tracks can zoom out or
+        /// tilt the field, which makes notes visible beyond the flat-field horizon; Game sets this
+        /// from the camera state so they are not culled early.
+        /// </summary>
+        public float CullingScale { get; set; } = 1f;
+
         Sprite whiteSprite;
         readonly Sprite[] chipSprites = new Sprite[2];    // sp_note_chip_normal_0/1  (blue / pink, 22x7)
         Sprite mineSprite;       // sp_note_chip_mine_normal_0
@@ -198,7 +205,7 @@ namespace InfinityCreating.View
                 sr.sprite = laneOverlaySprite;
                 sr.color = Color.white;
                 sr.sortingOrder = RenderPriority.Track;
-                sr.transform.position = new Vector3(160f, 90f, 0);
+                sr.transform.localPosition = new Vector3(160f, 90f, 0);
                 laneOverlayRenderer = sr;
             }
 
@@ -212,7 +219,7 @@ namespace InfinityCreating.View
                 sr.sprite = holdOverlaySprite;
                 sr.color = Color.white;
                 sr.sortingOrder = RenderPriority.HoldOverlay;
-                sr.transform.position = new Vector3(160.5f, holdOverlaySprite.rect.height * 0.5f, 0);
+                sr.transform.localPosition = new Vector3(160.5f, holdOverlaySprite.rect.height * 0.5f, 0);
                 holdOverlayRenderer = sr;
             }
 
@@ -226,7 +233,7 @@ namespace InfinityCreating.View
                 sr.sprite = whiteSprite;
                 sr.color = line;
                 sr.sortingOrder = RenderPriority.Track;
-                sr.transform.position = new Vector3(x, midY, 0);
+                sr.transform.localPosition = new Vector3(x, midY, 0);
                 sr.transform.localScale = new Vector3(1f, height, 1f);
                 AddLaneFallback(sr, line);
             }
@@ -240,7 +247,7 @@ namespace InfinityCreating.View
                 sr.sprite = whiteSprite;
                 sr.color = new Color(0.14f, 0.14f, 0.14f, 1f);
                 sr.sortingOrder = RenderPriority.Track;
-                sr.transform.position = new Vector3((float)XOf(4 + b), midY, 0);
+                sr.transform.localPosition = new Vector3((float)XOf(4 + b), midY, 0);
                 sr.transform.localScale = new Vector3(1.5f, height, 1f);
                 AddLaneFallback(sr, new Color(0.14f, 0.14f, 0.14f, 1f));
             }
@@ -255,7 +262,7 @@ namespace InfinityCreating.View
                 jlSr.sprite = whiteSprite;
                 jlSr.color = new Color(0.95f, 0.95f, 0.95f, 1f);
                 jlSr.sortingOrder = RenderPriority.HoldOverlay;
-                jl.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
+                jl.transform.localPosition = new Vector3(160.5f, (float)JudgeY, 0);
                 jl.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2), 1f, 1f);
                 judgeLineRenderer = jlSr;
             }
@@ -270,7 +277,7 @@ namespace InfinityCreating.View
             // obj_laneoverlay_Draw_0 draws this after draw_self(), so it must not share
             // the exact same sorting order as the lane overlay.
             drivenLine.sortingOrder = RenderPriority.DrivenLine;
-            drivenLine.transform.position = new Vector3(160.5f, (float)JudgeY, 0);
+            drivenLine.transform.localPosition = new Vector3(160.5f, (float)JudgeY, 0);
             drivenLine.transform.localScale = new Vector3((float)(JudgeLineHalfWidth * 2 - 11), 1f, 1f);
             driven.gameObject.SetActive(false);
         }
@@ -415,6 +422,7 @@ namespace InfinityCreating.View
                     futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane, groupId));
                 }
             double scrollTimeMs = motion.ScrollTimeMs;
+            float cullScale = Mathf.Max(1f, CullingScale);
 
             for (int i = firstVisibleNote; i < notes.Count; i++)
             {
@@ -426,13 +434,13 @@ namespace InfinityCreating.View
                 stablePart = 0;
 
                 double distance = n.Ms - scrollTimeMs;
-                if (distance > futureDistance) break;
+                if (distance > futureDistance * cullScale) break;
                 float y = YOf(distance, n.Lane, n.GroupId, motion);
                 // Position is not a lifetime signal. Negative velocity can legitimately park a
                 // future note below the field before it rises toward the judgement line.
                 // The original pressed-hold drawer has no viewport rejection, so active holds
                 // must not be discarded merely because a mod moved the sampled body off screen.
-                if (n.Kind != Play.NoteKind.Hold && y < -50f) continue;
+                if (n.Kind != Play.NoteKind.Hold && y < -50f * cullScale) continue;
 
                 float x = (float)(XOf(n.Lane) + motion.X(distance, n.Lane, n.GroupId));
                 float noteAlpha = Mathf.Clamp01((float)motion.Alpha(n.Lane, n.GroupId));
@@ -588,13 +596,13 @@ namespace InfinityCreating.View
                 // The wide channel can scroll faster than the lanes, so the bar has its own horizon.
                 if (distance > Math.Max(futureDistance,
                         motion.FutureDistanceWide(Play.WideBumper.First(n.Covered), n.GroupId,
-                            n.Covered))) break;
+                            n.Covered)) * Mathf.Max(1f, CullingScale)) break;
                 if (!judged && distance < -VisualFadeMs) continue;
 
                 int anchor = Play.WideBumper.First(n.Covered);
                 float y = (float)(180.0 - (NoteAlignmentOffset
                     + motion.YWide(distance, anchor, n.GroupId, n.Covered)));
-                if (y < -50f) continue;
+                if (y < -50f * Mathf.Max(1f, CullingScale)) continue;
 
                 float fade = judged || distance >= 0
                     ? 1f
@@ -668,7 +676,7 @@ namespace InfinityCreating.View
                 var n = visualNotes[i];
                 if (n.Ms > motion.DrawUntilMs) break;
                 double distance = n.Ms - scrollTimeMs;
-                if (distance > futureDistance) break;
+                if (distance > futureDistance * Mathf.Max(1f, CullingScale)) break;
 
                 bool hold = n.Kind == Play.NoteKind.Hold && n.End > n.Ms;
                 double tailDistance = hold ? n.End - scrollTimeMs : distance;
@@ -857,7 +865,7 @@ namespace InfinityCreating.View
             if (drivenLine.gameObject.activeSelf != active)
                 drivenLine.gameObject.SetActive(active);
             if (active)
-                drivenLine.transform.position = new Vector3(
+                drivenLine.transform.localPosition = new Vector3(
                     160.5f, (float)(180.0 - motion.JudgementLineY), 0f);
         }
 
@@ -887,7 +895,7 @@ namespace InfinityCreating.View
                 {
                     greenLaneOverlay = new GameObject("Allison Lane Overlay").AddComponent<SpriteRenderer>();
                     greenLaneOverlay.transform.SetParent(root, false);
-                    greenLaneOverlay.transform.position = new Vector3(160f, 90f, 0f);
+                    greenLaneOverlay.transform.localPosition = new Vector3(160f, 90f, 0f);
                     greenLaneOverlay.sortingOrder = RenderPriority.DrivenLine + 1;
                     greenLaneOverlay.sprite = art;
                 }
@@ -945,7 +953,7 @@ namespace InfinityCreating.View
             sr.sprite = whiteSprite;
             sr.color = color;
             // callers pass the already field-rotated anchor (NoteFieldGeometry / RotateAnchor)
-            sr.transform.position = new Vector3(x, y, NextStableDepth());
+            sr.transform.localPosition = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(w, h, 1f);
             sr.transform.localRotation = Quaternion.Euler(0, 0,
                 rotationDeg + Play.NoteFieldRotation.SpriteAngle(fieldRotationActive));
@@ -960,7 +968,7 @@ namespace InfinityCreating.View
             if (sr == null) return null;
             sr.sprite = sp;
             sr.color = tint ?? Color.white;
-            sr.transform.position = new Vector3(x, y, NextStableDepth());
+            sr.transform.localPosition = new Vector3(x, y, NextStableDepth());
             sr.transform.localScale = new Vector3(scaleX, scaleY, 1f);
             sr.transform.localRotation = Quaternion.Euler(0, 0,
                 rotationDeg + Play.NoteFieldRotation.SpriteAngle(fieldRotationActive));
