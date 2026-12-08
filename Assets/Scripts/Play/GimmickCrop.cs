@@ -91,6 +91,12 @@ namespace InfinityCreating.Play
         /// <summary>Offset from the playfield centre (160, 82) in the 320x180 space.</summary>
         public float OffsetX;
         public float OffsetY;
+        /// <summary>
+        /// IC extension (<c>prz</c>): distance from the composite plane in the 320x180 space.
+        /// Positive pushes the slice away from the viewer (smaller), negative pulls it closer.
+        /// 0 keeps the slice coplanar, i.e. exactly the pre-extension rendering.
+        /// </summary>
+        public float Depth;
         public float ScaleX;
         public float ScaleY;
         public float RotationDeg;

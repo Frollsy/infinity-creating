@@ -127,6 +127,7 @@ namespace InfinityCreating.EditorTools
             CheckBumperLaneArbitration(sb);
             CheckWideBumper(sb);
             CheckWideBumperInd7(sb);
+            CheckProxyDepth(sb);
             CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
@@ -1133,6 +1134,62 @@ namespace InfinityCreating.EditorTools
         {
             "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
         };
+
+        /// <summary>
+        /// IC extension <c>prz</c>: a depth axis for proxy slices. Depth 0 must be the exact
+        /// identity (scale 1, reference draw order), otherwise proxy charts would drift.
+        /// </summary>
+        static void CheckProxyDepth(StringBuilder sb)
+        {
+            int fail = 0;
+            bool scale = Near((float)Play.ProxyStage.DepthScale(0.0), 1f)
+                && Near((float)Play.ProxyStage.DepthScale(Play.ProxyStage.MaxDepth), 2f / 3f)
+                && Near((float)Play.ProxyStage.DepthScale(Play.ProxyStage.MinDepth), 4f / 3f)
+                && Near((float)Play.ProxyStage.DepthScale(1e9), 2f / 3f)     // clamped
+                && Near((float)Play.ProxyStage.DepthScale(double.NaN), 1f)   // NaN = identity
+                && Play.ProxyStage.ClampDepth(double.PositiveInfinity) == 0.0;
+            if (!scale) fail++;
+            sb.AppendLine($"PROXY DEPTH scale 0={Play.ProxyStage.DepthScale(0):F3} "
+                + $"far={Play.ProxyStage.DepthScale(Play.ProxyStage.MaxDepth):F3} "
+                + $"near={Play.ProxyStage.DepthScale(Play.ProxyStage.MinDepth):F3} -> "
+                + (scale ? "ok" : "FAIL"));
+
+            var mixed = Play.ProxyStage.DepthOrder(new[] { 0f, 100f, -50f }, 3);
+            var flat = Play.ProxyStage.DepthOrder(new[] { 0f, 0f, 0f }, 3);
+            bool order = mixed.Length == 3 && mixed[0] == 1 && mixed[1] == 0 && mixed[2] == 2
+                && flat.Length == 3 && flat[0] == 2 && flat[1] == 1 && flat[2] == 0
+                && !Play.ProxyStage.AnyDepth(new[] { 0f, 0f, 0f }, 3)
+                && Play.ProxyStage.AnyDepth(new[] { 0f, 1f, 0f }, 3);
+            if (!order) fail++;
+            sb.AppendLine($"PROXY DEPTH order far-first={string.Join(",", mixed)} "
+                + $"flat={string.Join(",", flat)} -> " + (order ? "ok" : "FAIL"));
+
+            // The sampler has to carry "prz" and default to 0 for charts that never write it.
+            var chart = new VscChart();
+            chart.Events.Add(new VscEvent { Ms = 0, Type = 3, Bpm = 120 });
+            const string head = "!obj:obj_custom_gimmick\n!proxies:2\n";
+            var withDepth = VsmTimeline.Parse(head
+                + "0,0,linear,1,1,pra,0\n"
+                + "0,0,linear,1,1,pra,1\n"
+                + "0,0,linear,0,180,prz,1\n", chart, 120);
+            var withoutDepth = VsmTimeline.Parse(head
+                + "0,0,linear,1,1,pra,0\n"
+                + "0,0,linear,1,1,pra,1\n", chart, 120);
+
+            var a = Play.GimmickProxySampler.Sample(withDepth, 0, true);
+            var b = Play.GimmickProxySampler.Sample(withoutDepth, 0, true);
+            bool sampled = a.Count == 2 && b.Count == 2
+                && Near(a[0].Transform.Depth, 0f)
+                && Near(a[1].Transform.Depth, 180f)
+                && Near(b[0].Transform.Depth, 0f) && Near(b[1].Transform.Depth, 0f)
+                && Play.ProxyStage.AnyDepth(new[] { b[0].Transform.Depth, b[1].Transform.Depth }, 2)
+                    == false;
+            if (!sampled) fail++;
+            sb.AppendLine($"PROXY DEPTH sampler pr z={a[1].Transform.Depth} "
+                + $"default={b[1].Transform.Depth} -> " + (sampled ? "ok" : "FAIL"));
+
+            sb.AppendLine("proxy depth checks failed=" + fail);
+        }
 
         /// <summary>
         /// Slots 7..9 of the ind families are the wide-bumper channels, one per shape (7 = 3-wide

@@ -57,12 +57,14 @@ namespace InfinityCreating.Play
                 double y = M("pry") + M("pryb") + M("pryc") + M("pryd");
                 double angle = (M("prrz") + M("prrzb")) * rotationDirection;
                 double alpha = M("pra");
+                double depth = ProxyStage.ClampDepth(M("prz"));
                 var crop = GimmickCrop.FromMods(M("prcl"), M("prcr"), M("shxa"),
                     M("prct"), M("prcb"));
                 var transform = new GimmickTransform
                 {
                     OffsetX = (float)x,
                     OffsetY = (float)y,
+                    Depth = (float)depth,
                     ScaleX = (float)sx,
                     ScaleY = (float)sy,
                     RotationDeg = (float)angle,
@@ -88,7 +90,7 @@ namespace InfinityCreating.Play
                     FeatherLeft = (float)M("shfl"),
                     FeatherRight = (float)M("shfr"),
                 };
-                bool finite = Finite(x) && Finite(y) && Finite(sx) && Finite(sy)
+                bool finite = Finite(x) && Finite(y) && Finite(depth) && Finite(sx) && Finite(sy)
                     && Finite(angle) && Finite(alpha) && Finite(crop.Left) && Finite(crop.Right)
                     && Finite(crop.Top) && Finite(crop.Bottom);
                 var snapshot = result[proxy] ??= new GimmickProxySnapshot();
@@ -129,6 +131,7 @@ namespace InfinityCreating.Play
                 case "przmc":
                 case "przx":
                 case "przy":
+                case "prz":
                 case "prct":
                 case "prcl":
                 case "prcr":

@@ -343,17 +343,50 @@ namespace InfinityCreating.View
 
             DrawHomFeedback(scale, originX);
 
-            // Current proxies are drawn after their history. Iterating from the highest index
-            // down to zero preserves the original rule that proxy 0 is drawn last and stays on top.
-            for (int i = proxyCount - 1; i >= 0; i--)
-            {
-                var proxy = proxyBuffer[i];
-                if (proxy == null || !proxy.Renderable || proxy.Transform.Alpha <= 0f)
-                    continue;
-                DrawProxy(proxy, scale, originX, activeBeat);
-            }
+            // Current proxies are drawn after their history. Without any "prz" depth this is the
+            // original rule (highest index first, proxy 0 last and on top); with depth, slices are
+            // drawn far to near so a nearer slice covers a farther one.
+            DrawProxySet(proxyBuffer, proxyCount, scale, originX, activeBeat, default, 1f);
             GUI.color = Color.white;
             GUI.matrix = Matrix4x4.identity;
+        }
+
+        float[] depthScratch = new float[64];
+        int[] orderScratch = new int[64];
+
+        /// <summary>
+        /// Draws one proxy list in depth order. Coplanar lists keep the reference order exactly, so
+        /// charts without <c>prz</c> are byte-identical to the pre-extension build.
+        /// </summary>
+        void DrawProxySet(GimmickProxySnapshot[] set, int count, float scale, float originX,
+            float waveBeat, Matrix4x4 outerMatrix, float alphaScale)
+        {
+            if (set == null || count <= 0) return;
+            if (depthScratch.Length < count)
+            {
+                depthScratch = new float[count];
+                orderScratch = new int[count];
+            }
+            for (int i = 0; i < count; i++)
+                depthScratch[i] = set[i] != null ? set[i].Transform.Depth : 0f;
+
+            if (!Play.ProxyStage.AnyDepth(depthScratch, count))
+            {
+                for (int i = count - 1; i >= 0; i--)
+                    DrawOne(set[i], scale, originX, waveBeat, outerMatrix, alphaScale);
+                return;
+            }
+
+            var order = Play.ProxyStage.DepthOrder(depthScratch, count);
+            for (int i = 0; i < order.Length; i++)
+                DrawOne(set[order[i]], scale, originX, waveBeat, outerMatrix, alphaScale);
+        }
+
+        void DrawOne(GimmickProxySnapshot proxy, float scale, float originX, float waveBeat,
+            Matrix4x4 outerMatrix, float alphaScale)
+        {
+            if (proxy == null || !proxy.Renderable || proxy.Transform.Alpha <= 0f) return;
+            DrawProxy(proxy, scale, originX, waveBeat, outerMatrix, alphaScale);
         }
 
         void DrawFinalComposition()
@@ -565,14 +598,8 @@ namespace InfinityCreating.View
                 var feedbackMatrix = center * rotation * feedbackScale * uncenter;
                 float alpha = Composition.FeedbackAlpha
                     * (float)Math.Pow(Composition.Hom, sample + 1);
-                for (int i = snapshotCount - 1; i >= 0; i--)
-                {
-                    var proxy = snapshot[i];
-                    if (proxy == null || !proxy.Renderable || proxy.Transform.Alpha <= 0f)
-                        continue;
-                    DrawProxy(proxy, scale, originX,
-                        (float)activeTimeline.BeatAtTime(sampleTime), feedbackMatrix, alpha);
-                }
+                DrawProxySet(snapshot, snapshotCount, scale, originX,
+                    (float)activeTimeline.BeatAtTime(sampleTime), feedbackMatrix, alpha);
             }
         }
 
@@ -606,11 +633,27 @@ namespace InfinityCreating.View
 
             var screen = Matrix4x4.Translate(new Vector3(originX, 0f, 0f))
                 * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            Matrix4x4 stage = DepthMatrix(transform.Depth);
             var oldMatrix = GUI.matrix;
-            GUI.matrix = screen * baseMatrix * ComposeAffineMatrix(transform);
+            GUI.matrix = screen * baseMatrix * stage * ComposeAffineMatrix(transform);
             DrawLogicalRegion(destinationLeft, crop.Top, crop.AbsWidth, crop.Height,
                 tint, uv, transform, proxy.Mask, waveBeat);
             GUI.matrix = oldMatrix;
+        }
+
+        /// <summary>
+        /// IC extension: the composite-plane projection for one slice. Depth 0 is exactly identity,
+        /// so coplanar charts keep their previous matrices bit for bit.
+        /// </summary>
+        static Matrix4x4 DepthMatrix(float depth)
+        {
+            if (depth == 0f) return Matrix4x4.identity;
+            float factor = (float)Play.ProxyStage.DepthScale(depth);
+            var center = new Vector3((float)Play.ProxyStage.CenterX,
+                (float)Play.ProxyStage.CenterY, 0f);
+            return Matrix4x4.Translate(center)
+                * Matrix4x4.Scale(new Vector3(factor, factor, 1f))
+                * Matrix4x4.Translate(-center);
         }
 
         void DrawProjectedProxy(GimmickProxySnapshot proxy, in GimmickTransform transform,
@@ -620,8 +663,9 @@ namespace InfinityCreating.View
             if (maskMaterial == null) return;
             var drawRect = new Rect(destinationLeft, proxy.Crop.Top,
                 proxy.Crop.AbsWidth, proxy.Crop.Height);
+            Matrix4x4 stage = DepthMatrix(transform.Depth);
             var localToScreen = Matrix4x4.Translate(new Vector3(originX, 0f, 0f))
-                * outerMatrix * ComposeAffineMatrix(transform);
+                * outerMatrix * stage * ComposeAffineMatrix(transform);
             Rect? horizonBounds = null;
             if (transform.TrapezoidUsesAngles)
             {
