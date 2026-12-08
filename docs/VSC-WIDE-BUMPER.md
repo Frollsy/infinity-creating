@@ -1,5 +1,7 @@
 # 宽 Bumper（3 宽 / 4 宽）
 
+> 谱面侧的纯格式说明见 [`VSC-WIDE-BUMPER-SPEC.md`](VSC-WIDE-BUMPER-SPEC.md)；本文讲实现口径、素材与边界。
+>
 > 来源：Custom Songs Mod 的 wide bumper 补丁（`README_WideBumper.md` 与 `codepatches/wide_*.gml`）。
 > 本文只写 IC 的实现口径与边界，不重复那边的改动清单。
 
