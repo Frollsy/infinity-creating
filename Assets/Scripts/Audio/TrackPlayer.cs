@@ -94,6 +94,16 @@ namespace InfinityCreating.Audio
             if (source.isPlaying) source.Pause();
         }
 
+        /// <summary>Starts editor playback on the same DSP timeline as the hit sounds.</summary>
+        public void PlayScheduledFrom(double ms, double startDsp)
+        {
+            if (clip == null) return;
+            source.Stop();
+            int firstSample = (int)Math.Clamp(Math.Round(ms * clip.frequency / 1000.0), 0, clip.samples - 1);
+            source.timeSamples = firstSample;
+            source.PlayScheduled(startDsp + Math.Max(0, -ms) / 1000.0);
+        }
+
         public void UnPause()
         {
             if (clip != null && !source.isPlaying) source.UnPause();

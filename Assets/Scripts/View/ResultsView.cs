@@ -23,6 +23,7 @@ namespace InfinityCreating.View
         public bool FullCombo;
         public double ElapsedMs;
         public string Error;
+        public bool EditorTest;
     }
 
     public enum ResultsAction
@@ -163,11 +164,12 @@ namespace InfinityCreating.View
             var back = P(1420, 892, 380, 66);
             ResultsAction action = ResultsAction.None;
             if (ui.Button(retry, "再试一次  R", false, true, true, 22f)) action = ResultsAction.Retry;
-            if (ui.Button(back, "返回选曲  Esc", false, false, true, 22f)) action = ResultsAction.Back;
+            string backLabel = s.EditorTest ? "返回编辑器" : "返回选曲";
+            if (ui.Button(back, backLabel + "  Esc", false, false, true, 22f)) action = ResultsAction.Back;
 
             ui.Divider(120, 986, 1680);
             ui.Label("R / Space  再试一次", P(120, 1000, 500, 32), 16f, ModernUi.TextDim);
-            ui.Label("Esc  返回选曲", P(1370, 1000, 430, 32), 16f, ModernUi.TextDim,
+            ui.Label("Esc  " + backLabel, P(1370, 1000, 430, 32), 16f, ModernUi.TextDim,
                 false, TextAnchor.MiddleRight);
             return action;
         }

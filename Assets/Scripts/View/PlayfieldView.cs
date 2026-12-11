@@ -61,6 +61,7 @@ namespace InfinityCreating.View
             if (root != null && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
         }
 
+
         Sprite whiteSprite;
         readonly Sprite[] chipSprites = new Sprite[2];    // sp_note_chip_normal_0/1  (blue / pink, 22x7)
         Sprite mineSprite;       // sp_note_chip_mine_normal_0
@@ -198,7 +199,8 @@ namespace InfinityCreating.View
                 sr.sprite = laneOverlaySprite;
                 sr.color = Color.white;
                 sr.sortingOrder = RenderPriority.Track;
-                sr.transform.position = new Vector3(160f, 90f, 0);
+                sr.transform.position = new Vector3((float)(Play.NoteFieldLayout.CanvasWidth * 0.5),
+                    (float)(TopY * 0.5), 0);
                 laneOverlayRenderer = sr;
             }
 
@@ -641,7 +643,7 @@ namespace InfinityCreating.View
         }
 
         /// <summary>Placeholder bar colours sampled from the mod's own 3l / 3r / 4 sprites.</summary>
-        static Color WideBumperColor(int mask, float alpha)
+        internal static Color WideBumperColor(int mask, float alpha)
         {
             Color rgb;
             if (mask == Play.WideBumper.Right3) rgb = new Color(0.824f, 0.773f, 0.012f);   // yellow
@@ -912,10 +914,7 @@ namespace InfinityCreating.View
             var frame = bumperSets[set][index];
             if (frame != null)
             {
-                  // Original sprite origins: normal/timing frames are 107px wide with origin x=53,
-                  // the mine frames are 45px wide with origin x=22.
-                float originX = set == 2 ? 22f : 53f;
-                float offset = frame.rect.width * 0.5f - originX;
+                float offset = BumperSpriteCenterOffset(frame, set);
                 var part = set == 0 ? SkinPart.Bumper : set == 1 ? SkinPart.Timing : SkinPart.BumperMine;
                 DrawSkinned(part, index, frame, index == 0 ? noteSkins.AllisonMix : 0f,
                     x + offset, y, 1f, 1f, order, tint ?? Color.white, rotationDeg);
@@ -927,8 +926,12 @@ namespace InfinityCreating.View
             DrawQuad(x, y, w, (float)NoteHeight, col, order, rotationDeg);
         }
 
+        // The original origin is 53 in the 107px normal/timing frames and 22 in the 45px mines.
+        internal static float BumperSpriteCenterOffset(Sprite frame, int set)
+            => frame.rect.width * 0.5f - (set == 2 ? 22f : 53f);
+
         /// <summary>Colors sampled from the game's own sp_note_bumper_normal_0/1/2 sprites.</summary>
-        static Color BumperColor(int index)
+        internal static Color BumperColor(int index)
         {
             switch (index)
             {

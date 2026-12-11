@@ -15,6 +15,7 @@ namespace InfinityCreating.App
         Calibration,
         Play,
         Results,
+        ChartEditor,
     }
 
     /// <summary>
@@ -125,7 +126,7 @@ namespace InfinityCreating.App
         bool autoplay;
         public bool Autoplay
         {
-            get => autoplay;
+            get => IsEditorTest ? editorTestAutoplay : autoplay;
             set
             {
                 autoplay = value;
@@ -263,6 +264,38 @@ namespace InfinityCreating.App
         /// <summary>Loads the current song/difficulty and enters Play. Returns false when there is nothing to load.</summary>
         public bool StartPlay() => LoadCurrentChart(preserveOldStateOnFailure: false);
 
+        public bool IsEditorTest => editorTestChart != null;
+        public SongEntry PlayingSong => IsEditorTest ? editorTestSong : CurrentSong;
+        public string PlayingDifficulty => IsEditorTest ? editorTestDifficulty : CurrentDifficulty;
+        SongEntry editorTestSong;
+        string editorTestDifficulty;
+        VscChart editorTestChart;
+        double? editorTestStart;
+        bool editorTestAutoplay;
+
+        public void OpenChartEditor()
+        {
+            editorTestChart = null;
+            editorTestSong = null;
+            LastError = null;
+            State = AppState.ChartEditor;
+            clock.Pause();
+        }
+
+        public bool StartEditorTest(SongEntry song, string difficulty, VscChart chart,
+            double? startMs, bool autoplayTest)
+        {
+            editorTestSong = song;
+            editorTestDifficulty = difficulty;
+            editorTestChart = chart;
+            editorTestStart = startMs;
+            editorTestAutoplay = autoplayTest;
+            if (LoadCurrentChart(preserveOldStateOnFailure: true)) return true;
+            editorTestChart = null;
+            editorTestSong = null;
+            return false;
+        }
+
         /// <summary>
         /// Transactional reload used by pause/results "restart". Nothing is committed until the
         /// chart and play session have both been rebuilt successfully.
@@ -271,7 +304,7 @@ namespace InfinityCreating.App
 
         bool LoadCurrentChart(bool preserveOldStateOnFailure)
         {
-            var song = CurrentSong;
+            var song = IsEditorTest ? editorTestSong : CurrentSong;
             if (song == null || song.Difficulties.Count == 0)
             {
                 LastError = "没有可播放的谱面。";
@@ -282,14 +315,14 @@ namespace InfinityCreating.App
             try
             {
                 diffIndex = Math.Clamp(diffIndex, 0, song.Difficulties.Count - 1);
-                string diff = song.Difficulties[diffIndex];
-                string chartPath = ChartLibrary.DifficultyPath(song, diff);
-                var chart = VscParser.ParseFile(chartPath);
+                string diff = IsEditorTest ? editorTestDifficulty : song.Difficulties[diffIndex];
+                string chartPath = IsEditorTest ? editorTestChart.Path : ChartLibrary.DifficultyPath(song, diff);
+                var chart = IsEditorTest ? editorTestChart : VscParser.ParseFile(chartPath);
                 // Future sidecars (.vsm/.vsp/gmk) must be fully parsed here, before any existing
                 // Chart/Session/clock state is committed. A sidecar failure leaves the old run intact.
 
-                var session = new Play.PlaySession { Autoplay = autoplay };
-                double bpm = ParseBpm(song.BpmDisplay) * 2.0;   // the game starts from bpm_display * 2
+                var session = new Play.PlaySession { Autoplay = IsEditorTest ? editorTestAutoplay : autoplay };
+                double bpm = InitialBpm(song);
                 session.Build(chart, bpm);
                 string vsmPath = Path.ChangeExtension(chartPath, ".vsm");
                 var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
@@ -346,10 +379,22 @@ namespace InfinityCreating.App
                 const double countInSeconds = 1.5;
                 double startSec = Math.Min(firstNoteMs / 1000.0 - 1.5, 0.0) - countInSeconds;
                 ChartStartMs = startSec * 1000.0;
+                if (IsEditorTest && editorTestStart.HasValue)
+                {
+                    ChartStartMs = editorTestStart.Value;
+                    Session.SeekForEditor(ChartStartMs - TimingOffsetMs);
+                }
                 clock.Start(ChartStartMs);
                 // playspeed is scoped to one chart run; a reload must start from normal speed.
                 MusicSpeed = 1.0;
                 clock.SetSpeed(1.0);
+                if (IsEditorTest && editorTestStart.HasValue && MusicControlEnabled &&
+                    Play.PlaySpeedGimmick.TryFindCrossings(Vsm, double.MinValue, GimmickTimeMs,
+                        out double speed, out _) && double.IsFinite(speed))
+                {
+                    MusicSpeed = Play.PlaySpeedGimmick.ClampSpeed(speed);
+                    clock.SetSpeed(MusicSpeed);
+                }
                 ClearMods();
                 LastJudge = -1;
                 LastJudgeAt = 0;
@@ -981,6 +1026,8 @@ namespace InfinityCreating.App
         public int JudgedCount => Session == null
             ? 0
             : Session.Acrit + Session.Crit + Session.Great + Session.Good + Session.Miss;
+
+        public static double InitialBpm(SongEntry song) => ParseBpm(song?.BpmDisplay) * 2.0;
 
         static double ParseBpm(string s)
         {

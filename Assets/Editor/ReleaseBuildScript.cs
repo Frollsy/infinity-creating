@@ -43,6 +43,14 @@ namespace InfinityCreating.EditorTools
                     File.Delete(pdb);
                 File.Delete(Path.Combine(stage, "InfinityCreating_Data", "StreamingAssets", "oracle.tsv"));
 
+                string hitSample = Path.Combine("Content", "Play", "editor-hit.wav");
+                if (File.Exists(hitSample))
+                {
+                    string playContent = Path.Combine(stage, "Content", "Play");
+                    Directory.CreateDirectory(playContent);
+                    File.Copy(hitSample, Path.Combine(playContent, "editor-hit.wav"));
+                }
+
                 string charts = Path.Combine(stage, "Charts");
                 Directory.CreateDirectory(charts);
                 File.WriteAllText(Path.Combine(charts, "README.txt"),

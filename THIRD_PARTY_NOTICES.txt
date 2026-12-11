@@ -1,4 +1,9 @@
-Infinity/Creating 1.0.0 - Third-party notices
+Infinity/Creating - Third-party notices
+
+stray/vivify
+  The optional chart editor hit sample, Content/Play/editor-hit.wav, comes from
+  the supplied stray/vivify skin's hit.mp3 file. The original file contains WAV
+  data and is used unchanged.
 
 Vivid Stasis
   This project reads user-owned custom charts and optionally loads user-supplied,

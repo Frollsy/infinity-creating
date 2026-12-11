@@ -1,0 +1,381 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using InfinityCreating.View;
+using UnityEngine;
+
+namespace InfinityCreating
+{
+    public sealed partial class Game
+    {
+        readonly ChartEditorView chartEditor = new ChartEditorView();
+        static readonly KeyCode[] EditorTestLaneKeys = { KeyCode.D, KeyCode.F, KeyCode.J, KeyCode.K };
+        App.AppState editorReturn;
+        Coroutine editorAudioLoad;
+        Audio.EditorHitSound editorHitSound;
+        double editorStartMs;
+        string lastDraftText;
+        Exception draftFailure;
+        float draftAfter;
+        static string EditorStorage => Path.Combine(GameRoot, SaveDirectoryName, "ChartEditor");
+        static string PortableCharts => Path.Combine(GameRoot, "Charts");
+
+        void OpenNewChart()
+        {
+            preview?.Stop();
+            editorReturn = App.AppState.MainMenu;
+            chartEditor.Open(null, null, null);
+            app.OpenChartEditor();
+        }
+
+        void OpenSelectedChart()
+        {
+            var song = app.CurrentSong;
+            if (song == null || song.Difficulties.Count == 0) return;
+            editorReturn = App.AppState.SongSelect;
+            try
+            {
+                OpenEditorDocument(song, song.Difficulties[app.DiffIndex]);
+                app.OpenChartEditor();
+            }
+            catch (Exception error)
+            {
+                songSelectView.ShowNotice(error.Message);
+            }
+        }
+
+        void OpenEditorDocument(SongEntry song, string difficulty)
+        {
+            var doc = new ChartDocument(ChartLibrary.DifficultyPath(song, difficulty), App.AppController.InitialBpm(song), EditorStorage);
+            StopEditorAudio(true);
+            chartEditor.Open(song, difficulty, doc);
+            lastDraftText = doc.Text;
+            draftFailure = null;
+            editorAudioLoad = StartCoroutine(LoadEditorAudio(song.AudioPath));
+        }
+
+        IEnumerator LoadEditorAudio(string path)
+        {
+            // Keep the download owned by this screen when switching difficulties or entering a test.
+            yield return null;
+            yield return track.Load(path);
+            chartEditor.AudioLength = track.LengthMs;
+            editorAudioLoad = null;
+        }
+
+        void StopEditorAudio(bool unload)
+        {
+            editorHitSound?.Stop();
+            if (editorAudioLoad != null)
+            {
+                StopCoroutine(editorAudioLoad);
+                editorAudioLoad = null;
+            }
+            if (chartEditor.Playing)
+            {
+                chartEditor.Cursor = audioClock.NowMs;
+                chartEditor.Playing = false;
+            }
+            audioClock.Pause();
+            if (unload) track.Unload();
+            else track.Stop();
+        }
+
+        void ToggleEditorAudio()
+        {
+            if (chartEditor.Playing) { StopEditorAudio(false); return; }
+            if (editorAudioLoad != null) { chartEditor.Report("音乐正在加载。"); return; }
+            if (!track.HasClip) { chartEditor.Report("找不到可播放的 OGG 音频。"); return; }
+            if (chartEditor.HitSoundEnabled && editorHitSound.IsLoading)
+            { chartEditor.Report("打击音正在加载。"); return; }
+            if (chartEditor.Cursor >= track.LengthMs) chartEditor.Cursor = 0;
+            if (chartEditor.HitSoundEnabled && !editorHitSound.IsAvailable)
+                chartEditor.Report("打击音文件缺失或无法读取，请检查 Content/Play/editor-hit.wav。");
+            StartEditorAudio(chartEditor.Cursor);
+        }
+
+        void SeekEditor(double ms)
+        {
+            chartEditor.Cursor = ms;
+            if (!chartEditor.Playing) return;
+            if (ms >= track.LengthMs) { StopEditorAudio(false); chartEditor.Cursor = ms; return; }
+            StartEditorAudio(ms);
+        }
+
+        void StartEditorAudio(double ms)
+        {
+            editorHitSound.Stop();
+            AudioSettings.GetDSPBufferSize(out int samplesPerBuffer, out _);
+            double now = AudioSettings.dspTime;
+            double lead = Math.Max(.035, 2.0 * samplesPerBuffer / AudioSettings.outputSampleRate);
+            double start = now + lead;
+            editorStartMs = ms;
+            audioClock.AudioDriven = true;
+            audioClock.SetSpeed(1);
+            track.SetSpeed(1);
+            track.SetVolume(settings.MusicVolume / 100f);
+            track.PlayScheduledFrom(ms, start);
+            audioClock.StartAt(ms, start);
+            chartEditor.Playing = true;
+            QueueEditorHits(now);
+        }
+
+        void QueueEditorHits(double now)
+        {
+            if (chartEditor.HitSoundEnabled)
+                editorHitSound.Update(chartEditor.Document.Chart, audioClock, now,
+                    Math.Max(editorStartMs, chartEditor.Cursor), track.LengthMs, .65f * settings.MusicVolume / 100f);
+            else editorHitSound.Stop();
+        }
+
+        void TickEditor()
+        {
+            if (app.State != App.AppState.ChartEditor) return;
+            if (chartEditor.Playing)
+            {
+                audioClock.Advance(Time.unscaledDeltaTime * 1000.0);
+                chartEditor.Cursor = audioClock.NowMs;
+                if (chartEditor.Cursor >= track.LengthMs)
+                {
+                    StopEditorAudio(false);
+                    chartEditor.Cursor = track.LengthMs;
+                }
+                else QueueEditorHits(AudioSettings.dspTime);
+            }
+            var doc = chartEditor.Document;
+            if (doc == null || doc.Text == lastDraftText || Time.unscaledTime < draftAfter) return;
+            draftAfter = Time.unscaledTime + 1f;
+            TryWriteEditorDraft();
+        }
+
+        bool TryWriteEditorDraft()
+        {
+            var doc = chartEditor.Document;
+            if (doc == null || doc.Text == lastDraftText && draftFailure == null) return true;
+            try
+            {
+                doc.WriteDraft();
+                lastDraftText = doc.Text;
+                draftFailure = null;
+                return true;
+            }
+            catch (Exception error)
+            {
+                draftFailure = error;
+                chartEditor.Report("无法写入草稿：" + error.Message);
+                return false;
+            }
+        }
+
+        void CloseChartEditor()
+        {
+            if (!TryWriteEditorDraft()) return;
+            StopEditorAudio(true);
+            chartEditor.Open(null, null, null);
+            if (editorReturn == App.AppState.SongSelect) OpenSongSelect(false);
+            else app.OpenMainMenu();
+        }
+
+        void SaveEditorChart()
+        {
+            var doc = chartEditor.Document;
+            if (doc == null) return;
+            if (!TryWriteEditorDraft()) return;
+            try
+            {
+                doc.Save();
+                lastDraftText = doc.Text;
+                ChartStatsService.ClearCache();
+                chartEditor.Report("已保存 " + Path.GetFileName(doc.Path));
+            }
+            catch (Exception error) { chartEditor.Report(error.Message); }
+        }
+
+        void TestEditorChart(bool fromCursor, bool auto)
+        {
+            if (!TryWriteEditorDraft()) return;
+            StopEditorAudio(true);
+            var doc = chartEditor.Document;
+            if (!app.StartEditorTest(chartEditor.Song, chartEditor.Difficulty, doc.Chart,
+                    fromCursor ? chartEditor.Cursor : null, auto))
+            {
+                chartEditor.Report(app.LastError);
+                editorAudioLoad = StartCoroutine(LoadEditorAudio(chartEditor.Song.AudioPath));
+            }
+        }
+
+        void ReturnFromEditorTest()
+        {
+            // Cancel any pending gameplay decode before borrowing the audio source again.
+            if (chartAudioLoad != null)
+            {
+                StopCoroutine(chartAudioLoad);
+                chartAudioLoad = null;
+            }
+            track.Unload();
+            audioLoading = false;
+            app.OpenChartEditor();
+            ReactToStateChange();
+            chartEditor.Report("已返回编辑位置");
+            editorAudioLoad = StartCoroutine(LoadEditorAudio(chartEditor.Song.AudioPath));
+        }
+
+        [Serializable]
+        sealed class CreatedSongInfo
+        {
+            public string chart_id, name, formatted_name, artist, bpm_display;
+            public bool is_published = true;
+            public bool has_encore;
+        }
+
+        void CreateEditorSong()
+        {
+            string staging = null;
+            try
+            {
+                string id = chartEditor.SongId.Trim();
+                if (id.Length == 0 || id.Length > 64 || id.Any(c => !(char.IsLetterOrDigit(c) || c == '-' || c == '_')))
+                    throw new IOException("曲目 ID 请用 1–64 个字母、数字、下划线或连字符。");
+                if (string.IsNullOrWhiteSpace(chartEditor.Title))
+                    throw new IOException("请输入曲名。");
+                if (!ChartDocument.TryNumber(chartEditor.FirstBpm, out double bpm) || bpm <= 1 || bpm > 10000)
+                    throw new IOException("初始 BPM 必须大于 1，最多 10000。");
+                string audio = CleanImportPath(chartEditor.MusicPath);
+                if (!File.Exists(audio) || !string.Equals(Path.GetExtension(audio), ".ogg", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请选一个有效的 OGG 文件。");
+                string jacket = CleanImportPath(chartEditor.JacketPath);
+                string ext = Path.GetExtension(jacket).ToLowerInvariant();
+                if (jacket.Length > 0 && (!File.Exists(jacket) || ext != ".png" && ext != ".jpg" && ext != ".jpeg"))
+                    throw new IOException("曲绘请选择 PNG 或 JPG。");
+
+                string destination = Path.Combine(PortableCharts, id);
+                if (Directory.Exists(destination) || app.Songs.Any(s => string.Equals(s.FolderRel, id, StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("曲库里已有这个 ID，请使用另一个 ID。");
+                Directory.CreateDirectory(PortableCharts);
+                // Stage outside Charts so an incomplete import is never picked up by a scan.
+                staging = Path.Combine(GameRoot, ".chart-import-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                string difficulty = ChartEditorView.Difficulties[chartEditor.NewDifficulty];
+                string name = chartEditor.Title.Trim();
+                var info = new CreatedSongInfo
+                {
+                    chart_id = id, name = name, formatted_name = name, artist = chartEditor.Artist.Trim(),
+                    bpm_display = ChartDocument.Number(bpm), has_encore = difficulty == "ENCORE"
+                };
+                File.Copy(audio, Path.Combine(staging, "music.ogg"));
+                if (jacket.Length > 0) File.Copy(jacket, Path.Combine(staging, "jacket" + (ext == ".jpeg" ? ".jpg" : ext)));
+                ChartDocument.WriteAtomic(Path.Combine(staging, "info.json"), JsonUtility.ToJson(info, true));
+                ChartDocument.WriteAtomic(Path.Combine(staging, difficulty + ChartLibrary.ChartExtension), InitialTiming(bpm));
+                Directory.Move(staging, destination);
+                staging = null;
+                OpenEditorDocument(RefreshEditorSong(id), difficulty);
+                chartEditor.Report("曲目已创建");
+            }
+            catch (Exception error) { chartEditor.Report(error.Message); }
+            finally
+            {
+                if (staging != null && Directory.Exists(staging))
+                {
+                    foreach (string file in Directory.GetFiles(staging)) File.Delete(file);
+                    Directory.Delete(staging);
+                }
+            }
+        }
+
+        static string CleanImportPath(string path) => path.Trim().Trim('"');
+
+        static string InitialTiming(double bpm) =>
+            $"0,3,0,b:{ChartDocument.Number(bpm)}|t:0|v:undefined|s:undefined\n";
+
+        SongEntry RefreshEditorSong(string folder)
+        {
+            app.ReloadLibrary(ResolveChartRoots(customSongsRoot));
+            ChartStatsService.ClearCache();
+            return FindSong(folder) ?? throw new IOException("曲库没有找到这首曲目。");
+        }
+
+        void SwitchEditorDifficulty(string difficulty, bool copy)
+        {
+            if (difficulty == chartEditor.Difficulty || !TryWriteEditorDraft()) return;
+            try
+            {
+                var song = chartEditor.Song;
+                if (!song.Difficulties.Contains(difficulty))
+                {
+                    string filename = Path.Combine(song.FolderOfChart(chartEditor.Difficulty), difficulty + ChartLibrary.ChartExtension);
+                    string data = copy ? chartEditor.Document.Text : InitialTiming(chartEditor.Document.Timing.BpmAtTime(0));
+                    using (var file = new FileStream(filename, FileMode.CreateNew, FileAccess.Write))
+                    using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(data);
+                    song = RefreshEditorSong(song.FolderRel);
+                }
+                OpenEditorDocument(song, difficulty);
+            }
+            catch (Exception error) { chartEditor.Report(error.Message); }
+        }
+
+        static string ChooseEditorFile(bool music)
+        {
+#if UNITY_EDITOR
+            return UnityEditor.EditorUtility.OpenFilePanel(music ? "选择音乐" : "选择曲绘", "", music ? "ogg" : "png,jpg,jpeg");
+#elif UNITY_STANDALONE_WIN
+            return EditorFilePicker.Open(music);
+#else
+            return null;
+#endif
+        }
+    }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+    static class EditorFilePicker
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        sealed class OpenFileName
+        {
+            public int Size = Marshal.SizeOf<OpenFileName>();
+            public IntPtr Owner = GetActiveWindow(), Instance = IntPtr.Zero;
+            public string Filter, CustomFilter;
+            public int MaxCustomFilter, FilterIndex = 1;
+            public IntPtr File;
+            public int MaxFile = 32768;
+            public string FileTitle;
+            public int MaxFileTitle;
+            public string InitialDir, Title;
+            public int Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008;
+            public short FileOffset, FileExtension;
+            public string DefaultExt;
+            public IntPtr CustomData, Hook;
+            public string TemplateName;
+            public IntPtr Reserved;
+            public int ReservedValue, FlagsEx;
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetActiveWindow();
+
+        [DllImport("comdlg32.dll", CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetOpenFileName([In, Out] OpenFileName request);
+
+        public static string Open(bool music)
+        {
+            const int capacity = 32768;
+            IntPtr buffer = Marshal.AllocHGlobal(capacity * sizeof(char));
+            try
+            {
+                Marshal.WriteInt16(buffer, 0);
+                var request = new OpenFileName
+                {
+                    Title = music ? "选择音乐" : "选择曲绘",
+                    Filter = music ? "OGG 音乐\0*.ogg\0\0" : "曲绘\0*.png;*.jpg;*.jpeg\0\0",
+                    File = buffer, MaxFile = capacity
+                };
+                return GetOpenFileName(request) ? Marshal.PtrToStringUni(buffer) : null;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+    }
+#endif
+}

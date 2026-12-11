@@ -6,11 +6,12 @@ namespace InfinityCreating.View
     public sealed class MainMenuView
     {
         readonly ModernUi ui = new ModernUi();
-        readonly float[] hoverScale = { 1f, 1f, 1f, 1f };
+        readonly float[] hoverScale = { 1f, 1f, 1f, 1f, 1f };
         int focus;
 
         public void Draw(MenuAtmosphere atmosphere, SongEntry lastPlayed, string difficulty, SkinProvider skin, bool hasLast,
-            string error, Action continueAction, Action songSelectAction, Action settingsAction, Action exitAction)
+            string error, Action continueAction, Action songSelectAction, Action settingsAction,
+            Action editorAction, Action exitAction)
         {
             ui.Begin();
 
@@ -50,14 +51,14 @@ namespace InfinityCreating.View
                     false, TextAnchor.UpperLeft, true);
             }
 
-            string[] labels = { "继续上次游玩", "选择歌曲", "设置", "退出游戏" };
-            bool[] enabled = { hasLast, true, true, true };
+            string[] labels = { "继续上次游玩", "选择歌曲", "设置", "新建谱面", "退出游戏" };
+            bool[] enabled = { hasLast, true, true, true, true };
             if (!enabled[focus]) focus = 1;
             int oldFocus = focus;
-            HandleKeyboard(enabled, continueAction, songSelectAction, settingsAction, exitAction);
+            HandleKeyboard(enabled, continueAction, songSelectAction, settingsAction, editorAction, exitAction);
             for (int i = 0; i < labels.Length; i++)
             {
-                var rect = ui.At(1210, 294 + i * 112, 560, 82);
+                var rect = ui.At(1210, 294 + i * 95, 560, 78);
                 if (rect.Contains(Event.current.mousePosition) &&
                     (Event.current.type == EventType.MouseMove || Event.current.type == EventType.MouseDown))
                     focus = i;
@@ -76,7 +77,7 @@ namespace InfinityCreating.View
                     i == 0, TextAnchor.MiddleCenter);
                 if (GUI.Button(rect, GUIContent.none, GUIStyle.none) && enabled[i])
                 {
-                    Activate(i, enabled, continueAction, songSelectAction, settingsAction, exitAction);
+                    Activate(i, enabled, continueAction, songSelectAction, settingsAction, editorAction, exitAction);
                     Event.current.Use();
                 }
             }
@@ -101,7 +102,7 @@ namespace InfinityCreating.View
         }
 
         void HandleKeyboard(bool[] enabled, Action continueAction, Action songSelectAction,
-            Action settingsAction, Action exitAction)
+            Action settingsAction, Action editorAction, Action exitAction)
         {
             Event ev = Event.current;
             if (ev.type != EventType.KeyDown) return;
@@ -119,13 +120,13 @@ namespace InfinityCreating.View
             }
             if ((ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter) && enabled[focus])
             {
-                Activate(focus, enabled, continueAction, songSelectAction, settingsAction, exitAction);
+                Activate(focus, enabled, continueAction, songSelectAction, settingsAction, editorAction, exitAction);
                 ev.Use();
             }
         }
 
         static void Activate(int index, bool[] enabled, Action continueAction, Action songSelectAction,
-            Action settingsAction, Action exitAction)
+            Action settingsAction, Action editorAction, Action exitAction)
         {
             if (!enabled[index]) return;
             switch (index)
@@ -133,6 +134,7 @@ namespace InfinityCreating.View
                 case 0: continueAction?.Invoke(); break;
                 case 1: songSelectAction?.Invoke(); break;
                 case 2: settingsAction?.Invoke(); break;
+                case 3: editorAction?.Invoke(); break;
                 default: exitAction?.Invoke(); break;
             }
         }

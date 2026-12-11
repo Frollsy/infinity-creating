@@ -41,7 +41,7 @@ namespace InfinityCreating.View
 
         public void Draw(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, int selectedSongIndex, int selectedDifficultyIndex,
             SkinProvider skin, string externalError, Action<int> selectSong, Action<int> selectDifficulty,
-            Action play, Action back, Action settings, Action refreshLibrary)
+            Action play, Action back, Action settings, Action refreshLibrary, Action edit)
         {
             ui.Begin(atmosphere);
             errorMessage = externalError ?? string.Empty;
@@ -118,6 +118,11 @@ namespace InfinityCreating.View
             if (ui.Button(playRect, "开始游玩", focus == FocusZone.Play, true, playEnabled, 27f))
             {
                 play();
+                Event.current.Use();
+            }
+            if (ui.Button(ui.At(1350, 836, 390, 56), "编辑当前难度", false, false, playEnabled, 23f))
+            {
+                edit();
                 Event.current.Use();
             }
             HandleKeyboard(filtered, songs, diff, selectSong, selectDifficulty, play, back, settings, refreshLibrary);

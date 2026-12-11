@@ -106,6 +106,7 @@ namespace InfinityCreating.EditorTools
             }
 
             CheckChartStats(sb);
+            CheckChartEditor(sb);
             CheckGimmickOffset(sb);
             CheckGimmickCrop(sb);
             CheckGimmickProxySampling(sb);
@@ -272,6 +273,61 @@ namespace InfinityCreating.EditorTools
         /// Mines (type 6/7) are dodges: letting go through the note is an A.CRITICAL, holding into it
         /// is a miss (obj_note_rendering_Step_0: last_held &lt; note.ms - timings[0]).
         /// </summary>
+        static void CheckChartEditor(StringBuilder sb)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "ic-editor-check-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string path = Path.Combine(root, "ENCORE.icc");
+                string sidecar = Path.Combine(root, "ENCORE.vsm");
+                const string source = "\uFEFF// source\r\n0,3,0,b:120|t:0|v:keep|s:keep\r\n" +
+                    "250,2,0,1000 // early hold\r\n" +
+                    "timinggroup(id=7,speed=1.4,noinput){ // group\r\n" +
+                    "  density(400,240)\r\n  700,14,0 // fake wide mine\r\n}\r\n" +
+                    "1000,11,3,keep // right wide strict\r\n";
+                ChartDocument.WriteAtomic(path, source);
+                ChartDocument.WriteAtomic(sidecar, "// untouched");
+                var doc = new ChartDocument(path, 240, root);
+                var moved = doc.Chart.Events.Single(e => e.Type == 11);
+                double start = moved.Ms;
+                moved.Ms += 500;
+                doc.ChangeNotes(new[] { moved.SourceLine }, new[] { moved });
+                doc.WriteDraft();
+                var recovered = new ChartDocument(path, 240, root);
+                bool beforeSave = File.ReadAllBytes(path).SequenceEqual(Encoding.UTF8.GetBytes(source)) &&
+                    recovered.Dirty && recovered.Text == doc.Text;
+                doc.Undo();
+                bool undo = doc.Text == source;
+                doc.Redo();
+                doc.PutBpm(0, 150, doc.Chart.Events.First().SourceLine);
+                doc.PutGroup(7, -1.5, null, true);
+                doc.PutDensity(7, 400, 300);
+                doc.Save();
+                var saved = new ChartDocument(path, 240, root);
+                var group = saved.Chart.GroupOrNull(7);
+                var resumed = new Play.PlaySession { Autoplay = true };
+                resumed.Build(saved.Chart, 240);
+                resumed.SeekForEditor(start + 25);
+                for (double t = start + 25; t <= 2000; t++)
+                    resumed.Update(t, new bool[4], new bool[4]);
+                bool ok = beforeSave && undo && !saved.Dirty && saved.Chart.Warnings.Count == 0 &&
+                    saved.Text.StartsWith("\uFEFF// source\r\n", StringComparison.Ordinal) &&
+                    saved.Text.Contains("b:150|t:0|v:keep|s:keep") && saved.Text.Contains("1500,11,3,keep // right wide strict") &&
+                    saved.Chart.Events.Any(e => e.Type == 14 && e.GroupId == 7) &&
+                    group.NoInput && group.Speed == -1.5 && group.DensityAt(500, 150) == 300 &&
+                    File.ReadAllText(sidecar) == "// untouched" && resumed.NoteCount == 1 && resumed.Acrit == 1;
+                sb.AppendLine("CHART EDITOR " + (ok ? "OK" : "FAIL") + " draft/undo/roundtrip/wide/group/suffix");
+            }
+            finally
+            {
+                foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.Delete(file);
+                foreach (string child in Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
+                             .OrderByDescending(path => path.Length)) Directory.Delete(child);
+                Directory.Delete(root);
+            }
+        }
+
         static void CheckMineJudgement(StringBuilder sb)
         {
             int fail = 0;
@@ -1134,6 +1190,7 @@ namespace InfinityCreating.EditorTools
         {
             "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
         };
+
 
         /// <summary>
         /// IC extension <c>prz</c>: a depth axis for proxy slices. Depth 0 must be the exact

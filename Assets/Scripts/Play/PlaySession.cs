@@ -425,6 +425,21 @@ namespace InfinityCreating.Play
             LastJudgeEarly = false;
         }
 
+        /// <summary>Starts a fresh editor test with a score denominator for the playable suffix.</summary>
+        public void SeekForEditor(double startMs)
+        {
+            SeekForDebug(startMs);
+            for (int lane = 0; lane < Lanes.Length; lane++)
+            {
+                var notes = Lanes[lane];
+                next[lane] = FirstPendingIndex(notes, startMs);
+                for (int i = 0; i < next[lane]; i++)
+                    NoteCount -= notes[i].Kind == NoteKind.Hold ? 2 + notes[i].Parts : 1;
+            }
+            nextWide = FirstPendingIndex(WideNotes, startMs);
+            NoteCount -= nextWide;
+        }
+
         /// <summary>Binary search for the first note at or after <paramref name="earliestMs"/>.</summary>
         static int FirstPendingIndex(List<LaneNote> notes, double earliestMs)
         {

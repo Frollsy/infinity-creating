@@ -68,14 +68,19 @@ namespace InfinityCreating.App
             smoothingInitialized = false;
         }
 
-        public void Start(double startMs)
+        public void Start(double startMs) => StartAt(startMs, dspSeconds());
+
+        /// <summary>Starts at the same DSP timestamp used to schedule the backing audio.</summary>
+        public void StartAt(double startMs, double startDsp)
         {
             baseMs = startMs;
             pausedMs = startMs;
-            originDsp = dspSeconds();
+            originDsp = startDsp;
             running = true;
             smoothingInitialized = false;
         }
+
+        public double DspTimeAt(double chartMs) => originDsp + (chartMs - baseMs) / (1000.0 * speed);
 
         public void Pause()
         {
@@ -124,7 +129,9 @@ namespace InfinityCreating.App
                 return;
             }
 
-            double raw = RawAudioMs;
+            double now = dspSeconds();
+            if (now < originDsp) return;
+            double raw = baseMs + (now - originDsp) * 1000.0 * speed;
             if (!smoothingInitialized)
             {
                 smoothingInitialized = true;
@@ -147,6 +154,6 @@ namespace InfinityCreating.App
             pausedMs = smoothedMs;
         }
 
-        double RawAudioMs => baseMs + (dspSeconds() - originDsp) * 1000.0 * speed;
+        double RawAudioMs => baseMs + Math.Max(0.0, dspSeconds() - originDsp) * 1000.0 * speed;
     }
 }

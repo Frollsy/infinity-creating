@@ -10,6 +10,7 @@ namespace InfinityCreating.View
         public string Title;
         public string Difficulty;
         public string Error;
+        public bool EditorTest;
     }
 
     public enum PauseAction
@@ -141,7 +142,7 @@ namespace InfinityCreating.View
                 }
             }
 
-            string[] labels = { "继续", "重来", "退出到选曲" };
+            string[] labels = { "继续", "重来", s.EditorTest ? "返回编辑器" : "退出到选曲" };
             for (int i = 0; i < labels.Length; i++)
             {
                 var rect = P(700, 444 + i * 102, 520, 74);
@@ -162,7 +163,7 @@ namespace InfinityCreating.View
                 ui.Label(s.Error, P(700, 744, 520, 32), 14f, ModernUi.Danger,
                     false, TextAnchor.UpperLeft, true);
             }
-            ui.Label("Space / Esc 继续   R 重来   Q 退出",
+            ui.Label(s.EditorTest ? "Space 继续   R 重来   Esc 返回编辑器" : "Space / Esc 继续   R 重来   Q 退出",
                 P(680, 806, 560, 30), 15f, ModernUi.TextDim, false, TextAnchor.MiddleCenter);
             return PauseAction.None;
         }

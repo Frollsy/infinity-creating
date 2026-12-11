@@ -20,6 +20,7 @@ namespace InfinityCreating
         public double End;     // type 2: hold end time (ms); else 0
         public double Bpm;     // type 3: new BPM; else 0
         public int GroupId;    // 0 = the main timeline, otherwise a timinggroup block
+        public int SourceLine; // 1-based line in the source text
     }
 
     /// <summary>One hold-density tempo point inside a timinggroup.</summary>
@@ -175,6 +176,7 @@ namespace InfinityCreating
                 var ev = new VscEvent
                 {
                     Ms = ms, Type = type, Lane = lane, GroupId = inGroup ? current.Id : 0,
+                    SourceLine = ln + 1,
                 };
 
                 if (type == 2)

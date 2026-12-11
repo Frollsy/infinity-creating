@@ -7,6 +7,8 @@ namespace InfinityCreating.Play
     public static class NoteFieldLayout
     {
         public const int LaneCount = NoteMotion.LaneCount;
+        public const int KeyLaneCount = 4;
+        public const double CanvasWidth = 320.0;
         public const double FieldHeight = 180.0;
         /// <summary>Original cc_Create_0 lane width.</summary>
         public const double LaneWidth = 23.0;
@@ -19,6 +21,9 @@ namespace InfinityCreating.Play
         public const double JudgeY = 36.0;
         /// <summary>Middle of the judgement line, the fieldrot pivot.</summary>
         public const double JudgeLineCenterX = 160.5;
+        /// <summary>The visible 93-pixel strip inside the 320-pixel lane overlay texture.</summary>
+        public const double TrackLeft = 114.0;
+        public const double TrackWidth = 93.0;
 
         /// <summary>
         /// Original cc_Create_0 lane positions: keys 126/149/172/195 and bumpers 137/160/183.
@@ -26,8 +31,8 @@ namespace InfinityCreating.Play
         /// </summary>
         public static double BaseLaneX(int lane)
         {
-            if (lane < 4) return 126 + LaneWidth * lane;
-            return 137 + LaneWidth * (lane - 4);
+            if (lane < KeyLaneCount) return 126 + LaneWidth * lane;
+            return 137 + LaneWidth * (lane - KeyLaneCount);
         }
 
         /// <summary>Mirrors a GameMaker-space Y (downwards) into playfield space (upwards).</summary>

@@ -12,7 +12,7 @@ namespace InfinityCreating
     /// <see cref="App.AppController"/>. Game logic deliberately lives outside this class
     /// (see docs/ARCHITECTURE.md, rule R1).
     /// </summary>
-    public sealed class Game : MonoBehaviour
+    public sealed partial class Game : MonoBehaviour
     {
         [Header("Data")]
         public string customSongsRoot = ChartLibrary.DefaultRoot;
@@ -109,6 +109,7 @@ namespace InfinityCreating
 
         App.AudioClock audioClock;
         Audio.TrackPlayer track;
+        Coroutine chartAudioLoad;
         Audio.PreviewPlayer preview;
         readonly View.CalibrationView calibrationView = new View.CalibrationView();
         readonly Play.CalibrationSession calibration = new Play.CalibrationSession();
@@ -197,6 +198,8 @@ namespace InfinityCreating
             // audio drives the playhead (M1); the clock falls back to frame deltas while a clip loads
             audioClock = new App.AudioClock(() => AudioSettings.dspTime) { AudioDriven = false };
             track = new Audio.TrackPlayer(gameObject);
+            editorHitSound = new Audio.EditorHitSound(gameObject);
+            StartCoroutine(editorHitSound.Load(Path.Combine(ContentRoot, "Play", "editor-hit.wav")));
             preview = new Audio.PreviewPlayer(this);
             calibrationClick = new Audio.CalibrationClick(gameObject);
 
@@ -426,6 +429,7 @@ namespace InfinityCreating
             HandleKeys();
             TickSongPreview();
             TickCalibration();
+            TickEditor();
             long traceInput = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             var session = app.Session;
@@ -445,7 +449,7 @@ namespace InfinityCreating
 
             for (int lane = 0; lane < 4; lane++)
             {
-                var key = laneKeyCodes[lane];
+                var key = app.IsEditorTest ? EditorTestLaneKeys[lane] : laneKeyCodes[lane];
                 laneHeld[lane] = Input.GetKey(key);
                 lanePressed[lane] = Input.GetKeyDown(key);
             }
@@ -791,6 +795,11 @@ namespace InfinityCreating
             switch (app.State)
             {
                 case App.AppState.Play:
+                    if (app.IsEditorTest && Input.GetKeyDown(KeyCode.Escape))
+                    {
+                        ReturnFromEditorTest();
+                        break;
+                    }
                     if (pauseView.IsClosing) break;   // let the close animation finish
                     if (!audioLoading &&
                         (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Escape)))
@@ -827,6 +836,11 @@ namespace InfinityCreating
 
         void QuitToCharts()
         {
+            if (app.IsEditorTest)
+            {
+                ReturnFromEditorTest();
+                return;
+            }
             app.ReturnToSongSelect();
             songSelectView.RequestFocus(false);
             track.Unload();
@@ -1018,6 +1032,7 @@ namespace InfinityCreating
 
         void OnDestroy()
         {
+            editorHitSound?.Dispose();
             menuAtmosphere.Dispose();
             preview?.Stop();
             proxyComposite?.Dispose();
@@ -1071,6 +1086,7 @@ namespace InfinityCreating
 
         void OnApplicationQuit()
         {
+            TryWriteEditorDraft();
             Debug.Log("[Infinity/Creating] application quitting");
         }
 
@@ -1096,13 +1112,17 @@ namespace InfinityCreating
             nativeOverlay?.ResetScriptTriggers();
             textLayer?.SetCatalog(app.Text);
             proxyComposite?.Clear();
-            lastPlayedFolder = song.FolderRel;
-            lastPlayedDifficulty = difficulty;
-            SaveSettings();
+            if (!app.IsEditorTest)
+            {
+                lastPlayedFolder = song.FolderRel;
+                lastPlayedDifficulty = difficulty;
+                SaveSettings();
+            }
             // hold the playhead until the clip is decoded, otherwise the intro would be skipped
             audioLoading = true;
             app.SetPaused(true);
-            StartCoroutine(LoadAudioFor(song, app.Session, app.JacketCatalog));
+            if (chartAudioLoad != null) StopCoroutine(chartAudioLoad);
+            chartAudioLoad = StartCoroutine(LoadAudioFor(song, app.Session, app.JacketCatalog));
         }
 
         void OnPlaybackJumped(double targetMs)
@@ -1169,6 +1189,7 @@ namespace InfinityCreating
 
             if (app.State != App.AppState.Play || !ReferenceEquals(app.Session, expectedSession))
             {
+                chartAudioLoad = null;
                 audioLoading = false;
                 track.Unload();
                 yield break;
@@ -1183,6 +1204,7 @@ namespace InfinityCreating
             driftStep = 0;
             app.SetPaused(false);
             audioLoading = false;
+            chartAudioLoad = null;
 
             if (track.HasClip)
                 Debug.Log($"[Infinity/Creating] audio {song.FolderRel}  {track.LengthMs / 1000.0:F1}s  start={app.NowMs:F0}ms");
@@ -1312,8 +1334,8 @@ namespace InfinityCreating
         {
             string directory = System.IO.Path.GetDirectoryName(Application.dataPath);
             if (string.IsNullOrEmpty(directory)) directory = ".";
-            string chart = app?.CurrentSong != null ? app.CurrentSong.FolderRel : null;
-            string difficulty = app?.CurrentDifficulty;
+            string chart = app?.PlayingSong?.FolderRel;
+            string difficulty = app?.PlayingDifficulty;
             if (string.IsNullOrEmpty(chart)) chart = "chart";
             if (string.IsNullOrEmpty(difficulty)) difficulty = "diff";
             return System.IO.Path.Combine(directory,
@@ -1543,7 +1565,7 @@ namespace InfinityCreating
                     mainMenuView.Draw(menuAtmosphere, last, lastPlayedDifficulty, skin, last != null, app.LastError,
                         () => NavigateMenu(() => OpenSongSelect(false)),
                         () => NavigateMenu(() => OpenSongSelect(true)),
-                        () => NavigateMenu(app.OpenSettings),
+                        () => NavigateMenu(app.OpenSettings), () => NavigateMenu(OpenNewChart),
                         QuitApplication);
                     break;
                 }
@@ -1552,7 +1574,13 @@ namespace InfinityCreating
                     songSelectView.Draw(menuAtmosphere, app.Songs, app.SongIndex, app.DiffIndex, skin, app.LastError,
                         app.SelectSong, app.SelectDifficulty, () => app.StartPlay(),
                         () => NavigateMenu(app.OpenMainMenu, true),
-                        () => NavigateMenu(app.OpenSettings), RefreshLibraryFromDisk);
+                        () => NavigateMenu(app.OpenSettings), RefreshLibraryFromDisk,
+                        () => NavigateMenu(OpenSelectedChart));
+                    break;
+
+                case App.AppState.ChartEditor:
+                    chartEditor.Draw(skin, CloseChartEditor, SaveEditorChart, ToggleEditorAudio,
+                        SeekEditor, TestEditorChart, CreateEditorSong, SwitchEditorDifficulty, ChooseEditorFile);
                     break;
 
                 case App.AppState.Settings:
@@ -1733,18 +1761,18 @@ namespace InfinityCreating
                 FcAcIndicator = settings.FcAcIndicator,
                 JudgementCounter = settings.JudgementCounter,
                 Pacemaker = settings.Pacemaker,
-                EscapeKey = View.HudView.EscapeLabel,
+                EscapeKey = app.IsEditorTest ? "Space" : View.HudView.EscapeLabel,
             };
 
             if (app.Session != null && app.Chart != null)
             {
-                var song = app.CurrentSong;
+                var song = app.PlayingSong;
                 s.Title = song.Title;
-                s.Difficulty = app.CurrentDifficulty;
+                s.Difficulty = app.PlayingDifficulty;
                 s.Folder = song.FolderRel;
                 s.Artist = song.Artist;
-                s.DifficultyBadge = SongEntry.BadgeOf(app.CurrentDifficulty);
-                s.DifficultyNumberFrame = NumberFrameOf(song, app.CurrentDifficulty);
+                s.DifficultyBadge = SongEntry.BadgeOf(app.PlayingDifficulty);
+                s.DifficultyNumberFrame = NumberFrameOf(song, app.PlayingDifficulty);
                 s.Score = app.Session.Score;
                 s.GameScore = app.Session.GameScore;
                 s.MinusScore = app.Session.MinusScore;
@@ -1779,8 +1807,9 @@ namespace InfinityCreating
             {
                 NowMs = app.NowMs,
                 DurationMs = app.DurationMs,
-                Title = app.CurrentSong != null ? app.CurrentSong.Title : string.Empty,
-                Difficulty = app.CurrentDifficulty,
+                Title = app.PlayingSong?.Title ?? string.Empty,
+                Difficulty = app.PlayingDifficulty,
+                EditorTest = app.IsEditorTest,
                 Error = app.LastError,
             };
         }
@@ -1820,14 +1849,15 @@ namespace InfinityCreating
         ResultsState BuildResults()
         {
             var session = app.Session;
-            var song = app.CurrentSong;
+            var song = app.PlayingSong;
             bool allCrit = session != null && session.Miss == 0 && session.Good == 0 &&
                            session.Great == 0 && session.Crit == 0 && session.Acrit == session.NoteCount;
             return new ResultsState
             {
                 Song = song,
                 Title = song != null ? song.Title : string.Empty,
-                Difficulty = app.CurrentDifficulty,
+                Difficulty = app.PlayingDifficulty,
+                EditorTest = app.IsEditorTest,
                 Error = app.LastError,
                 Score = session != null ? session.Score : 0,
                 Accuracy = session != null ? session.Accuracy : 0,
