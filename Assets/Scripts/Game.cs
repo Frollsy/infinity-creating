@@ -56,9 +56,6 @@ namespace InfinityCreating
         App.AppController app;
         App.AppSettings settings = new App.AppSettings();
         PlayfieldView view;
-        /// <summary>Holds the gameplay layers the <c>cam*</c> tracks transform in 3D.</summary>
-        Transform gameplayWorld;
-        bool cameraActive;
         BackgroundParticleView backgroundParticles;
         readonly ParticleGlowView particleGlow = new ParticleGlowView();
         readonly BackgroundZoomView backgroundZoom = new BackgroundZoomView();
@@ -157,17 +154,7 @@ namespace InfinityCreating
             cam.orthographicSize = 90f;                  // 320x180 grid: 1 unit = 1 original pixel
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
-            // The camera sits at the distance the perspective path assumes, so switching to
-            // perspective at rest keeps the z=0 plane exactly 1:1 (Play.CameraGimmick.FieldOfView).
-            cam.transform.position = new Vector3(160f, 90f,
-                -(float)Play.CameraGimmick.DefaultDistance);
-            cam.nearClipPlane = 2f;
-            cam.farClipPlane = 4000f;
-
-            // Everything that belongs to the 3D gameplay layer hangs here; the cam* tracks move
-            // this container, so the HUD, the fixed combo dust and the slash layer stay flat.
-            gameplayWorld = new GameObject("GameplayWorld").transform;
-            gameplayWorld.SetParent(transform, false);
+            cam.transform.position = new Vector3(160f, 90f, -10);
 
             // Auto uses Content when present and falls back to procedural art when it is absent.
             // "-placeholder" forces the public fallback even when Content exists.
@@ -177,9 +164,9 @@ namespace InfinityCreating
             hud.ContentRoot = ContentRoot;
             hudWorld = new HudSpriteView(transform, skin, ContentRoot);
             view = new PlayfieldView();
-            view.Init(gameplayWorld, skin);
-            view.HitBoxes = new HitBoxLayer(gameplayWorld);
-            pressIndicators = new View.PressIndicatorLayer(gameplayWorld, skin);
+            view.Init(transform, skin);
+            view.HitBoxes = new HitBoxLayer(transform);
+            pressIndicators = new View.PressIndicatorLayer(transform, skin);
             var dustFrames = new[] { skin.Dust(0), skin.Dust(1), skin.Dust(2), skin.Dust(3) };
             if (dustFrames[0] == null) dustFrames = ProceduralSkinAssets.DustFrames();
             var sparkFrames = new[]
@@ -188,7 +175,7 @@ namespace InfinityCreating
                 skin.NoteParticle(3), skin.NoteParticle(4),
             };
             if (sparkFrames[0] == null) sparkFrames = ProceduralSkinAssets.SparkFrames();
-            view.HitFx = new HitParticles(gameplayWorld, sparkFrames, dustFrames);
+            view.HitFx = new HitParticles(transform, sparkFrames, dustFrames);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
             plauditeBurstLayer = new GimmickPlauditeBurstLayer(transform, skin);
             gimmickImages = new GimmickImageView(transform, skin);
@@ -501,7 +488,6 @@ namespace InfinityCreating
                 string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase), proxyAllowed, app.NewTrapezoidCalculation);
             long traceProxy = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            ApplyCameraState(proxyActive);
             cam.targetTexture = proxyActive ? proxyComposite.CaptureTexture : null;
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
@@ -726,50 +712,6 @@ namespace InfinityCreating
                 pressIndicators.SetPressed(lane, held, now);
             }
             pressIndicators.Render(now);
-        }
-
-        /// <summary>
-        /// Applies the <c>cam*</c> tracks to the gameplay container. The camera only switches to
-        /// perspective while the chart opts in (<c>cam3d</c>) *and* the frame runs through the proxy
-        /// composite, so a chart that never asks for it keeps the exact orthographic rendering.
-        /// </summary>
-        void ApplyCameraState(bool proxyActive)
-        {
-            if (gameplayWorld == null) return;
-            var state = Play.CameraGimmick.Sample(app.Vsm, app.Mods, app.GimmickTimeMs);
-            bool active = proxyActive && state.Enabled && !Play.CameraGimmick.IsIdentity(state);
-
-            if (!active)
-            {
-                if (!cameraActive) return;
-                cameraActive = false;
-                gameplayWorld.localPosition = Vector3.zero;
-                gameplayWorld.localRotation = Quaternion.identity;
-                gameplayWorld.localScale = Vector3.one;
-                cam.orthographic = true;
-                cam.orthographicSize = 90f;
-                view.CullingScale = 1f;
-                return;
-            }
-
-            cameraActive = true;
-            float zoom = (float)state.Zoom;
-            var pivot = new Vector3((float)state.PivotX, (float)state.PivotY, 0f);
-            var rotation = Quaternion.Euler(
-                (float)state.RotX,
-                (float)Play.CameraGimmick.UnityRotationZ(state.RotY),
-                (float)Play.CameraGimmick.UnityRotationZ(state.RotZ));
-            var offset = new Vector3((float)state.X,
-                (float)Play.CameraGimmick.UnityOffsetY(state.Y), (float)state.Z);
-
-            cam.orthographic = false;
-            cam.fieldOfView = (float)Play.CameraGimmick.FieldOfView();
-            gameplayWorld.localScale = new Vector3(zoom, zoom, zoom);
-            gameplayWorld.localRotation = rotation;
-            // The child coordinates are absolute, so position + R*S*q has to equal
-            // pivot + offset + R*S*(q - pivot).
-            gameplayWorld.localPosition = pivot + offset - rotation * (pivot * zoom);
-            view.CullingScale = (float)Play.CameraGimmick.CullingScale(state);
         }
 
         void EmitHitParticles(in Play.JudgedHit hit, double t)
