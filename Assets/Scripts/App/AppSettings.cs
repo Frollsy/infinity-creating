@@ -53,6 +53,12 @@ namespace InfinityCreating.App
         /// <summary>Unity KeyCode names for the four main lanes. Bumpers remain adjacent-key combinations.</summary>
         public string[] LaneKeys { get; set; } = App.LaneKeyBindings.CreateDefaults();
 
+        /// <summary>
+        /// Extra song folders the player added under Settings → 曲库. Scanned after the portable
+        /// <c>Charts/</c> but before the Steam libraries, so a personal folder wins ties.
+        /// </summary>
+        public string[] ExtraChartFolders { get; set; } = Array.Empty<string>();
+
         public bool Autoplay { get; set; }
         public bool Fullscreen { get; set; }
         public bool VSync { get; set; }
@@ -117,7 +123,31 @@ namespace InfinityCreating.App
             if (ResolutionHeight < 360) ResolutionHeight = 360;
             if (LaneBeamOpacity < 0) LaneBeamOpacity = 0;
             if (LaneBeamOpacity > 100) LaneBeamOpacity = 100;
+            ExtraChartFolders = NormalizeFolders(ExtraChartFolders);
         }
+
+        /// <summary>Trims, drops blanks and duplicates, and caps the list so a save cannot grow forever.</summary>
+        public static string[] NormalizeFolders(string[] folders)
+        {
+            if (folders == null || folders.Length == 0) return Array.Empty<string>();
+            var kept = new System.Collections.Generic.List<string>(folders.Length);
+            for (int i = 0; i < folders.Length && kept.Count < MaxExtraChartFolders; i++)
+            {
+                string folder = App.ChartRoots.Clean(folders[i]);
+                if (folder.Length == 0) continue;
+                bool duplicate = false;
+                for (int k = 0; k < kept.Count; k++)
+                    if (string.Equals(kept[k], folder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                if (!duplicate) kept.Add(folder);
+            }
+            return kept.ToArray();
+        }
+
+        public const int MaxExtraChartFolders = 16;
 
         public AppSettings Clone()
         {
@@ -130,6 +160,7 @@ namespace InfinityCreating.App
                 MusicVolume = MusicVolume,
                 BackgroundParticleDensity = BackgroundParticleDensity,
                 LaneKeys = (string[])LaneKeys.Clone(),
+                ExtraChartFolders = (string[])ExtraChartFolders.Clone(),
                 Autoplay = Autoplay,
                 Fullscreen = Fullscreen,
                 VSync = VSync,

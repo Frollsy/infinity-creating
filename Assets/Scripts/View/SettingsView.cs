@@ -10,6 +10,7 @@ namespace InfinityCreating.View
         KeyBindings,
         Audio,
         Display,
+        Library,
     }
 
     public enum SettingsCommand
@@ -19,6 +20,8 @@ namespace InfinityCreating.View
         /// <summary>Original "Timing Calibration" entry (define_options type 2): opens the
         /// calibration screen, which returns to this page.</summary>
         Calibrate,
+        /// <summary>Rescan every song root after the folder list changed.</summary>
+        ReloadLibrary,
     }
 
     public sealed class SettingsResult
@@ -48,7 +51,7 @@ namespace InfinityCreating.View
         float rowHeight = 94f;
         float rowStep = 116f;
 
-        static readonly string[] SectionNames = { "游玩", "键位", "音频", "显示" };
+        static readonly string[] SectionNames = { "游玩", "键位", "音频", "显示", "曲库" };
 
         // The gameplay section is the only two-column page: six rows on the left, seven on the
         // right (the seventh is the calibration entry point). Rows are shorter than the full-width
@@ -93,7 +96,8 @@ namespace InfinityCreating.View
             "连击数", "EX 分数", "当前分数", "剩余分数", "准确率", "EX 准确率",
         };
 
-        public SettingsResult Draw(MenuAtmosphere atmosphere, App.AppSettings current, IReadOnlyList<Vector2Int> resolutions)
+        public SettingsResult Draw(MenuAtmosphere atmosphere, App.AppSettings current,
+            IReadOnlyList<Vector2Int> resolutions, IReadOnlyList<string> detectedFolders = null)
         {
             ui.Begin(atmosphere);
 
@@ -111,7 +115,7 @@ namespace InfinityCreating.View
                 focusNavigation = true;
 
             DrawNavigation(result.Settings);
-            DrawContent(result, resolutions);
+            DrawContent(result, resolutions, detectedFolders);
 
             ui.Divider(120, 1000, 1680);
             ui.Label(bindingLane >= 0
@@ -144,13 +148,15 @@ namespace InfinityCreating.View
                 }
             }
 
-            ui.Divider(154, 676, 250);
-            ui.Label("设置仅影响本机", ui.At(154, 696, 230, 30), 15f, ModernUi.TextDim);
-            ui.Label("音乐、显示与游玩输入", ui.At(154, 728, 230, 58), 15f, ModernUi.TextDim,
+            // Five sections end at y=718, so the footer moves below them.
+            ui.Divider(154, 776, 250);
+            ui.Label("设置仅影响本机", ui.At(154, 796, 230, 30), 15f, ModernUi.TextDim);
+            ui.Label("音乐、显示与游玩输入", ui.At(154, 828, 230, 58), 15f, ModernUi.TextDim,
                 false, TextAnchor.UpperLeft, true);
         }
 
-        void DrawContent(SettingsResult result, IReadOnlyList<Vector2Int> resolutions)
+        void DrawContent(SettingsResult result, IReadOnlyList<Vector2Int> resolutions,
+            IReadOnlyList<string> detectedFolders)
         {
             var panel = ui.At(480, 220, 1320, 730);
             ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
@@ -170,6 +176,9 @@ namespace InfinityCreating.View
                     break;
                 case SettingsSection.Audio:
                     DrawAudio(result);
+                    break;
+                case SettingsSection.Library:
+                    DrawLibrary(result, detectedFolders);
                     break;
                 default:
                     DrawDisplay(result, resolutions);
@@ -421,6 +430,109 @@ namespace InfinityCreating.View
 
             ui.Label("声音设置会立即应用到当前曲目的播放器。",
                 ui.At(530, 520, 1200, 36), 17f, ModernUi.TextDim);
+        }
+
+        string folderInput = string.Empty;
+
+        /// <summary>
+        /// Song library sources: what Steam's libraryfolders.vdf turned up, plus the folders the
+        /// player added here. Adding or removing reloads the library immediately so the effect is
+        /// visible without leaving the page.
+        /// </summary>
+        void DrawLibrary(SettingsResult result, IReadOnlyList<string> detectedFolders)
+        {
+            float y = 372f;
+
+            ui.Label("自动检测（Steam）", ui.At(528, y, 700, 30), 18f, ModernUi.Text, true);
+            y += 34f;
+            int detectedCount = detectedFolders?.Count ?? 0;
+            if (detectedCount == 0)
+            {
+                ui.Label("没有检测到 Steam 库；可以在下面手动添加谱面文件夹。",
+                    ui.At(528, y, 1200, 28), 16f, ModernUi.TextDim);
+                y += 30f;
+            }
+            else
+            {
+                for (int i = 0; i < detectedCount && i < 4; i++)
+                {
+                    ui.Label(detectedFolders[i], ui.At(528, y, 1240, 26), 15f, ModernUi.TextDim);
+                    y += 26f;
+                }
+            }
+
+            y += 14f;
+            ui.Label("我的文件夹", ui.At(528, y, 400, 30), 18f, ModernUi.Text, true);
+            ui.Label("排在 Steam 库之前：同一难度两边都有时，以你的文件夹为准。",
+                ui.At(700, y + 4, 1000, 28), 15f, ModernUi.TextDim);
+            y += 38f;
+
+            string[] folders = result.Settings.ExtraChartFolders ?? Array.Empty<string>();
+            for (int i = 0; i < folders.Length; i++)
+            {
+                bool exists = System.IO.Directory.Exists(folders[i]);
+                ui.Label(folders[i] + (exists ? string.Empty : "   （当前不存在，扫描时会被跳过）"),
+                    ui.At(528, y + 8, 900, 30), 16f,
+                    exists ? ModernUi.Text : ModernUi.TextDim);
+                if (ui.Button(ui.At(1450, y, 180, 46), "移除", false, false, true, 18f))
+                {
+                    var kept = new List<string>(folders.Length - 1);
+                    for (int k = 0; k < folders.Length; k++)
+                        if (k != i) kept.Add(folders[k]);
+                    result.Settings.ExtraChartFolders =
+                        App.AppSettings.NormalizeFolders(kept.ToArray());
+                    result.Changed = true;
+                    result.Commit = true;
+                    result.Command = SettingsCommand.ReloadLibrary;
+                    folders = result.Settings.ExtraChartFolders;
+                    i--;
+                }
+                y += 54f;
+            }
+
+            var field = ui.At(528, y + 6, 880, 48);
+            GUI.SetNextControlName("chartFolderInput");
+            bool fieldFocused = GUI.GetNameOfFocusedControl() == "chartFolderInput";
+            // The shared text style has no background, so the box is drawn here: empty input would
+            // otherwise be invisible against the panel.
+            ui.PanelRect(field, ModernUi.Panel, fieldFocused ? ModernUi.Cyan : ModernUi.Line);
+            if (!fieldFocused && folderInput.Length == 0)
+                ui.Label("例如 D:\\Charts\\我的谱面", ui.At(546, y + 16, 700, 30), 16f,
+                    ModernUi.TextDim);
+            string typed = GUI.TextField(field, folderInput, ui.TextFieldStyle(18));
+            if (typed != folderInput) folderInput = typed;
+            bool submitted = Event.current.type == EventType.KeyDown
+                && (Event.current.keyCode == KeyCode.Return
+                    || Event.current.keyCode == KeyCode.KeypadEnter)
+                && GUI.GetNameOfFocusedControl() == "chartFolderInput";
+            if (ui.Button(ui.At(1430, y, 200, 52), "添加", false, true, true, 18f) || submitted)
+            {
+                string candidate = App.ChartRoots.Clean(folderInput);
+                if (candidate.Length > 0)
+                {
+                    var grown = new List<string>(
+                        result.Settings.ExtraChartFolders ?? Array.Empty<string>());
+                    grown.Add(candidate);
+                    result.Settings.ExtraChartFolders =
+                        App.AppSettings.NormalizeFolders(grown.ToArray());
+                    folderInput = string.Empty;
+                    result.Changed = true;
+                    result.Commit = true;
+                    result.Command = SettingsCommand.ReloadLibrary;
+                    GUI.FocusControl(null);
+                }
+            }
+            y += 64f;
+
+            ui.Label("粘贴完整路径（可以带引号）。程序旁 Charts/ 永远会被扫描，不需要在这里添加。",
+                ui.At(528, y, 1240, 28), 15f, ModernUi.TextDim);
+            y += 40f;
+
+            if (ui.Button(ui.At(528, y, 300, 56), "重新扫描曲库", false, false, true, 19f))
+            {
+                result.Commit = true;
+                result.Command = SettingsCommand.ReloadLibrary;
+            }
         }
 
         void DrawDisplay(SettingsResult result, IReadOnlyList<Vector2Int> resolutions)
@@ -765,6 +877,7 @@ namespace InfinityCreating.View
                 case SettingsSection.Gameplay: return "调整判定、视觉、流速与 HUD 显示内容。";
                 case SettingsSection.KeyBindings: return "支持字母、数字、小键盘及特殊键；bumper 由相邻键组合触发。";
                 case SettingsSection.Audio: return "调整曲目播放音量。";
+                case SettingsSection.Library: return "曲库来源：程序旁 Charts、你添加的文件夹、以及自动检测到的 Steam 库。";
                 default: return "调整窗口显示与分辨率。";
             }
         }

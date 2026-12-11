@@ -193,7 +193,10 @@ namespace InfinityCreating
             proxyComposite.TrapezoidEnabled = !HasCommandLineFlag("-no-proxy-trapezoid");
             view.Gimmicks = proxyComposite;
 
-            List<string> chartRoots = ResolveChartRoots(customSongsRoot);
+            // The settings file has to be read before the roots are built: the player's own song
+            // folders come from it, and the library scan needs them on the very first load.
+            ReadSaveSettings();
+            List<string> chartRoots = ResolveChartRoots();
 
             // audio drives the playhead (M1); the clock falls back to frame deltas while a clip loads
             audioClock = new App.AudioClock(() => AudioSettings.dspTime) { AudioDriven = false };
@@ -243,10 +246,20 @@ namespace InfinityCreating
         }
 
         // --------------------------------------------------------------- settings
-        void LoadSettings()
+        bool saveLoaded;
+        bool saveMigrated;
+
+        /// <summary>
+        /// Reads the save into <see cref="settings"/> without touching the views. Runs before the
+        /// chart library is built so the player's extra song folders are part of the first scan;
+        /// <see cref="LoadSettings"/> then only applies the values.
+        /// </summary>
+        void ReadSaveSettings()
         {
-            bool migrated = !TryLoadSave(out App.SaveData save);
-            if (migrated)
+            if (saveLoaded) return;
+            saveLoaded = true;
+            saveMigrated = !TryLoadSave(out App.SaveData save);
+            if (saveMigrated)
             {
                 settings.TimingOffsetMs = PlayerPrefs.GetFloat(PrefTiming, 0f);
                 settings.VisualOffsetMs = PlayerPrefs.GetFloat(PrefVisual, 0f);
@@ -270,12 +283,16 @@ namespace InfinityCreating
                 lastPlayedFolder = save.lastSong ?? string.Empty;
                 lastPlayedDifficulty = save.lastDifficulty ?? string.Empty;
             }
-
             settings.Clamp();
+        }
+
+        void LoadSettings()
+        {
+            ReadSaveSettings();
             ApplySettings();
             RefreshDisplayResolutions();
             ApplyDisplaySettings();
-            if (migrated) SaveSettings();
+            if (saveMigrated) SaveSettings();
         }
 
         void ApplySettings()
@@ -402,22 +419,37 @@ namespace InfinityCreating
         /// Infinity/Creating's own .icc charts live), then the configured Steam library. A folder that
         /// exists in both is merged, with .icc winning over .vsc (ChartLibrary.Scan).
         /// </summary>
-        static List<string> ResolveChartRoots(string configured)
+        List<string> ResolveChartRoots() => ResolveChartRoots(customSongsRoot);
+
+        /// <summary>
+        /// Same list with an explicit Steam library instead of the configured one (the chart editor
+        /// passes the folder it is working in).
+        /// </summary>
+        List<string> ResolveChartRoots(string configured)
         {
-            var roots = new List<string>(3);
-            string baseDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, ".."));
-            AddChartRoot(roots, System.IO.Path.Combine(baseDir, "Charts"));
-            AddChartRoot(roots, System.IO.Path.Combine(System.IO.Path.GetFullPath(
-                System.IO.Path.Combine(baseDir, "..")), "Charts"));
-            AddChartRoot(roots, configured);
-            return roots;
+            string baseDir = System.IO.Path.GetFullPath(
+                System.IO.Path.Combine(Application.dataPath, ".."));
+            detectedSongRoots = SteamLibraryScan.FindCustomSongsFolders();
+            if (detectedSongRoots.Count > 0)
+                Debug.Log("[Infinity/Creating] steam song folders = "
+                    + string.Join("; ", detectedSongRoots));
+            // Player folders come before the Steam library so a personal folder wins ties; the
+            // Steam side is discovered through libraryfolders.vdf instead of a fixed path.
+            return App.ChartRoots.Build(baseDir, settings.ExtraChartFolders, configured,
+                detectedSongRoots);
         }
 
-        static void AddChartRoot(List<string> roots, string path)
+        /// <summary>Steam libraries found by the last <see cref="ResolveChartRoots"/> scan.</summary>
+        List<string> detectedSongRoots = new List<string>();
+
+        /// <summary>Rescans every root (portable Charts, player folders, Steam libraries).</summary>
+        void RefreshChartLibrary(bool reportToSongSelect)
         {
-            if (string.IsNullOrWhiteSpace(path) || !System.IO.Directory.Exists(path)) return;
-            if (roots.Exists(r => string.Equals(r, path, StringComparison.OrdinalIgnoreCase))) return;
-            roots.Add(path);
+            if (app == null) return;
+            bool ok = app.ReloadLibrary(ResolveChartRoots());
+            if (ok) skin.ClearChartJacketCache();
+            if (reportToSongSelect)
+                songSelectView.ShowNotice(ok ? app.LibraryRefreshMessage : app.LastError);
         }
 
         // ----------------------------------------------------------------- update
@@ -1585,7 +1617,8 @@ namespace InfinityCreating
 
                 case App.AppState.Settings:
                 {
-                    var result = settingsView.Draw(menuAtmosphere, settings, displayResolutions);
+                    var result = settingsView.Draw(menuAtmosphere, settings, displayResolutions,
+                        detectedSongRoots);
                     ApplySettingsResult(result);
                     break;
                 }
@@ -1670,9 +1703,7 @@ namespace InfinityCreating
         {
             // Re-resolve every time: a portable Charts directory may be created after startup,
             // especially during the first run or while the game is waiting on song select.
-            bool ok = app.ReloadLibrary(ResolveChartRoots(customSongsRoot));
-            if (ok) skin.ClearChartJacketCache();
-            songSelectView.ShowNotice(ok ? app.LibraryRefreshMessage : app.LastError);
+            RefreshChartLibrary(true);
         }
 
         void ApplySettingsResult(in SettingsResult result)
@@ -1689,6 +1720,7 @@ namespace InfinityCreating
                 if (displayChanged) ApplyDisplaySettings();
             }
             if (result.Commit) SaveSettings();
+            if (result.Command == SettingsCommand.ReloadLibrary) RefreshChartLibrary(true);
             if (result.Command == SettingsCommand.Back) NavigateMenu(app.CloseSettings, true);
             if (result.Command == SettingsCommand.Calibrate)
                 NavigateMenu(() =>

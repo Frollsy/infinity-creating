@@ -17,6 +17,8 @@ namespace InfinityCreating.App
         public int musicVolume = 100;
         public int backgroundParticleDensity = 1;
         public string[] laneKeys = App.LaneKeyBindings.CreateDefaults();
+        /// <summary>Player-added song folders (Settings → 曲库).</summary>
+        public string[] extraChartFolders;
         public bool autoplay;
         public bool fullscreen;
         public bool vsync;
@@ -41,6 +43,7 @@ namespace InfinityCreating.App
             musicVolume = settings.MusicVolume;
             backgroundParticleDensity = settings.BackgroundParticleDensity;
             laneKeys = (string[])settings.LaneKeys.Clone();
+            extraChartFolders = (string[])settings.ExtraChartFolders.Clone();
             autoplay = settings.Autoplay;
             fullscreen = settings.Fullscreen;
             vsync = settings.VSync;
@@ -66,6 +69,9 @@ namespace InfinityCreating.App
             settings.LaneKeys = laneKeys == null
                 ? App.LaneKeyBindings.CreateDefaults()
                 : (string[])laneKeys.Clone();
+            settings.ExtraChartFolders = extraChartFolders == null
+                ? System.Array.Empty<string>()
+                : (string[])extraChartFolders.Clone();
             settings.Autoplay = autoplay;
             settings.Fullscreen = fullscreen;
             settings.VSync = vsync;

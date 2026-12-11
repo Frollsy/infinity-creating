@@ -129,6 +129,7 @@ namespace InfinityCreating.EditorTools
             CheckWideBumper(sb);
             CheckWideBumperInd7(sb);
             CheckProxyDepth(sb);
+            CheckChartRootsAndVdf(sb);
             CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
@@ -1190,6 +1191,109 @@ namespace InfinityCreating.EditorTools
         {
             "\u7F01\u64B6\u757B",   // results title, read back through GBK by mistake
         };
+
+        /// <summary>
+        /// Song-root discovery: Steam's libraryfolders.vdf (both historical layouts) and the ordered
+        /// root list built from the portable folder, the player's folders and the detected Steam
+        /// libraries.
+        /// </summary>
+        static void CheckChartRootsAndVdf(StringBuilder sb)
+        {
+            int fail = 0;
+
+            const string oldFormat =
+                "\"LibraryFolders\"\n{\n"
+                + "\t\"TimeNextStatsReport\"\t\"1\"\n"
+                + "\t\"1\"\t\t\"D:\\\\SteamLibrary\"\n"
+                + "\t\"2\"\t\t\"E:\\\\Games\\\\SteamLibrary\"\n"
+                + "}\n";
+            const string newFormat =
+                "\"libraryfolders\"\n{\n"
+                + "\t\"0\"\n\t{\n"
+                + "\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n"
+                + "\t\t\"label\"\t\t\"\"\n"
+                + "\t\t\"apps\"\n\t\t{\n\t\t\t\"123\"\t\t\"42\"\n\t\t}\n"
+                + "\t}\n"
+                + "\t\"1\"\n\t{\n"
+                + "\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n"
+                + "\t}\n"
+                + "}\n";
+
+            var oldLibraries = SteamLibraryScan.ParseLibraryFolders(oldFormat);
+            var newLibraries = SteamLibraryScan.ParseLibraryFolders(newFormat);
+            bool vdf = oldLibraries.Count == 2
+                && oldLibraries[0].EndsWith("SteamLibrary", StringComparison.OrdinalIgnoreCase)
+                && oldLibraries[1].EndsWith(Path.Combine("Games", "SteamLibrary"),
+                    StringComparison.OrdinalIgnoreCase)
+                && newLibraries.Count == 2
+                && newLibraries[0].EndsWith("Steam", StringComparison.OrdinalIgnoreCase)
+                && newLibraries[1].EndsWith("SteamLibrary", StringComparison.OrdinalIgnoreCase)
+                && SteamLibraryScan.ParseLibraryFolders(string.Empty).Count == 0
+                && SteamLibraryScan.ParseLibraryFolders("not a vdf at all").Count == 0;
+            if (!vdf) fail++;
+            sb.AppendLine($"CHART ROOTS vdf old={oldLibraries.Count} new={newLibraries.Count} -> "
+                + (vdf ? "ok" : "FAIL"));
+
+            string temp = Path.Combine(Path.GetTempPath(),
+                "ic-roots-" + Guid.NewGuid().ToString("n").Substring(0, 8));
+            try
+            {
+                string app = Path.Combine(temp, "app");
+                string portable = Path.Combine(app, "Charts");
+                string extra = Path.Combine(temp, "extra");
+                string extra2 = Path.Combine(temp, "extra2");
+                string steam = Path.Combine(temp, "steam");
+                foreach (string dir in new[] { portable, extra, extra2, steam })
+                    Directory.CreateDirectory(dir);
+
+                var roots = App.ChartRoots.Build(app,
+                    new[] { "\"" + extra + "\"", extra, "   ", Path.Combine(temp, "missing") },
+                    steam, new[] { steam, extra2 });
+                bool ordered = roots.Count == 4
+                    && string.Equals(roots[0], Path.GetFullPath(portable),
+                        StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(roots[1], Path.GetFullPath(extra),
+                        StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(roots[2], Path.GetFullPath(steam),
+                        StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(roots[3], Path.GetFullPath(extra2),
+                        StringComparison.OrdinalIgnoreCase);
+                if (!ordered) fail++;
+                sb.AppendLine($"CHART ROOTS order={string.Join(" | ", roots)} -> "
+                    + (ordered ? "ok" : "FAIL"));
+
+                var folders = App.AppSettings.NormalizeFolders(new[]
+                {
+                    "  " + extra + "  ", extra.ToUpperInvariant(), string.Empty, extra2,
+                });
+                bool normalized = folders.Length == 2 && folders[0] == extra && folders[1] == extra2;
+                if (!normalized) fail++;
+                sb.AppendLine("CHART ROOTS normalize=" + normalized + " -> "
+                    + (normalized ? "ok" : "FAIL"));
+
+                var settings = new App.AppSettings();
+                settings.ExtraChartFolders = new[] { extra };
+                var clone = settings.Clone();
+                bool cloned = clone.ExtraChartFolders.Length == 1
+                    && clone.ExtraChartFolders[0] == extra
+                    && !ReferenceEquals(clone.ExtraChartFolders, settings.ExtraChartFolders);
+                if (!cloned) fail++;
+                sb.AppendLine("CHART ROOTS clone=" + cloned + " -> " + (cloned ? "ok" : "FAIL"));
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(temp)) Directory.Delete(temp, true);
+                }
+                catch (Exception)
+                {
+                    // A locked temp folder must not fail the suite.
+                }
+            }
+
+            sb.AppendLine("chart root checks failed=" + fail);
+        }
 
 
         /// <summary>

@@ -1,4 +1,4 @@
-# Infinity/Creating 1.4.0
+# Infinity/Creating 1.4.1
 
 Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（以及本播放器自己的 `.icc`）谱面，
 与 `.vsm` / `.vsp` / 文本 / `cmpf` 脚本，按 Custom Gimmicks 的语义还原演出。完全离线运行。
@@ -14,7 +14,25 @@ Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（�
 默认主轨 D、F、J、K，bumper 用相邻主轨键；Space 或 Esc 暂停/继续，暂停时 R 重开、Q 返回选曲，都可在设置里改。
 存档在程序旁的 `Save/InfinityCreating.json`。
 
-## 本版（1.4.0）新增
+## 曲库来源
+
+- 程序旁的 `Charts/` 永远扫描（在 `Build/` 里运行时还会扫上一级的 `Charts/`）。
+- 设置 → **曲库** 可以添加任意谱面文件夹：粘贴完整路径（可带引号）后点「添加」，也能逐个「移除」。
+  你自己的文件夹排在 Steam 库之前，同一难度两边都有时以你的文件夹为准。
+- Steam 库自动检索：读取 `steamapps/libraryfolders.vdf`（新旧两种 VDF 写法都支持），
+  找到各库的 `steamapps/common/vividstasis/Custom Songs` 后并入曲库，不再依赖固定路径。
+  改完文件夹或按 F5 会重新扫描；检测不到的安装可以把 `Custom Songs` 手动加进上面的列表。
+
+## 本版（1.4.1）新增
+
+- **Steam 曲库自动检索**：读取 `steamapps/libraryfolders.vdf`（新旧两种 VDF 写法都认），
+  把每个库的 `steamapps/common/vividstasis/Custom Songs` 并入曲库，不再依赖固定路径。
+- **设置 → 曲库**：添加/移除任意谱面文件夹（粘贴完整路径即可，可带引号），添加后立即重扫。
+  你自己的文件夹排在 Steam 库之前，同名难度以你的为准；`Custom Songs` 装在非常规位置的，
+  直接把那个文件夹加进来就行。
+- 程序旁的 `Charts/` 仍然永远扫描，行为不变。
+
+## 1.4.0 的新增（历史）
 
 - **内置制谱器**。主菜单的「新建谱面」支持导入 OGG 和曲绘，选曲页的「编辑当前难度」支持打开现有谱面。
   编辑器支持 Chip、Hold、Bumper、地雷、宽条、BPM 点和时间组，也能保留草稿并从光标位置试玩。
