@@ -15,6 +15,10 @@ namespace InfinityCreating.App
         public float gimmickOffsetMs;
         public int noteSpeed = 1;
         public int musicVolume = 100;
+        /// <summary>Editor hit-sample gain; new in 1.4.2, missing in older saves = 100.</summary>
+        public int hitSoundVolume = 100;
+        /// <summary>Editor preview latency in ms; -1 = not seeded yet (see AppSettings).</summary>
+        public float editorPreviewOffsetMs = -1f;
         public int backgroundParticleDensity = 1;
         public string[] laneKeys = App.LaneKeyBindings.CreateDefaults();
         /// <summary>Player-added song folders (Settings → 曲库).</summary>
@@ -41,6 +45,8 @@ namespace InfinityCreating.App
             gimmickOffsetMs = (float)settings.GimmickOffsetMs;
             noteSpeed = settings.NoteSpeed;
             musicVolume = settings.MusicVolume;
+            hitSoundVolume = settings.HitSoundVolume;
+            editorPreviewOffsetMs = (float)settings.EditorPreviewOffsetMs;
             backgroundParticleDensity = settings.BackgroundParticleDensity;
             laneKeys = (string[])settings.LaneKeys.Clone();
             extraChartFolders = (string[])settings.ExtraChartFolders.Clone();
@@ -65,6 +71,8 @@ namespace InfinityCreating.App
             settings.GimmickOffsetMs = gimmickOffsetMs;
             settings.NoteSpeed = noteSpeed;
             settings.MusicVolume = musicVolume;
+            settings.HitSoundVolume = hitSoundVolume;
+            settings.EditorPreviewOffsetMs = editorPreviewOffsetMs;
             settings.BackgroundParticleDensity = backgroundParticleDensity;
             settings.LaneKeys = laneKeys == null
                 ? App.LaneKeyBindings.CreateDefaults()

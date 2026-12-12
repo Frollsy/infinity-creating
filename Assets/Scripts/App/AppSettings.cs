@@ -46,6 +46,22 @@ namespace InfinityCreating.App
         public int MusicVolume { get; set; } = 100;
 
         /// <summary>
+        /// Chart editor hit-sample gain, in percent. Deliberately independent of
+        /// <see cref="MusicVolume"/>: the click has to stay audible when the song is turned down for
+        /// note placement.
+        /// </summary>
+        public int HitSoundVolume { get; set; } = 100;
+
+        /// <summary>
+        /// Editor-preview audio latency in ms (see <see cref="PreviewLatency"/>). The editor draws its
+        /// playhead at <c>NowMs - EditorPreviewOffsetMs</c>, the editor's counterpart of gameplay's
+        /// <c>NowMs - TimingOffsetMs - VisualOffsetMs</c>. A negative value means "never seeded": the
+        /// first editor session fills it from the calibrated offsets or the DSP buffer estimate and
+        /// then persists it.
+        /// </summary>
+        public double EditorPreviewOffsetMs { get; set; } = -1;
+
+        /// <summary>
         /// <c>op_bgparticles</c>: 0 = off, 1 = strong/default, 2 = medium, 3 = weak.
         /// </summary>
         public int BackgroundParticleDensity { get; set; } = 1;
@@ -109,6 +125,11 @@ namespace InfinityCreating.App
             if (GimmickOffsetMs > 300) GimmickOffsetMs = 300;
             if (MusicVolume < 0) MusicVolume = 0;
             if (MusicVolume > 100) MusicVolume = 100;
+            if (HitSoundVolume < 0) HitSoundVolume = 0;
+            if (HitSoundVolume > 100) HitSoundVolume = 100;
+            EditorPreviewOffsetMs = double.IsFinite(EditorPreviewOffsetMs) && EditorPreviewOffsetMs >= 0
+                ? PreviewLatency.Clamp(EditorPreviewOffsetMs)
+                : -1;
             if (BackgroundParticleDensity < 0) BackgroundParticleDensity = 0;
             if (BackgroundParticleDensity > 3) BackgroundParticleDensity = 3;
             if (FrameRateIndex < 0) FrameRateIndex = 0;
@@ -158,6 +179,8 @@ namespace InfinityCreating.App
                 GimmickOffsetMs = GimmickOffsetMs,
                 NoteSpeed = NoteSpeed,
                 MusicVolume = MusicVolume,
+                HitSoundVolume = HitSoundVolume,
+                EditorPreviewOffsetMs = EditorPreviewOffsetMs,
                 BackgroundParticleDensity = BackgroundParticleDensity,
                 LaneKeys = (string[])LaneKeys.Clone(),
                 ExtraChartFolders = (string[])ExtraChartFolders.Clone(),

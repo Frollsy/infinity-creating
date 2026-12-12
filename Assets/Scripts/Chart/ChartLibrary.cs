@@ -10,6 +10,7 @@ namespace InfinityCreating
         public string Title;
         public string Artist;
         public string BpmDisplay;
+        public SongPackInfo Pack;
         public readonly List<string> Difficulties = new List<string>(); // "ENCORE", "FINALE", ...
         /// <summary>
         /// Difficulty name -> absolute chart path. The winner is the .icc file when both
@@ -121,6 +122,7 @@ namespace InfinityCreating
         {
             var songs = new List<SongEntry>();
             var index = new Dictionary<string, SongEntry>(StringComparer.OrdinalIgnoreCase);
+            var packs = new Dictionary<string, SongPackInfo>(StringComparer.OrdinalIgnoreCase);
             if (roots == null) return songs;
 
             var seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -129,11 +131,16 @@ namespace InfinityCreating
                 string root = NormalizeRoot(raw);
                 if (root == null || !Directory.Exists(root)) continue;
                 if (!seenRoots.Add(root)) continue;
-                ScanRoot(root, songs, index);
+                ScanRoot(root, songs, index, packs);
             }
 
             foreach (var entry in songs)
+            {
+                int separator = entry.FolderRel.IndexOf('/');
+                if (separator >= 0)
+                    packs.TryGetValue(entry.FolderRel.Substring(0, separator), out entry.Pack);
                 entry.Difficulties.Sort(StringComparer.OrdinalIgnoreCase);
+            }
             songs.Sort((a, b) => string.Compare(a.FolderRel, b.FolderRel, StringComparison.OrdinalIgnoreCase));
             return songs;
         }
@@ -151,13 +158,27 @@ namespace InfinityCreating
             }
         }
 
-        static void ScanRoot(string root, List<SongEntry> songs, Dictionary<string, SongEntry> index)
+        static void ScanRoot(string root, List<SongEntry> songs, Dictionary<string, SongEntry> index,
+            Dictionary<string, SongPackInfo> packs)
         {
             foreach (string dir in Directory.GetDirectories(root))
             {
+                string packFolder = Path.GetFileName(dir);
                 var direct = MakeEntry(root, dir);
-                if (direct != null) { AddOrMerge(songs, index, direct); continue; }
+                if (direct != null)
+                {
+                    // A single-song pack imported by an earlier player may have been flattened.
+                    if (File.Exists(Path.Combine(dir, SongPackInfo.FileName)) && SongPackage.IsImportedDirectory(dir))
+                        direct.Pack = SongPackInfo.Read(dir, packFolder);
+                    AddOrMerge(songs, index, direct);
+                    continue;
+                }
 
+                if (!packs.ContainsKey(packFolder))
+                {
+                    var pack = SongPackInfo.Read(dir, packFolder);
+                    if (pack != null) packs.Add(packFolder, pack);
+                }
                 foreach (string sub in Directory.GetDirectories(dir))
                 {
                     var entry = MakeEntry(root, sub);
@@ -289,6 +310,7 @@ namespace InfinityCreating
                 target.Artist = incoming.Artist;
             if (string.IsNullOrEmpty(target.BpmDisplay) && !string.IsNullOrEmpty(incoming.BpmDisplay))
                 target.BpmDisplay = incoming.BpmDisplay;
+            target.Pack ??= incoming.Pack;
 
             foreach (var pair in incoming.DifficultyDisplay)
                 if (!target.DifficultyDisplay.ContainsKey(pair.Key)) target.DifficultyDisplay[pair.Key] = pair.Value;
@@ -388,6 +410,17 @@ namespace InfinityCreating
                 if (File.Exists(candidate)) return candidate;
             }
             return Path.Combine(folder, (difficulty ?? string.Empty) + LegacyChartExtension);
+        }
+
+        /// <summary>Uses the difficulty's VSM when present, then the song-wide VSM.</summary>
+        public static string FindGimmickPath(string chartPath)
+        {
+            string local = Path.ChangeExtension(chartPath, ".vsm");
+            if (File.Exists(local)) return local;
+            string directory = Path.GetDirectoryName(chartPath);
+            if (directory == null) return null;
+            string shared = Path.Combine(directory, "global.vsm");
+            return File.Exists(shared) ? shared : null;
         }
 
         /// <summary>True when <paramref name="path"/> is one of the accepted chart extensions.</summary>

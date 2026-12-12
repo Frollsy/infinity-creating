@@ -34,9 +34,31 @@ namespace InfinityCreating.View
         public double Cursor { get; set; }
         public bool Playing { get; set; }
         public bool HitSoundEnabled { get; private set; } = true;
+        /// <summary>Hit-sample gain in percent (App.PreviewLatency.VoiceVolume turns it into a gain).</summary>
+        public int HitSoundVolume { get; private set; } = 100;
+        /// <summary>Preview audio latency in ms: the playhead is drawn at <c>NowMs - PreviewOffsetMs</c>.</summary>
+        public double PreviewOffsetMs { get; private set; }
         public double AudioLength { get; set; }
         public string SongId = "", Title = "", Artist = "", MusicPath = "", JacketPath = "", FirstBpm = "120";
         public int NewDifficulty;
+
+        bool audioTuningChanged;
+
+        /// <summary>Seeds both preview controls from the saved settings when a document opens.</summary>
+        public void ApplyAudioTuning(int hitSoundVolume, double previewOffsetMs)
+        {
+            HitSoundVolume = Mathf.Clamp(hitSoundVolume, 0, 100);
+            PreviewOffsetMs = App.PreviewLatency.Clamp(previewOffsetMs);
+            audioTuningChanged = false;
+        }
+
+        /// <summary>True once per slider move so the owner can persist the tuning.</summary>
+        public bool ConsumeAudioTuningChange()
+        {
+            if (!audioTuningChanged) return false;
+            audioTuningChanged = false;
+            return true;
+        }
 
         public void Open(SongEntry song, string difficulty, ChartDocument document)
         {
@@ -139,12 +161,22 @@ namespace InfinityCreating.View
             Label($"流速  {zoom:F2}×", 68, 647, 221, 39, 22);
             zoom = GUI.HorizontalSlider(ui.At(240, 665, 238, 22), zoom, MinZoom, MaxZoom);
             Label($"{selection.Count} 选中  /  {Document.Chart.Events.Count(e => ChartDocument.IsNote(e.Type))} 音符",
-                68, 715, 243, 44, 20, ModernUi.TextDim);
-            if (Button(315, 718, 163, 39, HitSoundEnabled ? "打击音 · 开" : "打击音 · 关", HitSoundEnabled))
+                68, 690, 243, 32, 20, ModernUi.TextDim);
+            if (Button(315, 688, 163, 38, HitSoundEnabled ? "打击音 · 开" : "打击音 · 关", HitSoundEnabled))
                 HitSoundEnabled = !HitSoundEnabled;
-            Label(group == 0 ? "当前组 · 主时间线" : $"当前组 · {group}", 68, 800, 410, 36, 18, ModernUi.TextDim);
-            if (hold.HasValue) Label("Hold 头已固定 · 点击放置尾部", 68, 759, 410, 40, 19, ModernUi.Cyan);
-            if (paste) Label("点击粘贴 · 右键取消", 68, 759, 410, 40, 19, ModernUi.Cyan);
+            Label($"音量  {HitSoundVolume}", 68, 728, 158, 26, 17, ModernUi.TextDim);
+            int volume = Mathf.RoundToInt(GUI.HorizontalSlider(ui.At(230, 732, 248, 20), HitSoundVolume, 0, 100));
+            if (volume != HitSoundVolume) { HitSoundVolume = volume; audioTuningChanged = true; }
+            Label($"音画延迟  {PreviewOffsetMs:F0} ms", 68, 756, 158, 26, 17, ModernUi.TextDim);
+            float offset = GUI.HorizontalSlider(ui.At(230, 760, 248, 20), (float)PreviewOffsetMs, 0, 250);
+            if (Math.Abs(offset - PreviewOffsetMs) >= .5)
+            {
+                PreviewOffsetMs = Math.Round(offset);
+                audioTuningChanged = true;
+            }
+            Label(group == 0 ? "当前组 · 主时间线" : $"当前组 · {group}", 68, 812, 410, 26, 18, ModernUi.TextDim);
+            if (hold.HasValue) Label("Hold 头已固定 · 点击放置尾部", 68, 784, 410, 26, 18, ModernUi.Cyan);
+            if (paste) Label("点击粘贴 · 右键取消", 68, 784, 410, 26, 18, ModernUi.Cyan);
             if (Button(68, 840, 200, 49, "撤销  Ctrl+Z", false, Document.CanUndo)) History(false);
             if (Button(278, 840, 200, 49, "重做  Ctrl+Y", false, Document.CanRedo)) History(true);
         }

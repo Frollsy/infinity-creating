@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using UnityEditor;
@@ -130,6 +131,8 @@ namespace InfinityCreating.EditorTools
             CheckWideBumperInd7(sb);
             CheckProxyDepth(sb);
             CheckChartRootsAndVdf(sb);
+            CheckSongPackage(sb);
+            CheckSongPackCategories(sb);
             CheckSourceTextEncoding(sb);
             CheckSongQuery(sb);
             CheckSettingsClamp(sb);
@@ -171,6 +174,7 @@ namespace InfinityCreating.EditorTools
             CheckAppFlow(sb);
             CheckCaptureArguments(sb);
             CheckAudioClockSmoothing(sb);
+            CheckPreviewLatency(sb);
             CheckSongPreview(sb);
             CheckChartSources(sb);
             CheckCalibration(sb);
@@ -185,6 +189,16 @@ namespace InfinityCreating.EditorTools
             string outPath = Path.Combine(Directory.GetCurrentDirectory(), "TestReport.txt");
             File.WriteAllText(outPath, sb.ToString(), Encoding.UTF8);
             Debug.Log("[Infinity/Creating] test report written to " + outPath + "\n" + sb);
+        }
+
+        public static void RunSongPackChecks()
+        {
+            var report = new StringBuilder();
+            CheckSongPackage(report);
+            CheckSongPackCategories(report);
+            string results = report.ToString();
+            Debug.Log("[Infinity/Creating] song pack checks\n" + results);
+            if (results.Contains("-> FAIL")) throw new InvalidOperationException("Song pack checks failed.");
         }
 
         public static void RunProxyPostProcessDiagnostics()
@@ -4300,6 +4314,113 @@ namespace InfinityCreating.EditorTools
             sb.AppendLine("audio clock checks failed=" + (ok ? 0 : 1));
         }
 
+        /// <summary>
+        /// Editor preview latency: the playhead is drawn at <c>NowMs - offset</c> so the judgement
+        /// line, the song and the scheduled hit click meet at the same instant, and the hit-sample
+        /// gain is independent of the music volume.
+        /// </summary>
+        static void CheckPreviewLatency(StringBuilder sb)
+        {
+            int fail = 0;
+
+            // 2 x 1024 samples at 48 kHz is the default Unity Windows buffer: 42.667 ms.
+            double standard = App.PreviewLatency.EstimateMs(2, 1024, 48000);
+            bool standardOk = Math.Abs(standard - 42.6666666) < 1e-5;
+            if (!standardOk) fail++;
+            double other = App.PreviewLatency.EstimateMs(3, 512, 44100);
+            bool otherOk = Math.Abs(other - 34.8299319) < 1e-4;
+            if (!otherOk) fail++;
+            bool guards = App.PreviewLatency.EstimateMs(0, 1024, 48000) == 0
+                && App.PreviewLatency.EstimateMs(2, 0, 48000) == 0
+                && App.PreviewLatency.EstimateMs(2, 1024, 0) == 0
+                && App.PreviewLatency.EstimateMs(-1, 1024, 48000) == 0;
+            if (!guards) fail++;
+            sb.AppendLine($"PREVIEW LATENCY estimate default={standard:F3} other={other:F3} guards={guards} -> "
+                          + (standardOk && otherOk && guards ? "ok" : "FAIL"));
+
+            bool clampOk = Math.Abs(App.PreviewLatency.Clamp(-5) - 0) < 1e-9
+                && Math.Abs(App.PreviewLatency.Clamp(1e6) - App.PreviewLatency.MaxOffsetMs) < 1e-9
+                && Math.Abs(App.PreviewLatency.Clamp(double.NaN)) < 1e-9
+                && Math.Abs(App.PreviewLatency.Clamp(42.5) - 42.5) < 1e-9;
+            if (!clampOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY clamp negative=0 huge={App.PreviewLatency.Clamp(1e6):F0} "
+                          + $"nan={App.PreviewLatency.Clamp(double.NaN):F0} -> " + (clampOk ? "ok" : "FAIL"));
+
+            // A note whose chart time equals the audio position is drawn on the line only after the
+            // compensation, and the compensation is exactly undone by advancing the audio clock.
+            double playhead = App.PreviewLatency.PlayheadMs(1000.0, 42.6666666);
+            double landing = App.PreviewLatency.PlayheadMs(1000.0 + 42.6666666, 42.6666666);
+            bool playheadOk = Math.Abs(playhead - 957.3333334) < 1e-5
+                && Math.Abs(landing - 1000.0) < 1e-6
+                && Math.Abs(App.PreviewLatency.PlayheadMs(1000.0, -20) - 1000.0) < 1e-9;
+            if (!playheadOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY playhead={playhead:F3} note-at-line={landing:F3} -> "
+                          + (playheadOk ? "ok" : "FAIL"));
+
+            // Starting playback continues from the drawn playhead instead of snapping back by the
+            // offset: the clip starts one offset further in, clamped to the end of the track.
+            double startAt = App.PreviewLatency.StartPositionMs(1000.0, 133.0, 200000.0);
+            bool startOk = Math.Abs(startAt - 1133.0) < 1e-9
+                && Math.Abs(App.PreviewLatency.PlayheadMs(startAt, 133.0) - 1000.0) < 1e-9
+                && Math.Abs(App.PreviewLatency.StartPositionMs(-500.0, 133.0, 200000.0) + 367.0) < 1e-9
+                && Math.Abs(App.PreviewLatency.StartPositionMs(199900.0, 133.0, 200000.0) - 200000.0) < 1e-9
+                && Math.Abs(App.PreviewLatency.StartPositionMs(0.0, 0.0, 200000.0)) < 1e-9;
+            if (!startOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY start={startAt:F3} shown={App.PreviewLatency.PlayheadMs(startAt, 133):F3} -> "
+                          + (startOk ? "ok" : "FAIL"));
+
+            // Seed: calibrated offsets win; otherwise the buffer estimate; negatives land on 0.
+            double seededEstimate = App.PreviewLatency.SeedOffsetMs(0, 0, standard);
+            double seededCalibrated = App.PreviewLatency.SeedOffsetMs(30, 12, standard);
+            double seededNegative = App.PreviewLatency.SeedOffsetMs(20, -60, 40);
+            bool seedOk = Math.Abs(seededEstimate - standard) < 1e-6
+                && Math.Abs(seededCalibrated - 42) < 1e-6
+                && Math.Abs(seededNegative) < 1e-9;
+            if (!seedOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY seed unset={seededEstimate:F3} calibrated={seededCalibrated:F0} "
+                          + $"negative={seededNegative:F0} -> " + (seedOk ? "ok" : "FAIL"));
+
+            // With the same calibration the editor playhead must equal gameplay's render clock.
+            var fake = new FakeClock { NowMs = 1000 };
+            var app = new App.AppController(ChartLibrary.DefaultRoot, fake)
+            {
+                TimingOffsetMs = 114,
+                VisualOffsetMs = 19,
+            };
+            double preview = App.PreviewLatency.PlayheadMs(fake.NowMs, 133);
+            bool matches = Math.Abs(preview - app.VisualTimeMs) < 1e-6;
+            if (!matches) fail++;
+            sb.AppendLine($"PREVIEW LATENCY matches gameplay editor={preview:F3} play={app.VisualTimeMs:F3} -> "
+                          + (matches ? "ok" : "FAIL"));
+
+            // Hit sample gain is its own slider, not a fraction of the music volume.
+            bool volumeOk = App.PreviewLatency.VoiceVolume(-5) == 0f
+                && App.PreviewLatency.VoiceVolume(0) == 0f
+                && Math.Abs(App.PreviewLatency.VoiceVolume(50) - .5f) < 1e-6
+                && App.PreviewLatency.VoiceVolume(100) == 1f
+                && App.PreviewLatency.VoiceVolume(250) == 1f;
+            if (!volumeOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY hit volume 0/50/100/250="
+                          + $"{App.PreviewLatency.VoiceVolume(0):F2}/{App.PreviewLatency.VoiceVolume(50):F2}"
+                          + $"/{App.PreviewLatency.VoiceVolume(100):F2}/{App.PreviewLatency.VoiceVolume(250):F2} -> "
+                          + (volumeOk ? "ok" : "FAIL"));
+
+            // Settings round-trip: 100% + unseeded (-1) are the defaults, and Clamp keeps them legal.
+            var settings = new App.AppSettings();
+            bool defaultsOk = settings.HitSoundVolume == 100 && settings.EditorPreviewOffsetMs < 0;
+            settings.HitSoundVolume = 400;
+            settings.EditorPreviewOffsetMs = 9999;
+            settings.Clamp();
+            bool clampedOk = settings.HitSoundVolume == 100
+                && Math.Abs(settings.EditorPreviewOffsetMs - App.PreviewLatency.MaxOffsetMs) < 1e-9;
+            if (!defaultsOk || !clampedOk) fail++;
+            sb.AppendLine($"PREVIEW LATENCY settings defaults={defaultsOk} clamped={clampedOk} "
+                          + $"hit={settings.HitSoundVolume} offset={settings.EditorPreviewOffsetMs:F0} -> "
+                          + (defaultsOk && clampedOk ? "ok" : "FAIL"));
+
+            sb.AppendLine("preview latency checks failed=" + fail);
+        }
+
         static void CheckVsmJacketCompatibility(StringBuilder sb)
         {
             int fail = 0;
@@ -6226,6 +6347,187 @@ namespace InfinityCreating.EditorTools
                 split ? "ok" : "FAIL"));
 
             sb.AppendLine("gimmick offset checks failed=" + fail);
+        }
+
+        static void CheckSongPackage(StringBuilder sb)
+        {
+            int failed = 0;
+            string scratch = Path.Combine(Path.GetTempPath(), "IcSongPackage_" + Guid.NewGuid().ToString("N"));
+            string charts = Path.Combine(scratch, "Charts");
+            Directory.CreateDirectory(charts);
+
+            void Check(string label, bool ok)
+            {
+                if (!ok) failed++;
+                sb.AppendLine("SONGPACKAGE " + label + " -> " + (ok ? "ok" : "FAIL"));
+            }
+
+            string Zip(string filename, params (string path, string contents)[] entries)
+            {
+                string path = Path.Combine(scratch, filename);
+                using var archive = new ZipArchive(File.Create(path), ZipArchiveMode.Create);
+                foreach (var entry in entries)
+                {
+                    using var writer = new StreamWriter(archive.CreateEntry(entry.path).Open());
+                    writer.Write(entry.contents);
+                }
+                return path;
+            }
+
+            bool Rejected(string path)
+            {
+                try { SongPackage.Import(path, charts); }
+                catch (InvalidDataException) { return true; }
+                return false;
+            }
+
+            try
+            {
+                const string chart = "0,3,120\n";
+                string single = Zip("Single.vsp", ("Opening.vsc", chart), ("Finale.icc", chart),
+                    ("music.ogg", ""), ("preview.ogg", ""), ("jacket.png", ""), ("global.vsm", ""),
+                    ("info.json", "{\"name\":\"Song package fixture\"}"), ("Opening.vsp", "image declaration"),
+                    ("cmpf/Opening/example.txt", "script"));
+                Directory.CreateDirectory(Path.Combine(charts, "Single"));
+                File.WriteAllText(Path.Combine(charts, "Single", "Opening.icc"), chart);
+                var imported = SongPackage.Import(single, charts);
+                var song = ChartLibrary.Scan(charts).Single(s => s.FolderRel == imported.Folder);
+                string difficulty = ChartLibrary.DifficultyPath(song, "Opening");
+                string folder = Path.Combine(charts, imported.Folder);
+                Check("root vsp, existing folder, metadata and assets", imported.Songs == 1 &&
+                    imported.Folder == "Single (2)" && song.Title == "Song package fixture" &&
+                    song.Difficulties.Count == 2 && Path.GetFileName(song.AudioPath) == "music.ogg" &&
+                    Path.GetFileName(song.PreviewPath) == "preview.ogg" && File.Exists(song.JacketPath) &&
+                    File.ReadAllText(Path.Combine(folder, "Opening.vsp")) == "image declaration" &&
+                    File.ReadAllText(Path.Combine(folder, "cmpf", "Opening", "example.txt")) == "script");
+                bool sharedVsm = Path.GetFileName(ChartLibrary.FindGimmickPath(difficulty)) == "global.vsm";
+                File.WriteAllText(Path.ChangeExtension(difficulty, ".vsm"), "");
+                Check("difficulty VSM and shared VSM fallback", sharedVsm &&
+                    Path.GetFileName(ChartLibrary.FindGimmickPath(difficulty)) == "Opening.vsm");
+
+                File.WriteAllText(difficulty, "local edit");
+                var repeated = SongPackage.Import(single, charts);
+                Check("reimport keeps the local edit", repeated.Songs == 0 && repeated.Folder == imported.Folder &&
+                    File.ReadAllText(difficulty) == "local edit");
+
+                var wrapped = SongPackage.Import(Zip("Wrapped.zip", ("export/song/Opening.vsc", chart),
+                    ("export/song/info.json", "{\"name\":\"Wrapped fixture\"}")), charts);
+                var multi = SongPackage.Import(Zip("Collection.zip", ("set1/wrapper/Example/Opening.vsc", chart),
+                    ("set2/Example/Opening.vsc", chart), ("set2/Example/opening.icc", chart)), charts);
+                var songs = ChartLibrary.Scan(charts);
+                var grouped = songs.Where(s => s.FolderRel.StartsWith(multi.Folder + "/", StringComparison.Ordinal)).ToArray();
+                Check("wrapper and deeply nested collection", wrapped.Songs == 1 &&
+                    songs.Any(s => s.FolderRel == wrapped.Folder && s.Title == "Wrapped fixture") &&
+                    multi.Songs == 2 && grouped.Length == 2 && grouped.Any(s =>
+                        s.Difficulties.Count == 1 && Path.GetExtension(s.ChartPathOf("Opening")) == ".icc"));
+
+                const string manifest = "{\"name\":\"Declared collection\",\"color1\":255,\"color2\":16711680}";
+                var declared = SongPackage.Import(Zip("Declared.zip", ("Wrapper/songpack_info.json", manifest),
+                    ("Wrapper/Sub/Opening.vsc", chart)), charts);
+                string manifestPath = Path.Combine(charts, declared.Folder, SongPackInfo.FileName);
+                var declaredSong = ChartLibrary.Scan(charts).Single(s => s.FolderRel == declared.Folder + "/Sub");
+                Check("keep a declared pack with one song", File.ReadAllText(manifestPath) == manifest &&
+                    declaredSong.Pack?.Name == "Declared collection");
+
+                string previous = Zip("Previous.zip", ("songpack_info.json", manifest),
+                    ("Song A/Opening.vsc", chart), ("Song B/Opening.vsc", chart));
+                var first = SongPackage.Import(previous, charts);
+                string previousFolder = Path.Combine(charts, first.Folder);
+                string previousChart = Path.Combine(previousFolder, "Song A", "Opening.vsc");
+                File.Delete(Path.Combine(previousFolder, SongPackInfo.FileName));
+                File.WriteAllText(previousChart, "previous edit");
+                var repaired = SongPackage.Import(previous, charts);
+                Check("restore older imported pack metadata without touching tracks", repaired.Songs == 0 &&
+                    repaired.PackMetadataAdded && repaired.Folder == first.Folder &&
+                    File.ReadAllText(previousChart) == "previous edit" &&
+                    ChartLibrary.Scan(charts).Count(s => s.Pack?.Id == first.Folder) == 2);
+
+#if UNITY_EDITOR_WIN
+                string legacy = Zip("Legacy.zip", ("songpack_info.json", manifest), ("LEGACY/Opening.vsc", chart));
+                byte[] zipBytes = File.ReadAllBytes(legacy);
+                byte[] placeholder = Encoding.ASCII.GetBytes("LEGACY/");
+                // Replace the ASCII name in both ZIP headers with the same-length GBK name 元谋人.
+                byte[] legacyName = { 0xd4, 0xaa, 0xc4, 0xb1, 0xc8, 0xcb };
+                for (int i = 0; i <= zipBytes.Length - placeholder.Length; i++)
+                    if (zipBytes.AsSpan(i, placeholder.Length).SequenceEqual(placeholder))
+                        Array.Copy(legacyName, 0, zipBytes, i, legacyName.Length);
+                File.WriteAllBytes(legacy, zipBytes);
+                var legacyImport = SongPackage.Import(legacy, charts);
+                Check("legacy GBK directory name", File.Exists(Path.Combine(charts,
+                    legacyImport.Folder, "元谋人", "Opening.vsc")));
+#endif
+
+                int directoryCount = Directory.GetDirectories(charts).Length;
+                string rawVsp = Path.Combine(scratch, "Images.vsp");
+                File.WriteAllText(rawVsp, "image declaration");
+                Check("reject traversal, sidecar, and project-only archives", Rejected(Zip("Invalid.zip",
+                    ("Opening.vsc", chart), ("../../escape.txt", "outside"))) && Rejected(rawVsp) &&
+                    Rejected(Zip("Project.zip", ("vs-chart.json", "{}"))) &&
+                    !File.Exists(Path.Combine(scratch, "escape.txt")) &&
+                    Directory.GetDirectories(charts).Length == directoryCount &&
+                    Directory.GetDirectories(scratch, "Charts.import-*").Length == 0);
+            }
+            finally { Directory.Delete(scratch, true); }
+            sb.AppendLine("song package checks failed=" + failed);
+        }
+
+        static void CheckSongPackCategories(StringBuilder sb)
+        {
+            int failed = 0;
+            string scratch = Path.Combine(Path.GetTempPath(), "IcSongPackInfo_" + Guid.NewGuid().ToString("N"));
+            string primary = Path.Combine(scratch, "Charts"), secondary = Path.Combine(scratch, "Steam");
+            const string manifest = "{\"name\":\"Shared \\\"Pack\\\"\",\"description\":\"\\u66f2\\u5305\"," +
+                "\"color1\":16771253,\"color2\":11787741,\"songs\":[9000]}";
+
+            void Put(string root, string relative, string contents)
+            {
+                string path = Path.Combine(root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, contents);
+            }
+
+            void Check(string label, bool ok)
+            {
+                if (!ok) failed++;
+                sb.AppendLine("SONGPACKINFO " + label + " -> " + (ok ? "ok" : "FAIL"));
+            }
+
+            try
+            {
+                Put(primary, "Bread/songpack_info.json", manifest);
+                Put(primary, "Bread/Alpha/Opening.vsc", "");
+                Put(secondary, "Bread/songpack_info.json", "{\"name\":\"Lower priority\"}");
+                Put(secondary, "Bread/Alpha/Opening.icc", "");
+                Put(secondary, "Bread/Beta/Finale.vsc", "");
+                Put(secondary, "Other/songpack_info.json", manifest);
+                Put(secondary, "Other/Gamma/Opening.vsc", "");
+                Put(secondary, "Broken/songpack_info.json", "invalid JSON");
+                Put(secondary, "Broken/Delta/Opening.vsc", "");
+                Put(secondary, "Solo/Opening.vsc", "");
+                Put(secondary, "Empty/songpack_info.json", "{\"name\":\"Empty pack\"}");
+                var songs = ChartLibrary.Scan(new[] { primary, secondary });
+                var query = new SongQuery { PackId = "bread" };
+                var bread = query.Apply(songs);
+                var alpha = bread.FirstOrDefault(s => s.FolderRel == "Bread/Alpha");
+                Check("folder membership and metadata across roots", bread.Count == 2 &&
+                    bread.All(s => s.Pack == alpha?.Pack) && alpha?.Pack?.Name == "Shared \"Pack\"" &&
+                    alpha.Pack.Description == "曲包" && alpha.Pack.Color1 == 16771253 &&
+                    alpha.Pack.Color2 == 11787741 && Path.GetExtension(alpha.ChartPathOf("Opening")) == ".icc");
+
+                var categories = SongQuery.CollectPacks(songs);
+                Check("same names stay separate and empty folders do not add categories", categories.Count == 2 &&
+                    categories[0].Id == "Bread" && categories[1].Id == "Other");
+                query.Search = "beta";
+                query.Difficulty = "finale";
+                Check("pack combines with text and difficulty filters", query.Apply(songs).Count == 1);
+                query.Search = query.Difficulty = string.Empty;
+                query.PackId = string.Empty;
+                Check("unpacked charts include loose songs and invalid manifests", query.Apply(songs).Count == 2);
+                query.PackId = null;
+                Check("all songs includes packed and unpacked charts", query.Apply(songs).Count == 5);
+            }
+            finally { Directory.Delete(scratch, true); }
+            sb.AppendLine("song pack category checks failed=" + failed);
         }
 
         /// <summary>

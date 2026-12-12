@@ -243,6 +243,7 @@ namespace InfinityCreating
                 app.StartPlay();
             lastState = app.State;
             UpdateActiveFrameRate();
+            ScanPortableSongPackages();
         }
 
         // --------------------------------------------------------------- settings
@@ -443,13 +444,18 @@ namespace InfinityCreating
         List<string> detectedSongRoots = new List<string>();
 
         /// <summary>Rescans every root (portable Charts, player folders, Steam libraries).</summary>
-        void RefreshChartLibrary(bool reportToSongSelect)
+        bool RefreshChartLibrary(bool reportToSongSelect)
         {
-            if (app == null) return;
+            if (app == null) return false;
             bool ok = app.ReloadLibrary(ResolveChartRoots());
-            if (ok) skin.ClearChartJacketCache();
+            if (ok)
+            {
+                skin.ClearChartJacketCache();
+                ChartStatsService.ClearCache();
+            }
             if (reportToSongSelect)
                 songSelectView.ShowNotice(ok ? app.LibraryRefreshMessage : app.LastError);
+            return ok;
         }
 
         // ----------------------------------------------------------------- update
@@ -458,6 +464,7 @@ namespace InfinityCreating
             menuTransition.Advance(Time.unscaledTime);
             long traceStart = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             long traceAllocStart = traceFrameSpikes ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            TickSongPackages();
             HandleKeys();
             TickSongPreview();
             TickCalibration();
@@ -1607,7 +1614,7 @@ namespace InfinityCreating
                         app.SelectSong, app.SelectDifficulty, () => app.StartPlay(),
                         () => NavigateMenu(app.OpenMainMenu, true),
                         () => NavigateMenu(app.OpenSettings), RefreshLibraryFromDisk,
-                        () => NavigateMenu(OpenSelectedChart));
+                        () => NavigateMenu(OpenSelectedChart), ImportSongPackage, songPackageImport != null);
                     break;
 
                 case App.AppState.ChartEditor:
@@ -1704,6 +1711,7 @@ namespace InfinityCreating
             // Re-resolve every time: a portable Charts directory may be created after startup,
             // especially during the first run or while the game is waiting on song select.
             RefreshChartLibrary(true);
+            ScanPortableSongPackages();
         }
 
         void ApplySettingsResult(in SettingsResult result)
@@ -1720,7 +1728,7 @@ namespace InfinityCreating
                 if (displayChanged) ApplyDisplaySettings();
             }
             if (result.Commit) SaveSettings();
-            if (result.Command == SettingsCommand.ReloadLibrary) RefreshChartLibrary(true);
+            if (result.Command == SettingsCommand.ReloadLibrary) RefreshLibraryFromDisk();
             if (result.Command == SettingsCommand.Back) NavigateMenu(app.CloseSettings, true);
             if (result.Command == SettingsCommand.Calibrate)
                 NavigateMenu(() =>

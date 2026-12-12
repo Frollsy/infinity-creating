@@ -20,6 +20,8 @@ namespace InfinityCreating
         string lastDraftText;
         Exception draftFailure;
         float draftAfter;
+        bool editorTuningDirty;
+        float editorTuningSaveAt;
         static string EditorStorage => Path.Combine(GameRoot, SaveDirectoryName, "ChartEditor");
         static string PortableCharts => Path.Combine(GameRoot, "Charts");
 
@@ -52,9 +54,48 @@ namespace InfinityCreating
             var doc = new ChartDocument(ChartLibrary.DifficultyPath(song, difficulty), App.AppController.InitialBpm(song), EditorStorage);
             StopEditorAudio(true);
             chartEditor.Open(song, difficulty, doc);
+            chartEditor.ApplyAudioTuning(settings.HitSoundVolume, ResolveEditorPreviewOffset());
             lastDraftText = doc.Text;
             draftFailure = null;
             editorAudioLoad = StartCoroutine(LoadEditorAudio(song.AudioPath));
+        }
+
+        /// <summary>
+        /// Chart time to draw at the judgement line. The editor clock follows <c>dspTime</c> (the mixer),
+        /// while the player hears the mix one output buffer later; drawing at raw <c>NowMs</c> puts the
+        /// line ahead of the song and of the hit click by that latency. See <see cref="App.PreviewLatency"/>.
+        /// </summary>
+        double EditorPlayheadMs =>
+            App.PreviewLatency.PlayheadMs(audioClock.NowMs, chartEditor.PreviewOffsetMs);
+
+        /// <summary>
+        /// The saved preview offset, seeded on first use: a calibrated timing/visual offset already
+        /// describes this machine's output latency, so it wins over the DSP buffer estimate.
+        /// </summary>
+        double ResolveEditorPreviewOffset()
+        {
+            if (settings.EditorPreviewOffsetMs >= 0) return settings.EditorPreviewOffsetMs;
+            AudioSettings.GetDSPBufferSize(out int samplesPerBuffer, out int numBuffers);
+            settings.EditorPreviewOffsetMs = App.PreviewLatency.SeedOffsetMs(settings.TimingOffsetMs,
+                settings.VisualOffsetMs,
+                App.PreviewLatency.EstimateMs(numBuffers, samplesPerBuffer, AudioSettings.outputSampleRate));
+            editorTuningDirty = true;
+            return settings.EditorPreviewOffsetMs;
+        }
+
+        /// <summary>Copies slider moves into the settings and saves them once the user stops dragging.</summary>
+        void SyncEditorAudioTuning()
+        {
+            if (chartEditor.ConsumeAudioTuningChange())
+            {
+                settings.HitSoundVolume = chartEditor.HitSoundVolume;
+                settings.EditorPreviewOffsetMs = App.PreviewLatency.Clamp(chartEditor.PreviewOffsetMs);
+                editorTuningDirty = true;
+                editorTuningSaveAt = Time.unscaledTime + .8f;
+            }
+            if (!editorTuningDirty || Time.unscaledTime < editorTuningSaveAt) return;
+            editorTuningDirty = false;
+            SaveSettings();
         }
 
         IEnumerator LoadEditorAudio(string path)
@@ -76,7 +117,7 @@ namespace InfinityCreating
             }
             if (chartEditor.Playing)
             {
-                chartEditor.Cursor = audioClock.NowMs;
+                chartEditor.Cursor = EditorPlayheadMs;
                 chartEditor.Playing = false;
             }
             audioClock.Pause();
@@ -112,13 +153,17 @@ namespace InfinityCreating
             double now = AudioSettings.dspTime;
             double lead = Math.Max(.035, 2.0 * samplesPerBuffer / AudioSettings.outputSampleRate);
             double start = now + lead;
-            editorStartMs = ms;
+            // The playhead is drawn `PreviewOffsetMs` behind the mix, so starting the clip at `ms`
+            // would snap the drawn time back by the offset on the first frame. Start that much
+            // further in and the playhead continues from `ms` (App.PreviewLatency.StartPositionMs).
+            double playFrom = App.PreviewLatency.StartPositionMs(ms, chartEditor.PreviewOffsetMs, track.LengthMs);
+            editorStartMs = playFrom;
             audioClock.AudioDriven = true;
             audioClock.SetSpeed(1);
             track.SetSpeed(1);
             track.SetVolume(settings.MusicVolume / 100f);
-            track.PlayScheduledFrom(ms, start);
-            audioClock.StartAt(ms, start);
+            track.PlayScheduledFrom(playFrom, start);
+            audioClock.StartAt(playFrom, start);
             chartEditor.Playing = true;
             QueueEditorHits(now);
         }
@@ -127,17 +172,19 @@ namespace InfinityCreating
         {
             if (chartEditor.HitSoundEnabled)
                 editorHitSound.Update(chartEditor.Document.Chart, audioClock, now,
-                    Math.Max(editorStartMs, chartEditor.Cursor), track.LengthMs, .65f * settings.MusicVolume / 100f);
+                    Math.Max(editorStartMs, chartEditor.Cursor), track.LengthMs,
+                    App.PreviewLatency.VoiceVolume(chartEditor.HitSoundVolume));
             else editorHitSound.Stop();
         }
 
         void TickEditor()
         {
             if (app.State != App.AppState.ChartEditor) return;
+            SyncEditorAudioTuning();
             if (chartEditor.Playing)
             {
                 audioClock.Advance(Time.unscaledDeltaTime * 1000.0);
-                chartEditor.Cursor = audioClock.NowMs;
+                chartEditor.Cursor = EditorPlayheadMs;
                 if (chartEditor.Cursor >= track.LengthMs)
                 {
                     StopEditorAudio(false);
@@ -174,6 +221,11 @@ namespace InfinityCreating
         {
             if (!TryWriteEditorDraft()) return;
             StopEditorAudio(true);
+            if (editorTuningDirty)
+            {
+                editorTuningDirty = false;
+                SaveSettings();
+            }
             chartEditor.Open(null, null, null);
             if (editorReturn == App.AppState.SongSelect) OpenSongSelect(false);
             else app.OpenMainMenu();
@@ -321,7 +373,8 @@ namespace InfinityCreating
 #if UNITY_EDITOR
             return UnityEditor.EditorUtility.OpenFilePanel(music ? "选择音乐" : "选择曲绘", "", music ? "ogg" : "png,jpg,jpeg");
 #elif UNITY_STANDALONE_WIN
-            return EditorFilePicker.Open(music);
+            return EditorFilePicker.Open(music ? "选择音乐" : "选择曲绘",
+                music ? "OGG 音乐\0*.ogg\0\0" : "曲绘\0*.png;*.jpg;*.jpeg\0\0");
 #else
             return null;
 #endif
@@ -359,7 +412,7 @@ namespace InfinityCreating
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool GetOpenFileName([In, Out] OpenFileName request);
 
-        public static string Open(bool music)
+        public static string Open(string title, string filter)
         {
             const int capacity = 32768;
             IntPtr buffer = Marshal.AllocHGlobal(capacity * sizeof(char));
@@ -368,8 +421,8 @@ namespace InfinityCreating
                 Marshal.WriteInt16(buffer, 0);
                 var request = new OpenFileName
                 {
-                    Title = music ? "选择音乐" : "选择曲绘",
-                    Filter = music ? "OGG 音乐\0*.ogg\0\0" : "曲绘\0*.png;*.jpg;*.jpeg\0\0",
+                    Title = title,
+                    Filter = filter,
                     File = buffer, MaxFile = capacity
                 };
                 return GetOpenFileName(request) ? Marshal.PtrToStringUni(buffer) : null;

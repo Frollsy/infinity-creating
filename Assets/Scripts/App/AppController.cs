@@ -324,7 +324,7 @@ namespace InfinityCreating.App
                 var session = new Play.PlaySession { Autoplay = IsEditorTest ? editorTestAutoplay : autoplay };
                 double bpm = InitialBpm(song);
                 session.Build(chart, bpm);
-                string vsmPath = Path.ChangeExtension(chartPath, ".vsm");
+                string vsmPath = ChartLibrary.FindGimmickPath(chartPath);
                 var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
                 var vsp = VspCatalog.LoadForChart(chartPath);
                 vsp.AddTimelineDiagnostics(vsm);

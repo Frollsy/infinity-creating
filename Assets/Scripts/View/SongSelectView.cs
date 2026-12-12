@@ -6,7 +6,7 @@ using UnityEngine;
 namespace InfinityCreating.View
 {
     /// <summary>Modern master-detail song browser. All filtering/sorting lives in SongQuery.</summary>
-    public sealed class SongSelectView
+    public sealed partial class SongSelectView
     {
         enum FocusZone
         {
@@ -39,12 +39,27 @@ namespace InfinityCreating.View
             revealSelectedNext = true;
         }
 
+        public void RevealImportedSong(SongPackInfo pack)
+        {
+            query.Search = string.Empty;
+            query.Difficulty = string.Empty;
+            query.PackId = pack?.Id;
+            RequestFocus(false);
+        }
+
         public void Draw(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, int selectedSongIndex, int selectedDifficultyIndex,
             SkinProvider skin, string externalError, Action<int> selectSong, Action<int> selectDifficulty,
-            Action play, Action back, Action settings, Action refreshLibrary, Action edit)
+            Action play, Action back, Action settings, Action refreshLibrary, Action edit,
+            Action importPackage, bool importingPackage)
         {
             ui.Begin(atmosphere);
             errorMessage = externalError ?? string.Empty;
+
+            if (choosingPack)
+            {
+                DrawPackPicker(songs);
+                return;
+            }
 
             var backRect = ui.At(120, 66, 150, 58);
             if (ui.Button(backRect, "‹ 返回", focus == FocusZone.Search, false, true, 19f))
@@ -58,11 +73,19 @@ namespace InfinityCreating.View
 
             ui.Label("选择歌曲", ui.At(310, 54, 650, 72), 45f, ModernUi.Text, true);
             ui.Label("选择曲目与难度后开始游玩", ui.At(314, 122, 700, 32), 18f, ModernUi.TextDim);
+            var importRect = ui.At(1100, 70, 220, 62);
+            if (ui.Button(importRect, importingPackage ? "读取曲包中…" : "导入曲包",
+                false, false, !importingPackage, 18f))
+            {
+                importPackage();
+                Event.current.Use();
+                return;
+            }
             var refreshRect = ui.At(1340, 70, 220, 62);
-            if (ui.Button(refreshRect, "刷新曲库", false, false, true, 18f))
+            if (ui.Button(refreshRect, "刷新曲库", false, false, true, 18f) ||
+                (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.F5))
             {
                 refreshLibrary();
-                ChartStatsService.ClearCache();
                 Event.current.Use();
             }
             var settingsRect = ui.At(1580, 70, 220, 62);
@@ -76,7 +99,7 @@ namespace InfinityCreating.View
             var detailPanel = ui.At(990, 190, 810, 760);
             ui.PanelRect(detailPanel, ModernUi.MenuPanel, ModernUi.Line);
 
-            DrawSearchAndFilters();
+            DrawSearchAndFilters(songs);
             List<SongEntry> filtered = query.Apply(songs);
             bool selectionChanged = NormalizeSelection(filtered, songs, selectedSongIndex, selectSong);
             if (revealSelectedNext || selectionChanged)
@@ -109,6 +132,11 @@ namespace InfinityCreating.View
             ui.Divider(1392, 398, 330);
             ui.Label("BPM", ui.At(1392, 420, 90, 26), 15f, ModernUi.TextDim);
             ui.Label(selected.BpmDisplay, ui.At(1392, 450, 250, 36), 24f, ModernUi.Text, true);
+            if (selected.Pack != null)
+            {
+                DrawPackColors(selected.Pack, 1392, 511, 4, 32);
+                ui.Label(selected.Pack.Name, ui.At(1408, 511, 332, 32), 17f, ModernUi.TextDim);
+            }
             ui.Label("难度", ui.At(1044, 594, 100, 30), 17f, ModernUi.TextDim, true);
             DrawDifficulties(selected, diff, selectedDifficultyIndex, selectDifficulty);
             DrawChartStats(selected, diff);
@@ -125,7 +153,7 @@ namespace InfinityCreating.View
                 edit();
                 Event.current.Use();
             }
-            HandleKeyboard(filtered, songs, diff, selectSong, selectDifficulty, play, back, settings, refreshLibrary);
+            HandleKeyboard(filtered, songs, diff, selectSong, selectDifficulty, play, back, settings);
             if (!string.IsNullOrEmpty(errorMessage))
                 DrawError();
             if (!string.IsNullOrEmpty(notice) && Time.unscaledTime < noticeUntil)
@@ -140,7 +168,7 @@ namespace InfinityCreating.View
             revealSelectedNext = true;
         }
 
-        void DrawSearchAndFilters()
+        void DrawSearchAndFilters(IReadOnlyList<SongEntry> songs)
         {
             var panel = ui.At(120, 190, 810, 760);
             ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
@@ -177,6 +205,7 @@ namespace InfinityCreating.View
                 ToggleSort(SongSortMode.Bpm);
 
             ui.Label("难度筛选", ui.At(148, 294, 150, 28), 15f, ModernUi.TextDim);
+            DrawPackFilter(songs);
         }
 
         void DrawSongList(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, List<SongEntry> filtered, int selectedSongIndex,
@@ -314,12 +343,7 @@ namespace InfinityCreating.View
             string directory = Path.GetDirectoryName(chartPath);
             if (string.IsNullOrEmpty(directory)) return default;
 
-            string vsmPath = Path.Combine(directory, difficulty + ".vsm");
-            if (!File.Exists(vsmPath))
-            {
-                string globalMod = Path.Combine(directory, "GLOBAL.vsm");
-                vsmPath = File.Exists(globalMod) ? globalMod : null;
-            }
+            string vsmPath = ChartLibrary.FindGimmickPath(chartPath);
 
             // The original keys custom-chart stats by <LOCALAPPDATA>/VIVIDSTASIS/Custom Songs/<folder>/.
             // The .vmv written by the game also lives there, so the gimmick weight has to be looked up
@@ -382,8 +406,7 @@ namespace InfinityCreating.View
         }
 
         void HandleKeyboard(List<SongEntry> filtered, IReadOnlyList<SongEntry> songs, int diff,
-            Action<int> selectSong, Action<int> selectDifficulty, Action play, Action back, Action settings,
-            Action refreshLibrary)
+            Action<int> selectSong, Action<int> selectDifficulty, Action play, Action back, Action settings)
         {
             Event ev = Event.current;
             if (ev.type != EventType.KeyDown) return;
@@ -405,13 +428,6 @@ namespace InfinityCreating.View
             if (ev.keyCode == KeyCode.F2)
             {
                 settings();
-                ev.Use();
-                return;
-            }
-            if (ev.keyCode == KeyCode.F5)
-            {
-                refreshLibrary();
-                ChartStatsService.ClearCache();
                 ev.Use();
                 return;
             }
@@ -507,7 +523,7 @@ namespace InfinityCreating.View
         {
             ui.Label("没有符合条件的曲目", ui.At(166, 460, 720, 60), 30f, ModernUi.Text, true,
                 TextAnchor.MiddleCenter);
-            ui.Label("尝试清空搜索词或切换难度筛选。", ui.At(166, 526, 720, 42), 18f,
+            ui.Label("尝试清空搜索词，或切换曲包、难度筛选。", ui.At(166, 526, 720, 42), 18f,
                 ModernUi.TextDim, false, TextAnchor.MiddleCenter);
         }
 
@@ -521,7 +537,7 @@ namespace InfinityCreating.View
         void DrawFooter()
         {
             ui.Divider(120, 1002, 1680);
-            ui.Label("↑ ↓ 曲目   ← → 难度   / 搜索   S 排序   F 筛选   F2 设置   F5 刷新   Enter 开始   Esc 返回",
+            ui.Label("↑ ↓ 曲目   ← → 难度   / 搜索   S 排序   F 筛选   P 曲包   F2 设置   F5 刷新   Enter 开始   Esc 返回",
                 ui.At(120, 1020, 1120, 32), 15f, ModernUi.TextDim);
             ui.Label("鼠标：点击选择 · 滚轮浏览", ui.At(1330, 1020, 470, 32), 15f,
                 ModernUi.TextDim, false, TextAnchor.MiddleRight);

@@ -18,6 +18,8 @@ namespace InfinityCreating
     {
         public string Search { get; set; } = string.Empty;
         public string Difficulty { get; set; } = string.Empty;
+        /// <summary>Null shows all songs. An empty ID shows songs outside declared packs.</summary>
+        public string PackId { get; set; }
         public SongSortMode SortMode { get; set; } = SongSortMode.Title;
         public bool Descending { get; set; }
 
@@ -31,7 +33,8 @@ namespace InfinityCreating
             for (int i = 0; i < songs.Count; i++)
             {
                 var song = songs[i];
-                if (song == null) continue;
+                if (song == null || (PackId != null &&
+                    !PackId.Equals(song.Pack?.Id ?? string.Empty, StringComparison.OrdinalIgnoreCase))) continue;
                 if (needle.Length > 0 &&
                     (song.Title ?? string.Empty).IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0 &&
                     (song.Artist ?? string.Empty).IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0)
@@ -73,6 +76,20 @@ namespace InfinityCreating
 
             if (result != 0) return result;
             return string.Compare(a.FolderRel, b.FolderRel, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static List<SongPackInfo> CollectPacks(IReadOnlyList<SongEntry> songs)
+        {
+            var result = new List<SongPackInfo>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var song in songs)
+                if (song?.Pack != null && ids.Add(song.Pack.Id)) result.Add(song.Pack);
+            result.Sort((a, b) =>
+            {
+                int name = StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+                return name != 0 ? name : StringComparer.OrdinalIgnoreCase.Compare(a.Id, b.Id);
+            });
+            return result;
         }
 
         public static List<string> CollectDifficulties(IReadOnlyList<SongEntry> songs)
