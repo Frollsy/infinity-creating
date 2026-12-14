@@ -44,6 +44,9 @@ namespace InfinityCreating.View
             var go = new GameObject("WorldHud");
             go.transform.SetParent(parent, false);
             root = go.transform;
+            // Keep the HUD at one VSP priority. Its background, boxes and glyphs must follow
+            // draw order even when perspective sorting would put distant corners behind them.
+            go.AddComponent<UnityEngine.Rendering.SortingGroup>().sortingOrder = RenderPriority.JudgmentDisplay;
             skin = skinProvider;
             overlay = skin != null ? skin.HudOverlay() : null;
 
@@ -328,11 +331,11 @@ namespace InfinityCreating.View
             var renderer = Take();
             renderer.sprite = sprite;
             renderer.color = tint;
-            renderer.sortingOrder = RenderPriority.JudgmentDisplay;
+            renderer.sortingOrder = used;
             renderer.transform.localPosition = new Vector3(
                 x + width * 0.5f,
                 180f - top - height * 0.5f,
-                -used * 0.00001f);
+                0f);
             Vector2 native = sprite.bounds.size;
             renderer.transform.localScale = new Vector3(
                 width / Mathf.Max(0.0001f, native.x),

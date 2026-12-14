@@ -78,8 +78,8 @@ namespace InfinityCreating.View
         readonly Dictionary<string, JacketCacheEntry> chartJackets =
             new Dictionary<string, JacketCacheEntry>(StringComparer.OrdinalIgnoreCase);
         readonly LinkedList<string> jacketLru = new LinkedList<string>();
-        readonly Dictionary<string, Texture2D> chartThumbnails =
-            new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, RenderTexture> chartThumbnails =
+            new Dictionary<string, RenderTexture>(StringComparer.OrdinalIgnoreCase);
         readonly LinkedList<string> thumbnailLru = new LinkedList<string>();
         readonly HashSet<string> failedJackets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Texture2D> chartImages =
@@ -918,75 +918,139 @@ namespace InfinityCreating.View
             chartImageBytes = 0;
         }
 
-        /// <summary>Small cached cover for song-list rows; avoids retaining many full-resolution jackets.</summary>
-        public Texture2D ChartJacketThumbnail(SongEntry song)
+        UnityWebRequest menuRequest;
+        string loadingPath, wantedDetail, wantedRow;
+
+        // Repaint only advertises current demand. Never read, decode or wait for a GPU
+        // readback here. A thumbnail can stand in for a detail cover while it loads.
+        public Texture MenuJacket(SongEntry song, bool thumbnail)
         {
-            string path = song == null ? null : song.JacketPath;
+            string path = song?.JacketPath;
             if (string.IsNullOrEmpty(path) || !LoadExternalArt) return null;
+            path = QualifiedPath(path);
+            if (chartJackets.TryGetValue(path, out var full))
+            {
+                Touch(jacketLru, path);
+                return full.Texture;
+            }
+            chartThumbnails.TryGetValue(path, out var small);
+            if (small != null && !small.IsCreated())
+            {
+                // Render textures can be lost across graphics device / display changes.
+                thumbnailBytes -= (long)small.width * small.height * 4;
+                chartThumbnails.Remove(path);
+                thumbnailLru.Remove(path);
+                DestroyTexture(small);
+                small = null;
+            }
+            if (small != null) Touch(thumbnailLru, path);
+            if (!failedJackets.Contains(path))
+            {
+                if (!thumbnail) wantedDetail = path;
+                else if (small == null && wantedRow == null) wantedRow = path;
+            }
+            return small;
+        }
+
+        // One local request in flight. Rebuild demand every frame so fast scrolling
+        // cannot leave a backlog of covers belonging to an earlier search.
+        public void TickMenuJackets()
+        {
+            string detail = wantedDetail, row = wantedRow;
+            wantedDetail = wantedRow = null;
+            if (menuRequest != null)
+            {
+                if (!menuRequest.isDone) return;
+                using var completed = menuRequest;
+                menuRequest = null;
+                if (completed.result != UnityWebRequest.Result.Success)
+                {
+                    failedJackets.Add(loadingPath);
+                    return;
+                }
+                var source = DownloadHandlerTexture.GetContent(completed);
+                if (source == null)
+                {
+                    failedJackets.Add(loadingPath);
+                    return;
+                }
+                try
+                {
+                    if (!chartThumbnails.ContainsKey(loadingPath))
+                        CacheThumbnail(loadingPath, source);
+                    if (loadingPath == detail && !chartJackets.ContainsKey(loadingPath))
+                    {
+                        source.filterMode = FilterMode.Bilinear;
+                        source.wrapMode = TextureWrapMode.Clamp;
+                        CacheJacket(loadingPath, source);
+                        source = null;
+                    }
+                }
+                finally
+                {
+                    if (source != null) DestroyTexture(source);
+                }
+            }
+
+            if (detail != null && chartJackets.ContainsKey(detail)) detail = null;
+            if (row != null && chartThumbnails.ContainsKey(row)) row = null;
+            string next = detail ?? row;
+            if (next == null) return;
+            loadingPath = next;
+            try
+            {
+                menuRequest = UnityWebRequestTexture.GetTexture(new Uri(next).AbsoluteUri, true);
+                menuRequest.SendWebRequest();
+            }
+            catch (Exception ex)
+            {
+                menuRequest?.Dispose();
+                menuRequest = null;
+                failedJackets.Add(next);
+                Debug.LogWarning($"[Infinity/Creating] menu jacket failed: {next} ({ex.Message})");
+            }
+        }
+
+        // Explicit synchronous load for callers outside the menu repaint path.
+        public RenderTexture ChartJacketThumbnail(SongEntry song)
+        {
+            if (string.IsNullOrEmpty(song?.JacketPath) || !LoadExternalArt) return null;
+            string path = QualifiedPath(song.JacketPath);
             if (chartThumbnails.TryGetValue(path, out var cached))
             {
                 Touch(thumbnailLru, path);
                 return cached;
             }
-            if (failedJackets.Contains(path) || !File.Exists(path)) return null;
+            var source = Jacket(path);
+            return source == null ? null : CacheThumbnail(path, source);
+        }
 
-            Texture2D source = null;
+        RenderTexture CacheThumbnail(string path, Texture2D source)
+        {
+            float scale = Mathf.Min(1f, 256f / Mathf.Max(source.width, source.height));
+            int width = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
+            int height = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
+            var thumb = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32,
+                RenderTextureReadWrite.sRGB)
+            {
+                name = "JacketThumb_" + Path.GetFileNameWithoutExtension(path),
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var previous = RenderTexture.active;
             try
             {
-                source = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                if (!source.LoadImage(File.ReadAllBytes(path), true))
-                {
-                    failedJackets.Add(path);
-                    return null;
-                }
-                int width = Mathf.Min(256, source.width);
-                int height = Mathf.Max(1, Mathf.RoundToInt(source.height * (width / (float)source.width)));
-                if (height > 256)
-                {
-                    height = 256;
-                    width = Mathf.Max(1, Mathf.RoundToInt(source.width * (height / (float)source.height)));
-                }
-
-                var thumb = new Texture2D(width, height, TextureFormat.RGBA32, false)
-                {
-                    name = "JacketThumb_" + Path.GetFileNameWithoutExtension(path),
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp,
-                };
-                var previous = RenderTexture.active;
-                var rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32,
-                    RenderTextureReadWrite.sRGB);
-                try
-                {
-                    Graphics.Blit(source, rt);
-                    RenderTexture.active = rt;
-                    thumb.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                    thumb.Apply(false, true);
-                }
-                finally
-                {
-                    RenderTexture.active = previous;
-                    RenderTexture.ReleaseTemporary(rt);
-                }
-
-                chartThumbnails[path] = thumb;
-                thumbnailBytes += (long)width * height * 4;
-                thumbnailLru.AddLast(path);
-                TrimThumbnailCache(path);
-                return thumb;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[Infinity/Creating] jacket thumbnail failed: {path} ({ex.Message})");
-                failedJackets.Add(path);
-                return null;
+                Graphics.Blit(source, thumb);
             }
             finally
             {
-                // Temporary decode buffer is not shown anywhere; free it before the next thumbnail
-                // to avoid retaining several full-resolution covers until end of frame.
-                if (source != null) UnityEngine.Object.DestroyImmediate(source);
+                RenderTexture.active = previous;
             }
+            chartThumbnails[path] = thumb;
+            thumbnailBytes += (long)width * height * 4;
+            thumbnailLru.AddLast(path);
+            TrimThumbnailCache(path);
+            return thumb;
         }
 
         /// <summary>
@@ -1134,6 +1198,9 @@ namespace InfinityCreating.View
 
         public void ClearChartJacketCache()
         {
+            menuRequest?.Dispose();
+            menuRequest = null;
+            loadingPath = wantedDetail = wantedRow = null;
             foreach (var entry in chartJackets.Values)
                 if (entry.Texture != null) DestroyTexture(entry.Texture);
             foreach (var texture in chartThumbnails.Values)

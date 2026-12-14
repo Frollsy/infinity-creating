@@ -158,10 +158,9 @@ namespace InfinityCreating.View
 
         void DrawJacket(Rect rect, SongEntry song, SkinProvider skin, bool thumbnail)
         {
+            if (Event.current.type != EventType.Repaint) return;
             PanelRect(rect, new Color32(0x0A, 0x0D, 0x13, 0xFF), Line);
-            var texture = skin != null
-                ? (thumbnail ? skin.ChartJacketThumbnail(song) : skin.ChartJacket(song))
-                : null;
+            var texture = skin?.MenuJacket(song, thumbnail);
             if (texture != null)
             {
                 GUI.DrawTexture(rect, texture, ScaleMode.ScaleAndCrop, true);

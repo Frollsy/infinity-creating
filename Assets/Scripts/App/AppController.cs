@@ -26,7 +26,7 @@ namespace InfinityCreating.App
     public sealed class AppController : Play.Cmpf.ICmpfJudge, Play.Cmpf.ICmpfGameVars
     {
         readonly ITimeSource clock;
-        readonly List<SongEntry> songs = new List<SongEntry>();
+        List<SongEntry> songs = new List<SongEntry>();
         int songIndex;
         int diffIndex;
         string loadedChartId;
@@ -560,8 +560,8 @@ namespace InfinityCreating.App
                 return false;
             }
 
-            songs.Clear();
-            songs.AddRange(refreshed);
+            // Publish a new snapshot even when a rescan returns the same number of songs.
+            songs = refreshed;
             chartRoots.Clear();
             chartRoots.AddRange(next);
             if (songs.Count == 0)

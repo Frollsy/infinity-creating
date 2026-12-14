@@ -100,11 +100,11 @@ namespace InfinityCreating.Play
         /// Used to stop iterating once notes are far above the field.
         /// </summary>
         public static double FutureDistance(double alignment, double yOffset, double driven, double beatsPerSecond,
-            double scroll, double wave, double boostTime, double boostDistance)
+            double scroll, double wave, double boostTime, double boostDistance, double padding = 0)
         {
             if (scroll == 0) return double.PositiveInfinity;
             double center = alignment + 144 + yOffset * 0.1 * scroll - driven * beatsPerSecond * 22 * scroll;
-            double radius = Math.Abs(wave * 0.2) + Math.Abs(boostDistance);
+            double radius = Math.Abs(wave * 0.2) + Math.Abs(boostDistance) + padding;
             double distance = (scroll > 0 ? center + 25 + radius : 205 - center + radius) / (0.1 * Math.Abs(scroll));
             distance = Math.Max(distance, boostDistance != 0 ? Math.Max(0, boostTime) : 0);
             return double.IsFinite(distance) ? distance + 1e-6 : double.PositiveInfinity;
@@ -573,7 +573,7 @@ namespace InfinityCreating.Play
 
         public double FutureDistance(int lane) => FutureDistance(lane, 0);
 
-        public double FutureDistance(int lane, int groupId)
+        public double FutureDistance(int lane, int groupId, double padding = 0)
         {
             return NoteMotion.FutureDistance(
                 0.0,
@@ -583,13 +583,13 @@ namespace InfinityCreating.Play
                 ScrollForLane(lane, groupId),
                 Wave,
                 LaneBoostTime(lane),
-                LaneBoostDistance(lane))
+                LaneBoostDistance(lane), padding)
                 + laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
                 + GroupLaneYOffsetB(groupId, lane);
         }
 
         /// <summary>Culling horizon for a wide bar, with the wide channel applied.</summary>
-        public double FutureDistanceWide(int lane, int groupId, int mask)
+        public double FutureDistanceWide(int lane, int groupId, int mask, double padding = 0)
         {
             return NoteMotion.FutureDistance(
                 0.0,
@@ -600,7 +600,7 @@ namespace InfinityCreating.Play
                 ScrollForLane(lane, groupId) * WideScrollFor(mask, groupId),
                 Wave,
                 LaneBoostTime(lane),
-                LaneBoostDistance(lane))
+                LaneBoostDistance(lane), padding)
                 + laneSecondaryYOffset[lane] + GroupYOffsetB(groupId)
                 + GroupLaneYOffsetB(groupId, lane) + WideYB(mask, groupId);
         }

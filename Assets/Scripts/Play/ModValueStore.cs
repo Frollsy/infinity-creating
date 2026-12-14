@@ -63,6 +63,8 @@ namespace InfinityCreating.Play
         public void Write(string name, double value, int proxy = GlobalProxy)
         {
             if (string.IsNullOrEmpty(name) || !double.IsFinite(value)) return;
+            if (proxy == GlobalProxy && value is not (0 or 1) &&
+                name.Equals(VsmTimeline.ScreenInvertMod, StringComparison.OrdinalIgnoreCase)) return;
             values[new Key(name, proxy)] = value;
         }
 

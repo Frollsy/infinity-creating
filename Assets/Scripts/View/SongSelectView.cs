@@ -19,6 +19,31 @@ namespace InfinityCreating.View
 
         readonly ModernUi ui = new ModernUi();
         readonly SongQuery query = new SongQuery();
+        IReadOnlyList<SongEntry> library;
+        List<string> difficulties;
+        List<SongEntry> matches;
+        (string search, string difficulty, string pack, SongSortMode sort, bool descending) lastFilter;
+
+        // IMGUI runs layout, input and repaint separately. Only a changed query or library
+        // needs another search and sort. AppController swaps the snapshot on every reload.
+        List<SongEntry> Filter(IReadOnlyList<SongEntry> songs)
+        {
+            var key = (query.Search, query.Difficulty, query.PackId, query.SortMode, query.Descending);
+            if (!ReferenceEquals(library, songs))
+            {
+                library = songs;
+                difficulties = SongQuery.CollectDifficulties(songs);
+                matches = null;
+                statsIdentity = null;
+            }
+            if (matches == null || lastFilter != key)
+            {
+                matches = query.Apply(songs);
+                lastFilter = key;
+            }
+            return matches;
+        }
+
         readonly ChartStatsPanel chartStats = new ChartStatsPanel();
         ChartStatsQuery statsQuery;
         string statsIdentity;
@@ -100,7 +125,7 @@ namespace InfinityCreating.View
             ui.PanelRect(detailPanel, ModernUi.MenuPanel, ModernUi.Line);
 
             DrawSearchAndFilters(songs);
-            List<SongEntry> filtered = query.Apply(songs);
+            List<SongEntry> filtered = Filter(songs);
             bool selectionChanged = NormalizeSelection(filtered, songs, selectedSongIndex, selectSong);
             if (revealSelectedNext || selectionChanged)
             {
@@ -211,7 +236,7 @@ namespace InfinityCreating.View
         void DrawSongList(MenuAtmosphere atmosphere, IReadOnlyList<SongEntry> songs, List<SongEntry> filtered, int selectedSongIndex,
             SkinProvider skin, Action<int> selectSong)
         {
-            DrawFilterChips(songs);
+            DrawFilterChips();
             var viewport = ui.At(142, 350, 766, 566);
             var rowCount = 6;
             int maxScroll = Mathf.Max(0, filtered.Count - rowCount);
@@ -264,9 +289,9 @@ namespace InfinityCreating.View
             }
         }
 
-        void DrawFilterChips(IReadOnlyList<SongEntry> songs)
+        void DrawFilterChips()
         {
-            var names = SongQuery.CollectDifficulties(songs);
+            var names = difficulties;
             float x = 148;
             var all = ui.At(x, 320, 76, 32);
             if (ui.Button(all, "全部", false, string.IsNullOrEmpty(query.Difficulty), true, 14f))
@@ -458,7 +483,7 @@ namespace InfinityCreating.View
             }
             if (ev.character == 'f' || ev.character == 'F')
             {
-                CycleDifficultyFilter(songs);
+                CycleDifficultyFilter();
                 ev.Use();
                 return;
             }
@@ -494,9 +519,9 @@ namespace InfinityCreating.View
             }
         }
 
-        void CycleDifficultyFilter(IReadOnlyList<SongEntry> songs)
+        void CycleDifficultyFilter()
         {
-            var names = SongQuery.CollectDifficulties(songs);
+            var names = difficulties;
             int current = string.IsNullOrEmpty(query.Difficulty)
                 ? -1 : names.FindIndex(d => d.Equals(query.Difficulty, StringComparison.OrdinalIgnoreCase));
             current = (current + 1) % (names.Count + 1);

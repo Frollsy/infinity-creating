@@ -61,6 +61,7 @@ namespace InfinityCreating
             new Dictionary<int, Dictionary<string, List<VsmEvent>>>();
         double scrollSpeedDefault = 1.2;
 
+        public const string ScreenInvertMod = "fx_invert";
         public readonly List<VsmEvent> Events = new List<VsmEvent>();
         public readonly List<VsmPerFrameEvent> PerFrameEvents =
             new List<VsmPerFrameEvent>();
@@ -398,6 +399,7 @@ namespace InfinityCreating
             });
 
             var freezeValues = new List<VsmEvent>();
+            var invertValues = new List<VsmEvent>();
             for (int i = 0; i < Events.Count; i++)
             {
                 var e = Events[i];
@@ -426,8 +428,17 @@ namespace InfinityCreating
                 {
                     // freeze is registered as a start/end callback, not a normal tween. Both callbacks
                     // store the event start time; From/To are only switches.
-                    freezeValues.Add(InstantFreeze(e, e.StartMs, e.From, e.Order * 2));
-                    freezeValues.Add(InstantFreeze(e, e.StartMs + e.DurationMs, e.To, e.Order * 2 + 1));
+                    freezeValues.Add(InstantWrite(e, e.StartMs, e.From == 0 ? 0 : e.StartMs, e.Order * 2));
+                    freezeValues.Add(InstantWrite(e, e.StartMs + e.DurationMs, e.To == 0 ? 0 : e.StartMs, e.Order * 2 + 1));
+                    continue;
+                }
+                if (e.Name.Equals(ScreenInvertMod, StringComparison.OrdinalIgnoreCase))
+                {
+                    // A binary switch writes only its valid endpoints and never interpolates.
+                    if (e.DurationMs > 0 && e.From is 0 or 1)
+                        invertValues.Add(InstantWrite(e, e.StartMs, e.From, e.Order * 2));
+                    if (e.To is 0 or 1)
+                        invertValues.Add(InstantWrite(e, e.StartMs + e.DurationMs, e.To, e.Order * 2 + 1));
                     continue;
                 }
                 if (!tracks.TryGetValue(e.Name, out var list))
@@ -439,6 +450,8 @@ namespace InfinityCreating
             }
             if (freezeValues.Count > 0)
                 tracks["freeze"] = freezeValues;
+            if (invertValues.Count > 0)
+                tracks[ScreenInvertMod] = invertValues;
 
             foreach (var pair in tracks)
             {
@@ -627,9 +640,8 @@ namespace InfinityCreating
         static double DefaultProxyValue(string name)
             => Play.VsmProxyDefaults.Value(name);
 
-        static VsmEvent InstantFreeze(VsmEvent source, double timeMs, double endpoint, int order)
+        static VsmEvent InstantWrite(VsmEvent source, double timeMs, double value, int order)
         {
-            double value = endpoint == 0 ? 0.0 : source.StartMs;
             return new VsmEvent
             {
                 Beat = source.Beat,
@@ -637,7 +649,7 @@ namespace InfinityCreating
                 Ease = "linear",
                 From = value,
                 To = value,
-                Name = "freeze",
+                Name = source.Name,
                 Proxy = -1,
                 Order = order,
                 SourceLine = source.SourceLine,

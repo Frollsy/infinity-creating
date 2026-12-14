@@ -159,6 +159,8 @@ namespace InfinityCreating.EditorTools
             CheckGimmickFirework(sb);
             CheckPlauditeBurst(sb);
             CheckGimmickScreenCover(sb);
+            CheckScreenInvert(sb);
+            CheckGameplayCamera(sb);
             CheckJumptoBeat(sb);
             CheckReusableSamplers(sb);
             CheckVsmJacketCompatibility(sb);
@@ -199,6 +201,71 @@ namespace InfinityCreating.EditorTools
             string results = report.ToString();
             Debug.Log("[Infinity/Creating] song pack checks\n" + results);
             if (results.Contains("-> FAIL")) throw new InvalidOperationException("Song pack checks failed.");
+        }
+
+        public static void RunCameraChecks()
+        {
+            var report = new StringBuilder();
+            if (!CheckGameplayCamera(report) || !CheckScreenInvert(report))
+                throw new InvalidOperationException(report.ToString());
+            Debug.Log(report.ToString());
+        }
+
+        static bool CheckGameplayCamera(StringBuilder report)
+        {
+            var t = VsmTimeline.Parse("!obj:obj_custom_gimmick\n" +
+                "0,0,linear,1,1,cam3d,-1\n0,4,linear,0,360,camroty,-1\n" +
+                "2,0,linear,90,90,camfov,-1\n3,0,linear,0,0,cam3d,-1\n",
+                new VscChart(), 120);
+            var mods = new Play.ModValueStore();
+            Play.CameraGimmick At(double ms) => Play.CameraGimmick.Sample(t, mods, ms);
+            var middle = At(1000);
+            bool ok = !t.HasProxyEvents && !At(0).Active && middle.Active &&
+                Math.Abs(middle.Distance - 90) < 1e-6 && middle.RotY == 180 &&
+                !At(1500).Active && At(500).RotY == 90 && Math.Abs(At(500).Distance - 180) < 1e-6;
+            mods.Write("camzoom", 2);
+            mods.Write("camfov", 180);
+            ok &= At(500).Zoom == 2 && At(500).Fov == 150 &&
+                Play.ModDefaults.TryGet("camzoom", out double zoom) && zoom == 1;
+            foreach (double scroll in new[] { -2.0, 2.0 })
+            {
+                double Limit(double pad) => Play.NoteMotion.FutureDistance(0, 0, 0, 2,
+                    scroll, 0, 0, 0, pad);
+                ok &= Math.Abs(Limit(600) - Limit(0) - 3000) < 1e-5;
+            }
+            report.AppendLine($"gameplay camera sampling, rewind, script, projection and culling={ok}");
+            return ok;
+        }
+
+        public static void RunScreenInvertChecks()
+        {
+            var report = new StringBuilder();
+            bool ok = CheckScreenInvert(report);
+            Debug.Log(report.ToString());
+            if (!ok) throw new InvalidOperationException("Screen invert checks failed.");
+        }
+
+        static bool CheckScreenInvert(StringBuilder report)
+        {
+            var timeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n" +
+                "0,0,linear,1,1,FX_invert,-1\n" +
+                "1,0,linear,2,2,fx_invert,-1\n" +
+                "2,1,linear,0.5,0,fx_invert,-1\n" +
+                "4,0,linear,-1,-1,fx_invert,-1\n" +
+                "5,0,linear,1,1,fx_invert,0\n", new VscChart(), 120);
+            const string mod = VsmTimeline.ScreenInvertMod;
+            bool timelineOk = timeline.ValueAt(mod, -1, 0) == 0 &&
+                timeline.ValueAt(mod, 0, 0) == 1 && timeline.ValueAt(mod, 500, 0) == 1 &&
+                timeline.ValueAt(mod, 1499, 0) == 1 && timeline.ValueAt(mod, 1500, 0) == 0 &&
+                timeline.ValueAt(mod, 3000, 0) == 0;
+            var mods = new Play.ModValueStore();
+            mods.Write(mod, 1);
+            mods.Write(mod, 0.5);
+            bool retained = mods.Read(timeline, mod, 1200, 0) == 1;
+            mods.Refresh(timeline, 1499, 1500);
+            bool reset = mods.Read(timeline, mod, 1500, 0) == 0;
+            report.AppendLine($"screen invert timeline={timelineOk} ignores invalid script writes={retained} end write={reset}");
+            return timelineOk && retained && reset;
         }
 
         public static void RunProxyPostProcessDiagnostics()
@@ -2217,13 +2284,17 @@ namespace InfinityCreating.EditorTools
                 var first = new SongEntry { JacketPath = firstPath, FolderRel = "first", Title = "First" };
                 var second = new SongEntry { JacketPath = secondPath, FolderRel = "second", Title = "Second" };
                 var cache = new View.SkinProvider(View.SkinProvider.Mode.Auto, root, 1, 1024 * 1024);
+                bool deferred = cache.MenuJacket(first, true) == null && cache.MenuJacket(first, false) == null
+                    && cache.CachedThumbnailCount == 0 && cache.CachedJacketCount == 0;
+                cache.ClearChartJacketCache();
                 var thumb = cache.ChartJacketThumbnail(first);
-                bool thumbOk = thumb != null && thumb.width <= 256 && thumb.height <= 256
+                bool thumbOk = deferred && thumb != null && thumb.width <= 256 && thumb.height <= 256
                                && cache.CachedThumbnailBytes > 0;
 
                 cache.Jacket(firstPath);
                 cache.Jacket(secondPath);
-                bool evictionOk = cache.CachedJacketCount == 1 && cache.CachedJacketBytes > 0;
+                bool evictionOk = cache.CachedJacketCount == 1 && cache.CachedJacketBytes > 0
+                    && cache.MenuJacket(first, true) == thumb && cache.MenuJacket(first, false) == thumb;
                 cache.Jacket(firstPath);
                 bool recentKept = cache.CachedJacketCount == 1 && cache.CachedJacketBytes > 0;
                 cache.ClearChartJacketCache();
@@ -5167,8 +5238,9 @@ namespace InfinityCreating.EditorTools
                     "{\"name\":\"After\",\"artist\":\"Tester\",\"bpm_display\":\"140\"}");
                 File.WriteAllText(Path.Combine(songDir, "FINALE.vsc"), "0.00,0,0\n");
                 app.OpenSongSelect();
+                var priorSongs = app.Songs;
                 bool refreshed = app.ReloadLibrary();
-                if (!refreshed || app.CurrentSong.Title != "After"
+                if (!refreshed || ReferenceEquals(priorSongs, app.Songs) || app.CurrentSong.Title != "After"
                     || app.CurrentSong.BpmDisplay != "140"
                     || app.CurrentDifficulty != "ENCORE"
                     || app.CurrentSong.Difficulties.Count != 2)

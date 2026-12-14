@@ -71,8 +71,10 @@ namespace InfinityCreating
         GimmickNativeOverlayView nativeOverlay;
         TextLayer textLayer;
         ProxyCompositeView proxyComposite;
+        Material screenInvertMaterial;
         SkinProvider skin;
         Camera cam;
+        GameplayCamera gameplayCamera;
         readonly HudView hud = new HudView();
         HudSpriteView hudWorld;
         readonly MainMenuView mainMenuView = new MainMenuView();
@@ -165,9 +167,10 @@ namespace InfinityCreating
             hud.ContentRoot = ContentRoot;
             hudWorld = new HudSpriteView(transform, skin, ContentRoot);
             view = new PlayfieldView();
-            view.Init(transform, skin);
-            view.HitBoxes = new HitBoxLayer(transform);
-            pressIndicators = new View.PressIndicatorLayer(transform, skin);
+            gameplayCamera = new GameplayCamera(cam, transform);
+            view.Init(gameplayCamera.Stage, skin);
+            view.HitBoxes = new HitBoxLayer(gameplayCamera.Stage);
+            pressIndicators = new View.PressIndicatorLayer(gameplayCamera.Stage, skin);
             var dustFrames = new[] { skin.Dust(0), skin.Dust(1), skin.Dust(2), skin.Dust(3) };
             if (dustFrames[0] == null) dustFrames = ProceduralSkinAssets.DustFrames();
             var sparkFrames = new[]
@@ -176,7 +179,7 @@ namespace InfinityCreating
                 skin.NoteParticle(3), skin.NoteParticle(4),
             };
             if (sparkFrames[0] == null) sparkFrames = ProceduralSkinAssets.SparkFrames();
-            view.HitFx = new HitParticles(transform, sparkFrames, dustFrames);
+            view.HitFx = new HitParticles(gameplayCamera.Stage, sparkFrames, dustFrames);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
             plauditeBurstLayer = new GimmickPlauditeBurstLayer(transform, skin);
             gimmickImages = new GimmickImageView(transform, skin);
@@ -467,6 +470,7 @@ namespace InfinityCreating
             TickSongPackages();
             HandleKeys();
             TickSongPreview();
+            skin.TickMenuJackets();
             TickCalibration();
             TickEditor();
             long traceInput = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -513,7 +517,7 @@ namespace InfinityCreating
 
             // the playfield only exists while a chart is on screen
             bool inPlay = app.State == App.AppState.Play;
-            bool proxyAllowed = inPlay && !audioLoading && app.IsRunning;
+            bool gameplayReady = inPlay && !audioLoading && app.IsRunning;
             // set_resolution (CSGMK): render-resolution multiplier for the gameplay surface.
             // 1 = the 1280x720 base, i.e. charts that never write the track look exactly as before.
             int resolutionScale = Play.GimmickResolution.Normalize(Play.ModRead.At(
@@ -529,8 +533,11 @@ namespace InfinityCreating
             }
             bool proxyActive = proxyComposite.BeginFrame(app.Vsm, app.GimmickTimeMs,
                 string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
-                    StringComparison.OrdinalIgnoreCase), proxyAllowed, app.NewTrapezoidCalculation);
+                    StringComparison.OrdinalIgnoreCase), gameplayReady, app.NewTrapezoidCalculation);
             long traceProxy = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            var cameraState = gameplayReady
+                ? Play.CameraGimmick.Sample(app.Vsm, app.Mods, app.GimmickTimeMs) : default;
+            cam = gameplayCamera.Apply(cameraState);
             cam.targetTexture = proxyActive ? proxyComposite.CaptureTexture : null;
             view.SetVisible(inPlay);
             backgroundParticles.SetVisible(inPlay);
@@ -546,7 +553,7 @@ namespace InfinityCreating
             pressIndicators.SetVisible(inPlay);
             // Gameplay chrome belongs to application_surface in the original and is therefore
             // included in proxy crops. Combo/judgement use Draw GUI and stay fixed.
-            bool showHud = inPlay && !audioLoading && app.IsRunning;
+            bool showHud = gameplayReady;
             hudWorld.SetVisible(showHud);
             if (showHud) hudWorld.Render(BuildHud(), includeFixedJudgement: !proxyActive);
             long traceHud = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -566,6 +573,7 @@ namespace InfinityCreating
                 plauditeBurstLayer.Render(app.Vsm, app.GimmickTimeMs);
                 traceBackground = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 view.SetSkinFrame(app.Vsm, app.GimmickTimeMs, app.SkinChangeEnabled);
+                view.CameraView = cameraState.Active ? gameplayCamera : null;
                 view.Render(app.VisualTimeMs, noteMotion);
                 tracePlayfield = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.GimmickTimeMs, app.Mods);
@@ -1071,6 +1079,9 @@ namespace InfinityCreating
 
         void OnDestroy()
         {
+            gameplayCamera?.Dispose();
+            skin?.ClearChartJacketCache();
+            if (screenInvertMaterial != null) Destroy(screenInvertMaterial);
             editorHitSound?.Dispose();
             menuAtmosphere.Dispose();
             preview?.Stop();
@@ -1574,6 +1585,10 @@ namespace InfinityCreating
             if (!menu)
             {
                 DrawUi();
+                if (Event.current.type == EventType.Repaint && app.State == App.AppState.Play &&
+                    !audioLoading && Play.ModRead.At(app.Mods, app.Vsm, VsmTimeline.ScreenInvertMod,
+                        app.GimmickTimeMs, 0) == 1)
+                    DrawScreenInvert();
                 return;
             }
 
@@ -1587,6 +1602,20 @@ namespace InfinityCreating
             {
                 menuTransition.EndGui();
             }
+        }
+
+        void DrawScreenInvert()
+        {
+            if (screenInvertMaterial == null)
+            {
+                var shader = Shader.Find("InfinityCreating/SlashInvert");
+                if (shader == null || !shader.isSupported) return;
+                screenInvertMaterial = new Material(shader) { name = "Screen Invert" };
+            }
+
+            // Invert the backbuffer after the gameplay composite, HUD and overlays have drawn.
+            Graphics.DrawTexture(new Rect(0, 0, Screen.width, Screen.height),
+                Texture2D.whiteTexture, new Rect(0, 0, 1, 1), 0, 0, 0, 0, Color.white, screenInvertMaterial);
         }
 
         void NavigateMenu(Action navigate, bool returning = false)
