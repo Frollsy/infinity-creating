@@ -46,6 +46,14 @@ namespace InfinityCreating.View
             EnsureFonts();
         }
 
+        public void BeginWorkspace(float scale)
+        {
+            atmosphere = null;
+            Scale = scale;
+            OriginX = OriginY = 0;
+            EnsureFonts();
+        }
+
         public Rect At(float x, float y, float width, float height)
         {
             return new Rect(OriginX + x * Scale + PageOffsetX, OriginY + y * Scale,

@@ -28,6 +28,16 @@ namespace InfinityCreating.View
         string notice;
         SkinProvider skin;
 
+        public GimmickDocument Gimmicks { get; private set; }
+        public App.EditorPreviewSources PreviewSources() => Gimmicks?.Dirty == true
+            ? new App.EditorPreviewSources(Gimmicks) : null;
+
+        public void OpenGimmicks(GimmickDocument document)
+        {
+            Gimmicks = document;
+            if (document.Dirty) Report("已恢复 VSM 草稿 · 试打将使用当前修改");
+        }
+
         public SongEntry Song { get; private set; }
         public string Difficulty { get; private set; }
         public ChartDocument Document { get; private set; }
@@ -62,6 +72,8 @@ namespace InfinityCreating.View
 
         public void Open(SongEntry song, string difficulty, ChartDocument document)
         {
+            ResetGimmickView();
+            Gimmicks = null;
             Song = song;
             Difficulty = difficulty;
             Document = document;
@@ -84,10 +96,16 @@ namespace InfinityCreating.View
             Func<bool, string> chooseFile)
         {
             skin = provider;
+            if (gmkMode && Gimmicks != null)
+            {
+                DrawWorkspace(back, save, toggleAudio, seek, test);
+                return;
+            }
             ui.Begin();
             ui.Backdrop();
-            if (Button(40, 35, 126, 52, "‹ 返回")) { back(); return; }
-            Label(Document == null ? "新建曲目" : Song.Title, 188, 29, 748, 62, 36);
+            if (Button(40, 35, 126, 52, "‹ 返回")) { if (CommitInspector()) back(); return; }
+            Label("ICE", 188, 29, 85, 62, 36, ModernUi.Cyan);
+            Label(Document == null ? "新建曲目" : Song.Title, 280, 29, 433, 62, 32);
             if (Document == null)
             {
                 DrawCreate(create, chooseFile);
@@ -95,11 +113,23 @@ namespace InfinityCreating.View
                 return;
             }
 
+            if (Button(728, 38, 185, 50, "GMK 编辑", false, Gimmicks != null))
+            {
+                if (CommitInspector())
+                {
+                    gmkMode = true;
+                    help = false;
+                    MeasureWorkspace();
+                    CenterGimmicks();
+                }
+                return;
+            }
             if (Button(930, 38, 177, 50, "试听  Space", Playing)) toggleAudio();
-            if (Button(1117, 38, 156, 50, "整曲试玩")) { test(false, false); return; }
-            if (Button(1283, 38, 168, 50, "从光标试玩")) { test(true, false); return; }
-            if (Button(1461, 38, 161, 50, "自动预览")) { test(true, true); return; }
-            if (Button(1632, 38, 245, 50, "保存  Ctrl+S", Document.Dirty)) save();
+            if (Button(1117, 38, 156, 50, "整曲试玩")) { if (CommitInspector()) test(false, false); return; }
+            if (Button(1283, 38, 168, 50, "从光标试玩")) { if (CommitInspector()) test(true, false); return; }
+            if (Button(1461, 38, 161, 50, "自动预览")) { if (CommitInspector()) test(true, true); return; }
+            if (Button(1632, 38, 245, 50, "保存  Ctrl+S", EditorDirty) && CommitInspector()) save();
+
 
             Label(Difficulty + "  /  " + Path.GetFileName(Document.Path), 47, 104, 845, 39, 19, ModernUi.TextDim);
             if (Button(1304, 103, 172, 40, "曲目 · P", tab == 0)) tab = 0;
@@ -118,8 +148,8 @@ namespace InfinityCreating.View
             float slider = GUI.HorizontalSlider(ui.At(520, 977, 802, 25), (float)Cursor, -3000, (float)MaxTime);
             if (slider != (float)Cursor) seek(slider);
             if (Button(1360, 961, 200, 45, "快捷键", help)) help = !help;
-            Label(Document.Dirty ? "草稿未发布" : "已保存", 1610, 961, 266, 45, 20,
-                Document.Dirty ? ModernUi.Magenta : ModernUi.TextDim);
+            Label(EditorDirty ? "草稿未发布" : "已保存", 1610, 961, 266, 45, 20,
+                EditorDirty ? ModernUi.Magenta : ModernUi.TextDim);
             DrawNotice();
             Keys(back, save, toggleAudio, seek);
         }

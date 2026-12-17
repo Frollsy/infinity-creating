@@ -44,7 +44,7 @@ namespace InfinityCreating.View
         int bindingLane = -1;
         string bindingNotice;
 
-        // The gameplay section needs nine rows, so it lays out in two columns; the other sections
+        // The gameplay section needs thirteen rows, so it lays out in two columns; the other sections
         // keep the full-width single column. Row helpers read these.
         float rowX = 526f;
         float rowWidth = 1218f;
@@ -60,29 +60,29 @@ namespace InfinityCreating.View
         public const float GameplayPanelW = 1320f, GameplayPanelH = 730f;
         public const float GameplayLeftX = 526f, GameplayRightX = 1154f;
         public const float GameplayColumnW = 590f;
-        public const float GameplayRowTop = 380f, GameplayRowH = 78f, GameplayRowStep = 82f;
-        public const int GameplayRowCount = 13;
-        public const int GameplayLeftRows = 6;
+        public const float GameplayRowTop = 358f, GameplayRowH = 68f, GameplayRowStep = 72f;
+        public const int GameplayRowCount = 15;
+        public const int GameplayLeftRows = 7;
 
         // A column narrower than this uses the compact control layout instead of the full-width
         // fractions, so the toggle buttons and slider tracks stay inside the row.
         public const float NarrowRowThreshold = 900f;
-        public const float NarrowLabelInset = 22f, NarrowLabelWidth = 260f, NarrowDescWidth = 250f;
+        public const float NarrowLabelInset = 22f, NarrowDescWidth = 250f;
         public const float NarrowTrackX = 290f, NarrowTrackW = 150f;
         public const float NarrowValueX = 452f, NarrowValueW = 116f;
-        public const float NarrowButtonX = 340f, NarrowButtonW = 220f;
+        public const float NarrowButtonX = 348f, NarrowButtonW = 220f;
 
         public static bool IsNarrowRow(float width) => width < NarrowRowThreshold;
 
         // Vertical anatomy of one row, shared by every helper so the gameplay rows can shrink
         // from 94 to 88 without spilling their controls.
-        public const float RowLabelTop = 8f, RowLabelH = 30f;
-        public const float RowDescTop = 43f, RowDescH = 30f;
-        public const float RowControlTop = 24f, RowControlH = 52f;
-        public const float RowSliderTop = 28f, RowSliderH = 26f;
-        public const float RowValueTop = 12f, RowValueH = 48f;
+        public const float RowLabelTop = 4f, RowLabelH = 30f;
+        public const float RowDescTop = 34f, RowDescH = 30f;
+        public const float RowControlTop = 8f, RowControlH = 52f;
+        public const float RowSliderTop = 21f, RowSliderH = 26f;
+        public const float RowValueTop = 10f, RowValueH = 48f;
 
-        /// <summary>Design-space rect of one gameplay row; 0..5 sit left, 6..11 right.</summary>
+        /// <summary>Design-space rect of one gameplay row; 0..6 sit left, 7..14 right.</summary>
         public static Rect GameplayRowRect(int index)
         {
             bool left = index < GameplayLeftRows;
@@ -91,6 +91,7 @@ namespace InfinityCreating.View
                 GameplayRowTop + row * GameplayRowStep, GameplayColumnW, GameplayRowH);
         }
         static readonly string[] BackgroundParticleNames = { "不显示", "强（默认）", "中", "弱" };
+        static readonly string[] JudgementStyles = { "现代", "旧版", "图形" };
         static readonly string[] ComboDisplayNames =
         {
             "连击数", "EX 分数", "当前分数", "剩余分数", "准确率", "EX 准确率",
@@ -158,13 +159,13 @@ namespace InfinityCreating.View
         void DrawContent(SettingsResult result, IReadOnlyList<Vector2Int> resolutions,
             IReadOnlyList<string> detectedFolders)
         {
+            if (!HandleBindingCapture(ref result))
+                HandleNavigationKeys(ref result);
+
             var panel = ui.At(480, 220, 1320, 730);
             ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
             ui.Label(SectionNames[(int)section], ui.At(526, 258, 500, 52), 31f, ModernUi.Text, true);
             ui.Label(SectionDescription(), ui.At(528, 310, 1080, 34), 17f, ModernUi.TextDim);
-
-            if (!HandleBindingCapture(ref result))
-                HandleNavigationKeys(ref result);
 
             switch (section)
             {
@@ -233,9 +234,15 @@ namespace InfinityCreating.View
             result.Commit |= commit;
 
             int particles = result.Settings.BackgroundParticleDensity;
-            changed = ChoiceRow(5, ref y, "背景粒子", "切换游玩场景背景钻尘的密度",
+            changed = ChoiceRow(5, ref y, "背景粒子", "设置背景菱形粒子密度",
                 ref particles, BackgroundParticleNames, out commit);
             if (changed) result.Settings.BackgroundParticleDensity = particles;
+            result.Changed |= changed;
+            result.Commit |= commit;
+
+            int style = result.Settings.JudgementStyle;
+            changed = ChoiceRow(6, ref y, "判定样式", "图形模式显示击打早晚", ref style, JudgementStyles, out commit);
+            if (changed) result.Settings.JudgementStyle = style;
             result.Changed |= changed;
             result.Commit |= commit;
 
@@ -245,28 +252,28 @@ namespace InfinityCreating.View
             y = GameplayRowTop;
 
             int comboDisplay = result.Settings.ComboDisplay - 1;
-            changed = ChoiceRow(6, ref y, "连击显示", "连击数字位置显示的内容",
+            changed = ChoiceRow(7, ref y, "连击显示", "连击数字位置显示的内容",
                 ref comboDisplay, ComboDisplayNames, out commit);
             if (changed) result.Settings.ComboDisplay = comboDisplay + 1;
             result.Changed |= changed;
             result.Commit |= commit;
 
             bool fcAc = result.Settings.FcAcIndicator;
-            changed = ToggleRow(7, ref y, "FC / AC 指示灯", "无 miss 时显示满连与全 acrit 标志",
+            changed = ToggleRow(8, ref y, "FC / AC 指示灯", "显示满连与全 A.Crit 标志",
                 ref fcAc, out commit);
             if (changed) result.Settings.FcAcIndicator = fcAc;
             result.Changed |= changed;
             result.Commit |= commit;
 
             bool counter = result.Settings.JudgementCounter;
-            changed = ToggleRow(8, ref y, "判定统计", "左下角显示各类判定数量",
+            changed = ToggleRow(9, ref y, "判定统计", "左下角显示各类判定数量",
                 ref counter, out commit);
             if (changed) result.Settings.JudgementCounter = counter;
             result.Changed |= changed;
             result.Commit |= commit;
 
             bool pacemaker = result.Settings.Pacemaker;
-            changed = ToggleRow(9, ref y, "评级预估", "实时显示当前评级与超出量",
+            changed = ToggleRow(10, ref y, "评级预估", "实时显示当前评级与超出量",
                 ref pacemaker, out commit);
             if (changed) result.Settings.Pacemaker = pacemaker;
             result.Changed |= changed;
@@ -275,7 +282,7 @@ namespace InfinityCreating.View
             double beam = result.Settings.LaneBeamOpacity;
             changed = false;
             commit = false;
-            SliderRowRaw(result, 10, ref y, "按下光束", "按键时对应轨道背景光的亮度", ref beam, 0, 100, 5,
+            SliderRowRaw(result, 11, ref y, "按下光束", "设置按键光束亮度", ref beam, 0, 100, 5,
                 (number) => ((int)Math.Round(number)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%",
                 ref changed, ref commit);
             if (changed) result.Settings.LaneBeamOpacity = (int)Math.Round(beam);
@@ -283,15 +290,19 @@ namespace InfinityCreating.View
             result.Commit |= commit;
 
             bool pauseUnfocus = result.Settings.PauseUnfocus;
-            changed = ToggleRow(11, ref y, "窗口失焦时暂停", "切到其他窗口时自动暂停谱面（原版默认关闭）",
+            changed = ToggleRow(12, ref y, "窗口失焦时暂停", "切到其他窗口时暂停游玩",
                 ref pauseUnfocus, out commit);
             if (changed) result.Settings.PauseUnfocus = pauseUnfocus;
             result.Changed |= changed;
             result.Commit |= commit;
 
-            // Original options list has "Timing Calibration" right before the offset sliders; it is
-            // an action row here so the gameplay page keeps its two-column layout.
-            ActionRow(result, 12, ref y, "偏移矫正", "用节拍测量判定与视觉偏移", "开始 ›");
+            bool text = result.Settings.TextJudgements;
+            changed = ToggleRow(13, ref y, "底部文字判定", "显示判定名称与连击数", ref text, out commit);
+            if (changed) result.Settings.TextJudgements = text;
+            result.Changed |= changed;
+            result.Commit |= commit;
+
+            ActionRow(result, 14, ref y, "延迟校准", "测量判定与视觉偏移", "开始 ›");
 
             rowX = GameplayLeftX;
             rowWidth = 1218f;
@@ -301,7 +312,7 @@ namespace InfinityCreating.View
 
         void DrawKeyBindings(SettingsResult result)
         {
-            float y = 380;
+            float y = 358;
             for (int lane = 0; lane < App.LaneKeyBindings.Defaults.Length; lane++)
                 KeyRow(result, lane, ref y);
 
@@ -318,7 +329,7 @@ namespace InfinityCreating.View
             if (!string.IsNullOrEmpty(bindingNotice))
                 ui.Label(bindingNotice, ui.At(770, y + 24, 820, 38), 17f,
                     bindingNotice.Contains("保留") ? ModernUi.Danger : ModernUi.Cyan);
-            ui.Label("支持字母、数字、小键盘和功能键；Space/Esc、Backspace/Delete 保留。",
+            ui.Label("支持字母、数字、小键盘和功能键。Space、Esc、Backspace 和 Delete 为保留键。",
                 ui.At(526, y + 78, 1218, 28), 17f, ModernUi.TextDim);
         }
 
@@ -330,16 +341,11 @@ namespace InfinityCreating.View
                 rowFocus = lane;
             bool focused = !focusNavigation && rowFocus == lane;
             DrawRowBackground(row, focused);
-            ui.Label(App.LaneKeyBindings.LaneNames[lane],
-                new Rect(row.x + Px(22), row.y + Px(8), row.width * 0.52f, Px(30)),
-                21f, ModernUi.Text, true);
-            ui.Label("主轨 " + (lane + 1) + " 的键盘输入",
-                new Rect(row.x + Px(22), row.y + Px(43), row.width * 0.52f, Px(30)),
-                16f, ModernUi.TextDim);
+            RowText(row, App.LaneKeyBindings.LaneNames[lane], "主轨 " + (lane + 1) + " 的键盘输入");
 
             string key = App.LaneKeyBindings.LaneKey(result.Settings.LaneKeys, lane);
             string shown = bindingLane == lane ? "请按新键…" : KeyBindingUtility.Label(key);
-            var button = new Rect(row.x + row.width * 0.72f, row.y + Px(19), Px(220), Px(58));
+            var button = RowButton(row);
             if (ui.Button(button, shown, focused || bindingLane == lane, bindingLane == lane, true, 19f))
             {
                 bindingLane = lane;
@@ -433,6 +439,7 @@ namespace InfinityCreating.View
         }
 
         string folderInput = string.Empty;
+        int folderPage;
 
         /// <summary>
         /// Song library sources: what Steam's libraryfolders.vdf turned up, plus the folders the
@@ -468,7 +475,17 @@ namespace InfinityCreating.View
             y += 38f;
 
             string[] folders = result.Settings.ExtraChartFolders ?? Array.Empty<string>();
-            for (int i = 0; i < folders.Length; i++)
+            const int perPage = 3;
+            int pages = Math.Max(1, (folders.Length + perPage - 1) / perPage);
+            folderPage = Mathf.Clamp(folderPage, 0, pages - 1);
+            if (pages > 1)
+            {
+                if (ui.Button(ui.At(1440,y-44,48,38),"‹",false,false,folderPage > 0,20)) folderPage--;
+                ui.Label($"{folderPage+1} / {pages}",ui.At(1488,y-44,94,38),17,ModernUi.Text,true,TextAnchor.MiddleCenter);
+                if (ui.Button(ui.At(1582,y-44,48,38),"›",false,false,folderPage+1 < pages,20)) folderPage++;
+            }
+            int first = folderPage * perPage;
+            for (int i = first; i < Math.Min(first + perPage, folders.Length); i++)
             {
                 bool exists = System.IO.Directory.Exists(folders[i]);
                 ui.Label(folders[i] + (exists ? string.Empty : "   （当前不存在，扫描时会被跳过）"),
@@ -515,6 +532,7 @@ namespace InfinityCreating.View
                     grown.Add(candidate);
                     result.Settings.ExtraChartFolders =
                         App.AppSettings.NormalizeFolders(grown.ToArray());
+                    folderPage = Math.Max(0, (result.Settings.ExtraChartFolders.Length - 1) / perPage);
                     folderInput = string.Empty;
                     result.Changed = true;
                     result.Commit = true;
@@ -550,13 +568,13 @@ namespace InfinityCreating.View
             if (hover && (Event.current.type == EventType.MouseMove ||
                           Event.current.type == EventType.MouseDown)) rowFocus = 1;
             DrawRowBackground(row, !focusNavigation && rowFocus == 1);
-            ui.Label("分辨率", row, 22f, ModernUi.Text, true);
+            RowText(row, "分辨率", "选择窗口或全屏的显示尺寸");
             int current = FindResolution(resolutions, result.Settings.ResolutionWidth,
                 result.Settings.ResolutionHeight);
             if (current < 0) current = 0;
             string value = result.Settings.ResolutionWidth + " × " + result.Settings.ResolutionHeight;
-            var valueRect = new Rect(row.x + row.width * 0.58f, row.y + Px(18),
-                row.width * 0.38f, row.height - Px(36));
+            var valueRect = RowButton(row);
+            valueRect.x -= Px(64);
             ui.PanelRect(valueRect, ModernUi.Panel, ModernUi.Line);
             ui.Label(value, valueRect, 20f, ModernUi.Text, true, TextAnchor.MiddleCenter);
             var left = new Rect(valueRect.x - Px(64), valueRect.y, Px(48), valueRect.height);
@@ -603,25 +621,19 @@ namespace InfinityCreating.View
             ref bool changed, ref bool commit)
         {
             var row = RowRect(y);
-            bool narrow = IsNarrowRow(rowWidth);
             bool hover = row.Contains(Event.current.mousePosition);
             if (hover && (Event.current.type == EventType.MouseMove ||
                           Event.current.type == EventType.MouseDown)) rowFocus = index;
             bool focused = !focusNavigation && rowFocus == index;
             DrawRowBackground(row, focused);
-            float labelWidth = narrow ? NarrowDescWidth : row.width * 0.48f;
-            ui.Label(label, new Rect(row.x + Px(22), row.y + Px(8), labelWidth, Px(30)),
-                21f, ModernUi.Text, true);
-            if (!string.IsNullOrEmpty(description))
-                ui.Label(description, new Rect(row.x + Px(22), row.y + Px(43), labelWidth, Px(30)),
-                    16f, ModernUi.TextDim);
-
-            var track = narrow
-                ? new Rect(row.x + Px(NarrowTrackX), row.y + Px(RowSliderTop), Px(NarrowTrackW), Px(RowSliderH))
-                : new Rect(row.x + row.width * 0.58f, row.y + Px(RowSliderTop), row.width * 0.28f, Px(RowSliderH));
-            var valueRect = narrow
-                ? new Rect(row.x + Px(NarrowValueX), row.y + Px(RowValueTop), Px(NarrowValueW), Px(RowValueH))
-                : new Rect(track.xMax + Px(42), row.y + Px(RowValueTop), Px(128), Px(RowValueH));
+            RowText(row, label, description, slider: true);
+            float trackHeight = Px(RowSliderH), valueHeight = Px(RowValueH);
+            var valueRect = new Rect(row.xMax - Px(22 + NarrowValueW), row.center.y - valueHeight / 2,
+                Px(NarrowValueW), valueHeight);
+            bool narrow = IsNarrowRow(rowWidth);
+            float start = narrow ? row.x + Px(NarrowTrackX) : row.x + row.width * .56f;
+            var track = new Rect(start, row.center.y - trackHeight / 2,
+                narrow ? Px(NarrowTrackW) : valueRect.x - Px(28) - start, trackHeight);
             ui.Label(format(value), valueRect, 21f, focused ? ModernUi.Cyan : ModernUi.Text,
                 true, TextAnchor.MiddleRight);
 
@@ -658,14 +670,15 @@ namespace InfinityCreating.View
             if (step > 0) value = Math.Round(value / step) * step;
 
             float center = (float)((value - min) / Math.Max(0.0001, max - min));
+            float thickness = Mathf.Max(2, Px(3));
+            var line = new Rect(track.x, Mathf.Round(track.center.y - thickness / 2), track.width, thickness);
             GUI.color = ModernUi.Line;
-            GUI.DrawTexture(new Rect(track.x, track.y + track.height * 0.5f - Px(1), track.width, Px(2)),
-                Texture2D.whiteTexture);
+            GUI.DrawTexture(line, Texture2D.whiteTexture);
             GUI.color = focused || dragging == section + ":" + index ? ModernUi.Cyan : new Color(0.45f, 0.62f, 0.72f);
-            GUI.DrawTexture(new Rect(track.x, track.y + track.height * 0.5f - Px(1), track.width * center, Px(2)),
-                Texture2D.whiteTexture);
+            line.width *= center;
+            GUI.DrawTexture(line, Texture2D.whiteTexture);
             GUI.color = Color.white;
-            var thumb = new Rect(track.x + track.width * center - Px(7), track.y + Px(2), Px(14), Px(22));
+            var thumb = new Rect(line.xMax - Px(14) * .5f, track.center.y - Px(22) * .5f, Px(14), Px(22));
             ui.PanelRect(thumb, focused ? ModernUi.Cyan : ModernUi.Text, ModernUi.Background);
             y += rowStep;
         }
@@ -679,19 +692,12 @@ namespace InfinityCreating.View
                 rowFocus = index;
             bool focused = !focusNavigation && rowFocus == index;
             DrawRowBackground(row, focused);
-            bool narrow = IsNarrowRow(rowWidth);
-            float labelWidth = narrow ? NarrowDescWidth : row.width * 0.52f;
-            ui.Label(label, new Rect(row.x + Px(22), row.y + Px(8), labelWidth, Px(30)),
-                21f, ModernUi.Text, true);
-            ui.Label(description, new Rect(row.x + Px(22), row.y + Px(43), labelWidth, Px(30)),
-                16f, ModernUi.TextDim);
+            RowText(row, label, description);
 
             bool changed = false;
             commit = false;
             string state = value ? "开启" : "关闭";
-            var button = narrow
-                ? new Rect(row.x + Px(NarrowButtonX), row.y + Px(RowControlTop), Px(NarrowButtonW), Px(RowControlH))
-                : new Rect(row.x + row.width * 0.72f, row.y + Px(RowControlTop), Px(220), Px(RowControlH));
+            var button = RowButton(row);
             if (ui.Button(button, state, focused, value, true, 19f))
             {
                 value = !value;
@@ -717,17 +723,10 @@ namespace InfinityCreating.View
                 rowFocus = index;
             bool focused = !focusNavigation && rowFocus == index;
             DrawRowBackground(row, focused);
-            bool narrow = IsNarrowRow(rowWidth);
-            float labelWidth = narrow ? NarrowDescWidth : row.width * 0.52f;
-            ui.Label(label, new Rect(row.x + Px(22), row.y + Px(8), labelWidth, Px(30)),
-                21f, ModernUi.Text, true);
-            ui.Label(description, new Rect(row.x + Px(22), row.y + Px(43), labelWidth, Px(30)),
-                16f, ModernUi.TextDim);
+            RowText(row, label, description);
 
             value = Mathf.Clamp(value, 0, options.Length - 1);
-            var button = narrow
-                ? new Rect(row.x + Px(NarrowButtonX), row.y + Px(RowControlTop), Px(NarrowButtonW), Px(RowControlH))
-                : new Rect(row.x + row.width * 0.72f, row.y + Px(RowControlTop), Px(220), Px(RowControlH));
+            var button = RowButton(row);
             bool changed = ui.Button(button, options[value], focused, value != 0, true, 19f);
             if (changed)
             {
@@ -772,6 +771,31 @@ namespace InfinityCreating.View
             return -1;
         }
 
+        // Row bounds are already in screen pixels. Scale design-space insets only once.
+        void RowText(Rect row, string label, string description, bool slider = false)
+        {
+            float width = IsNarrowRow(rowWidth)
+                ? Px(slider ? NarrowDescWidth : NarrowButtonX - NarrowLabelInset - 12)
+                : row.width * 0.50f;
+            float x = row.x + Px(NarrowLabelInset);
+            if (string.IsNullOrEmpty(description))
+            {
+                ui.Label(label, new Rect(x, row.y, width, row.height), 21, ModernUi.Text, true);
+                return;
+            }
+            float top = row.center.y - GameplayRowH * ui.Scale * .5f;
+            ui.Label(label, new Rect(x, top + Px(RowLabelTop), width, Px(RowLabelH)),
+                21, ModernUi.Text, true);
+            ui.Label(description, new Rect(x, top + Px(RowDescTop), width, Px(RowDescH)),
+                17, ModernUi.TextDim);
+        }
+
+        Rect RowButton(Rect row)
+        {
+            float width = Px(NarrowButtonW), height = Px(RowControlH);
+            return new Rect(row.xMax - Px(22) - width, row.center.y - height * .5f, width, height);
+        }
+
         Rect RowRect(float y) => ui.At(rowX, y, rowWidth, rowHeight);
 
         int Px(float value) => ui.Px(value);
@@ -787,26 +811,14 @@ namespace InfinityCreating.View
             string buttonText)
         {
             var row = RowRect(y);
-            bool narrow = IsNarrowRow(rowWidth);
             bool hover = row.Contains(Event.current.mousePosition);
             if (hover && (Event.current.type == EventType.MouseMove ||
                           Event.current.type == EventType.MouseDown)) rowFocus = index;
             bool focused = !focusNavigation && rowFocus == index;
             DrawRowBackground(row, focused);
 
-            float labelWidth = narrow ? NarrowDescWidth : row.width * 0.48f;
-            ui.Label(label, new Rect(row.x + ui.Px(22f), row.y + ui.Px(RowLabelTop), labelWidth,
-                ui.Px(RowLabelH)), 21f, ModernUi.Text, true);
-            if (!string.IsNullOrEmpty(description))
-                ui.Label(description, new Rect(row.x + ui.Px(22f), row.y + ui.Px(RowDescTop),
-                    labelWidth, ui.Px(RowDescH)), 16f, ModernUi.TextDim);
-
-            var button = narrow
-                ? new Rect(row.x + ui.Px(NarrowButtonX), row.y + ui.Px(RowControlTop),
-                    ui.Px(NarrowButtonW), ui.Px(RowControlH))
-                : new Rect(row.x + row.width * 0.58f, row.y + ui.Px(RowControlTop),
-                    row.width * 0.34f, ui.Px(RowControlH));
-
+            RowText(row, label, description);
+            var button = RowButton(row);
             bool activate = ui.Button(button, buttonText, focused, false, true, 20f);
             if (focused && Event.current.type == EventType.KeyDown &&
                 (Event.current.keyCode == KeyCode.Return ||
@@ -842,7 +854,7 @@ namespace InfinityCreating.View
 
             int rowCount = section == SettingsSection.Gameplay ? GameplayRowCount :
                            section == SettingsSection.KeyBindings ? 4 :
-                           section == SettingsSection.Audio ? 1 : 2;
+                           section == SettingsSection.Display ? 4 : 1;
             if (focusNavigation)
             {
                 if (ev.keyCode == KeyCode.UpArrow || ev.keyCode == KeyCode.DownArrow)

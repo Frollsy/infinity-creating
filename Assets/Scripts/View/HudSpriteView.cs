@@ -13,9 +13,6 @@ namespace InfinityCreating.View
     /// </summary>
     public sealed class HudSpriteView
     {
-        const float ComboAdvance = 8f;
-        const float ComboInkWidth = 15f;
-        const float ComboDustPadding = 6f;
         const int GradientBands = 8;
 
         readonly Transform root;
@@ -34,8 +31,6 @@ namespace InfinityCreating.View
         string scoreText = "0";
         int cachedGameScore = int.MinValue;
         string gameScoreText = "0";
-        int cachedCombo = int.MinValue;
-        string comboText = string.Empty;
 
         public bool HasArt => overlay != null;
 
@@ -66,7 +61,7 @@ namespace InfinityCreating.View
             if (!value) HideFrom(0);
         }
 
-        public void Render(in HudState state, bool includeFixedJudgement = true)
+        public void Render(in HudState state, HudView feedback = null)
         {
             used = 0;
             if (!visible || overlay == null) return;
@@ -80,9 +75,8 @@ namespace InfinityCreating.View
                 DrawPace(state, uiAlpha);
             }
             DrawAutoplayFixed(state);
+            feedback?.DrawFeedback(state, this);
 
-            if (includeFixedJudgement && !state.HideCombo)
-                DrawJudgement(state, Mathf.Clamp01(state.ComboAlpha));
             HideFrom(used);
         }
 
@@ -217,49 +211,13 @@ namespace InfinityCreating.View
                 Alpha(new Color32(0x1F, 0x1F, 0xFF, 0xFF), uiAlpha), maxWidth);
         }
 
-        void DrawJudgement(in HudState state, float uiAlpha)
-        {
-            if (state.Judge < 0) return;
-            float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(state.JudgeAgeMs / 500.0));
-            if (state.JudgeTexture != null)
-            {
-                float w = state.JudgeTexture.width * pop;
-                float h = state.JudgeTexture.height * pop;
-                DrawTexture(state.JudgeTexture, 160f - w * 0.5f, 28f - h * 0.5f,
-                    w, h, Alpha(Color.white, uiAlpha));
-            }
-
-            string raw = HudView.ComboDisplayText(state.ComboDisplay, state.Combo, state.Score,
-                state.GameScore, state.MinusScore, state.Accuracy, state.XAccuracy);
-            string text = HudView.ComboDigits(raw);
-            if (text.Length == 0 || (state.ComboDisplay == 1 && state.Combo <= 0) || skin == null)
-                return;
-            if (state.Combo != cachedCombo || raw != comboText)
-            {
-                cachedCombo = state.Combo;
-                comboText = raw;
-            }
-            float total = (text.Length - 1) * ComboAdvance + ComboInkWidth;
-            float t = Mathf.Clamp01((float)(state.JudgeAgeMs / 500.0));
-            float bounce = 3f * (1f - Mathf.Sqrt(t));
-            float x = 160f - total * 0.5f;
-            float inkTop = 6f + bounce;
-            for (int i = 0; i < text.Length; i++)
-            {
-                Texture2D texture = skin.ComboGlyph(text[i]);
-                if (texture == null) continue;
-                DrawTexture(texture, x + i * ComboAdvance - 10f, inkTop - 8f,
-                    32f, 32f, Alpha(Color.white, uiAlpha));
-            }
-        }
-
         static Color Alpha(Color color, float alpha)
         {
             color.a *= alpha;
             return color;
         }
 
-        void DrawText(BitmapFont font, string text, float x, float top, Color tint)
+        internal void DrawText(BitmapFont font, string text, float x, float top, Color tint)
         {
             if (!font.Valid || string.IsNullOrEmpty(text)) return;
             float pen = x;
@@ -312,7 +270,7 @@ namespace InfinityCreating.View
             DrawSprite(sprite, x, top, rect.width, rect.height, tint);
         }
 
-        void DrawTexture(Texture2D texture, float x, float top, float width, float height,
+        internal void DrawTexture(Texture2D texture, float x, float top, float width, float height,
             Color tint)
         {
             if (texture == null) return;

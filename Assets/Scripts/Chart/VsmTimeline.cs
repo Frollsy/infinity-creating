@@ -87,7 +87,12 @@ namespace InfinityCreating
         public static VsmTimeline Load(string path, VscChart chart, double initialBpm, double noteSpeed = 1.0)
         {
             if (!File.Exists(path)) return Empty(chart, initialBpm, noteSpeed);
-            var timeline = Parse(File.ReadAllText(path), chart, initialBpm, noteSpeed);
+            return FromSource(path, File.ReadAllText(path), chart, initialBpm, noteSpeed);
+        }
+
+        public static VsmTimeline FromSource(string path, string source, VscChart chart, double initialBpm, double noteSpeed)
+        {
+            var timeline = Parse(source, chart, initialBpm, noteSpeed);
             timeline.Path = path;
             string vsvPath = System.IO.Path.ChangeExtension(path, ".vsv");
             if (File.Exists(vsvPath))
@@ -567,6 +572,10 @@ namespace InfinityCreating
             => e.To == OriginalFrom
                 && e.Name.Equals("chorus_greenleft_overlay", StringComparison.OrdinalIgnoreCase);
 
+        public double TrackDefault(string name, int proxy) =>
+            proxy >= 0 ? DefaultProxyValue(name) :
+            Play.ModDefaults.TryGet(name,out double value) ? value : DefaultValue(name);
+
         double DefaultValue(string name)
         {
             if (TextCatalog.TryDefaultModValue(name, out double textDefault))
@@ -704,7 +713,7 @@ namespace InfinityCreating
             return true;
         }
 
-        static bool TryEndpoint(string text, out double value)
+        internal static bool TryEndpoint(string text, out double value)
         {
             if ((text ?? string.Empty).Trim() == "_")
             {
@@ -714,7 +723,7 @@ namespace InfinityCreating
             return TryNumber(text, out value);
         }
 
-        static bool TryBeatRange(string text, out double start, out double end, out double step, out int count)
+        internal static bool TryBeatRange(string text, out double start, out double end, out double step, out int count)
         {
             start = end = step = 0;
             count = 0;
@@ -736,6 +745,7 @@ namespace InfinityCreating
     /// <summary>The easing names/numerics used by Custom Gimmicks 1.14.2.</summary>
     static class ModEasing
     {
+        public static IReadOnlyList<string> Names => KnownNames;
         static readonly string[] KnownNames =
             "linear inSine outSine inOutSine inQuad outQuad inOutQuad inCubic outCubic inOutCubic inQuart outQuart inOutQuart inQuint outQuint inOutQuint inExpo outExpo inOutExpo inCirc outCirc inOutCirc inBack outBack inOutBack inElastic outElastic inOutElastic inBounce outBounce inOutBounce"
                 .Split(' ');

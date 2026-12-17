@@ -17,7 +17,7 @@ namespace InfinityCreating
         Coroutine editorAudioLoad;
         Audio.EditorHitSound editorHitSound;
         double editorStartMs;
-        string lastDraftText;
+        string lastDraftText, lastVsmDraft;
         Exception draftFailure;
         float draftAfter;
         bool editorTuningDirty;
@@ -54,6 +54,13 @@ namespace InfinityCreating
             var doc = new ChartDocument(ChartLibrary.DifficultyPath(song, difficulty), App.AppController.InitialBpm(song), EditorStorage);
             StopEditorAudio(true);
             chartEditor.Open(song, difficulty, doc);
+            try
+            {
+                chartEditor.LoadWorkspace(EditorStorage);
+                chartEditor.OpenGimmicks(new GimmickDocument(doc.Path, EditorStorage));
+            }
+            catch (Exception error) { chartEditor.Report("VSM 无法编辑：" + error.Message); }
+            lastVsmDraft = chartEditor.Gimmicks?.Text;
             chartEditor.ApplyAudioTuning(settings.HitSoundVolume, ResolveEditorPreviewOffset());
             lastDraftText = doc.Text;
             draftFailure = null;
@@ -66,7 +73,7 @@ namespace InfinityCreating
         /// line ahead of the song and of the hit click by that latency. See <see cref="App.PreviewLatency"/>.
         /// </summary>
         double EditorPlayheadMs =>
-            App.PreviewLatency.PlayheadMs(audioClock.NowMs, chartEditor.PreviewOffsetMs);
+            audioClock.NowMs - App.PreviewLatency.Clamp(chartEditor.PreviewOffsetMs) * audioClock.Speed;
 
         /// <summary>
         /// The saved preview offset, seeded on first use: a calibrated timing/visual offset already
@@ -121,7 +128,11 @@ namespace InfinityCreating
                 chartEditor.Playing = false;
             }
             audioClock.Pause();
-            if (unload) track.Unload();
+            if (unload)
+            {
+                chartEditor.Waveform = null;
+                track.Unload();
+            }
             else track.Stop();
         }
 
@@ -132,7 +143,9 @@ namespace InfinityCreating
             if (!track.HasClip) { chartEditor.Report("找不到可播放的 OGG 音频。"); return; }
             if (chartEditor.HitSoundEnabled && editorHitSound.IsLoading)
             { chartEditor.Report("打击音正在加载。"); return; }
-            if (chartEditor.Cursor >= track.LengthMs) chartEditor.Cursor = 0;
+            if (chartEditor.LoopActive && (chartEditor.Cursor < chartEditor.LoopStart || chartEditor.Cursor >= chartEditor.LoopEnd))
+                chartEditor.Cursor = chartEditor.LoopStart;
+            else if (chartEditor.Cursor >= track.LengthMs) chartEditor.Cursor = 0;
             if (chartEditor.HitSoundEnabled && !editorHitSound.IsAvailable)
                 chartEditor.Report("打击音文件缺失或无法读取，请检查 Content/Play/editor-hit.wav。");
             StartEditorAudio(chartEditor.Cursor);
@@ -156,11 +169,13 @@ namespace InfinityCreating
             // The playhead is drawn `PreviewOffsetMs` behind the mix, so starting the clip at `ms`
             // would snap the drawn time back by the offset on the first frame. Start that much
             // further in and the playhead continues from `ms` (App.PreviewLatency.StartPositionMs).
-            double playFrom = App.PreviewLatency.StartPositionMs(ms, chartEditor.PreviewOffsetMs, track.LengthMs);
+            float speed = chartEditor.EditorSpeed;
+            double playFrom = Math.Min(track.LengthMs,
+                ms + App.PreviewLatency.Clamp(chartEditor.PreviewOffsetMs) * speed);
             editorStartMs = playFrom;
             audioClock.AudioDriven = true;
-            audioClock.SetSpeed(1);
-            track.SetSpeed(1);
+            audioClock.SetSpeed(speed);
+            track.SetSpeed(speed);
             track.SetVolume(settings.MusicVolume / 100f);
             track.PlayScheduledFrom(playFrom, start);
             audioClock.StartAt(playFrom, start);
@@ -172,7 +187,8 @@ namespace InfinityCreating
         {
             if (chartEditor.HitSoundEnabled)
                 editorHitSound.Update(chartEditor.Document.Chart, audioClock, now,
-                    Math.Max(editorStartMs, chartEditor.Cursor), track.LengthMs,
+                    Math.Max(editorStartMs, chartEditor.Cursor),
+                    chartEditor.LoopActive ? chartEditor.LoopEnd : track.LengthMs,
                     App.PreviewLatency.VoiceVolume(chartEditor.HitSoundVolume));
             else editorHitSound.Stop();
         }
@@ -181,19 +197,28 @@ namespace InfinityCreating
         {
             if (app.State != App.AppState.ChartEditor) return;
             SyncEditorAudioTuning();
+            chartEditor.PlotSpeed = settings.NoteSpeed;
+            if (chartEditor.NeedsWaveform && editorAudioLoad == null)
+                chartEditor.Waveform = track.ReadWaveform(chartEditor.Waveform);
             if (chartEditor.Playing)
             {
                 audioClock.Advance(Time.unscaledDeltaTime * 1000.0);
                 chartEditor.Cursor = EditorPlayheadMs;
-                if (chartEditor.Cursor >= track.LengthMs)
+                if (chartEditor.LoopActive && chartEditor.Cursor >= chartEditor.LoopEnd)
+                {
+                    chartEditor.Cursor = chartEditor.LoopStart;
+                    StartEditorAudio(chartEditor.Cursor);
+                }
+                else if (chartEditor.Cursor >= track.LengthMs)
                 {
                     StopEditorAudio(false);
                     chartEditor.Cursor = track.LengthMs;
                 }
+                else if (audioClock.Speed != chartEditor.EditorSpeed) StartEditorAudio(chartEditor.Cursor);
                 else QueueEditorHits(AudioSettings.dspTime);
             }
             var doc = chartEditor.Document;
-            if (doc == null || doc.Text == lastDraftText || Time.unscaledTime < draftAfter) return;
+            if (doc == null || doc.Text == lastDraftText && chartEditor.Gimmicks?.Text == lastVsmDraft || Time.unscaledTime < draftAfter) return;
             draftAfter = Time.unscaledTime + 1f;
             TryWriteEditorDraft();
         }
@@ -201,10 +226,16 @@ namespace InfinityCreating
         bool TryWriteEditorDraft()
         {
             var doc = chartEditor.Document;
-            if (doc == null || doc.Text == lastDraftText && draftFailure == null) return true;
+            var gmk = chartEditor.Gimmicks;
+            if (doc == null || doc.Text == lastDraftText && gmk?.Text == lastVsmDraft && draftFailure == null) return true;
             try
             {
-                doc.WriteDraft();
+                if (gmk != null && lastVsmDraft != gmk.Text)
+                {
+                    gmk.WriteDraft();
+                    lastVsmDraft = gmk.Text;
+                }
+                if (doc.Text != lastDraftText) doc.WriteDraft();
                 lastDraftText = doc.Text;
                 draftFailure = null;
                 return true;
@@ -238,10 +269,18 @@ namespace InfinityCreating
             if (!TryWriteEditorDraft()) return;
             try
             {
+                var gmk = chartEditor.Gimmicks;
+                bool saveVsm = gmk?.Dirty == true;
+                string saved = doc.Dirty || !saveVsm ? Path.GetFileName(doc.Path) : "";
                 doc.Save();
+                if (saveVsm)
+                {
+                    gmk.Save();
+                    saved += " " + Path.GetFileName(gmk.Target);
+                }
                 lastDraftText = doc.Text;
                 ChartStatsService.ClearCache();
-                chartEditor.Report("已保存 " + Path.GetFileName(doc.Path));
+                chartEditor.Report("已保存 " + saved);
             }
             catch (Exception error) { chartEditor.Report(error.Message); }
         }
@@ -252,7 +291,7 @@ namespace InfinityCreating
             StopEditorAudio(true);
             var doc = chartEditor.Document;
             if (!app.StartEditorTest(chartEditor.Song, chartEditor.Difficulty, doc.Chart,
-                    fromCursor ? chartEditor.Cursor : null, auto))
+                    fromCursor ? chartEditor.Cursor : null, auto, chartEditor.PreviewSources()))
             {
                 chartEditor.Report(app.LastError);
                 editorAudioLoad = StartCoroutine(LoadEditorAudio(chartEditor.Song.AudioPath));

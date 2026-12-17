@@ -14,97 +14,69 @@ namespace InfinityCreating.View
         readonly ModernUi ui = new ModernUi();
 
         public void Draw(MenuAtmosphere atmosphere, Play.CalibrationSession session, double nowMs,
-            string externalError)
+            string externalError, bool rBound)
         {
             ui.Begin(atmosphere);
-
-            var panel = ui.At(480, 220, 1320, 730);
-            ui.PanelRect(panel, ModernUi.MenuPanel, ModernUi.Line);
-
-            ui.Label("延迟校准", ui.At(526, 254, 700, 54), 31f, ModernUi.Text, true);
-            ui.Label("用节拍测量判定与视觉偏移；低配或外接显示时建议先跑一次。",
-                ui.At(528, 306, 1100, 34), 17f, ModernUi.TextDim);
-
             bool visual = session.Current == Play.CalibrationSession.Phase.Visual;
-            ui.Label(visual ? "视觉校准" : "音频校准", ui.At(528, 356, 700, 44), 27f, ModernUi.Cyan, true);
-            ui.Label(visual
-                    ? "看扫条走满时按下任意键（本阶段没有声音）。"
-                    : "在第 4 拍按下任意键（D F J K / 空格 / 鼠标左键）。",
-                ui.At(528, 408, 1150, 34), 20f, ModernUi.Text);
+            ui.PanelRect(ui.At(300, 130, 1320, 820), ModernUi.MenuPanel, ModernUi.Line);
+            ui.Label("延迟校准", ui.At(364, 166, 700, 62), 40, ModernUi.Text, true);
+            ui.Label(visual ? "02 / 02   视觉校准" : "01 / 02   音频校准",
+                ui.At(1040, 166, 516, 62), 24, ModernUi.Cyan, true, TextAnchor.MiddleRight);
+            ui.Divider(364, 254, 1192);
+            Center(visual ? "扫条到达第 4 格中心时按下" : "听到第 4 声高音时按下",
+                286, 50, 32, ModernUi.Text, true);
+            Center(visual ? "本阶段静音，按画面节奏采样" : "每拍 0.5 秒，四声后空一拍再重复",
+                338, 36, 20, ModernUi.TextDim);
 
-            DrawPips(session, nowMs);
-            if (visual) DrawSweep(session, nowMs);
-
-            double last = session.LastDiffMs;
-            string lastText = session.HasLastDiff
-                ? FormatSigned(last) + " ms"
-                : "— ms";
-            ui.Label("本次", ui.At(528, 640, 120, 30), 17f, ModernUi.TextDim);
-            ui.Label(lastText, ui.At(600, 632, 220, 40), 24f,
-                session.HasLastDiff ? ModernUi.Cyan : ModernUi.TextDim, true);
-
-            ui.Label("采样", ui.At(528, 686, 120, 30), 17f, ModernUi.TextDim);
-            ui.Label(session.SampleCount.ToString(CultureInfo.InvariantCulture) + " / "
-                     + Play.CalibrationSession.MaxSamples, ui.At(600, 678, 220, 40), 24f,
-                ModernUi.Text, true);
-
-            ui.Label("平均", ui.At(528, 732, 120, 30), 17f, ModernUi.TextDim);
-            ui.Label(session.SampleCount > 0 ? FormatSigned(session.RawAverageMs) + " ms" : "— ms",
-                ui.At(600, 724, 240, 40), 24f, ModernUi.Text, true);
-
-            DrawOffsetColumn(session);
-
-            ui.Divider(528, 806, 1150);
-            ui.Label("D F J K / 空格 / 单击 采样　　R 重置　　Enter "
-                     + (visual ? "完成并保存" : "下一步") + "　　Esc 返回",
-                ui.At(528, 824, 1150, 34), 17f, ModernUi.TextDim);
-
-            if (!string.IsNullOrEmpty(externalError))
-                ui.Label(externalError, ui.At(528, 862, 1150, 34), 17f, new Color(1f, 0.45f, 0.45f));
-
-            ui.Label("4 拍一循环 · 每拍 0.5 秒 · 取最近 8 次平均",
-                ui.At(528, 892, 1150, 30), 15f, ModernUi.TextDim);
-        }
-
-        void DrawPips(Play.CalibrationSession session, double nowMs)
-        {
+            const float first = 660, step = 200;
             int lit = session.LitDots(nowMs);
-            float x = 760f;
-            float y = 470f;
             for (int i = 0; i < 4; i++)
             {
-                var rect = ui.At(x + i * 112f, y, 76f, 76f);
-                bool on = i < lit;
-                ui.PanelRect(rect, on ? ModernUi.Cyan : ModernUi.MenuPanel,
-                    on ? ModernUi.Cyan : ModernUi.Line, 2f);
-                ui.Label((i + 1).ToString(CultureInfo.InvariantCulture),
-                    new Rect(rect.x, rect.y + ui.Px(18f), rect.width, ui.Px(40f)), 22f,
-                    on ? ModernUi.Background : ModernUi.TextDim, true, TextAnchor.MiddleCenter);
+                var rect = ui.At(first + i * step - 54, 412, 108, 96);
+                Color accent = i == 3 ? ModernUi.Magenta : ModernUi.Cyan;
+                ui.PanelRect(rect, i < lit ? accent : ModernUi.PanelRaised,
+                    i == 3 || i < lit ? accent : ModernUi.Line, 2);
+                ui.Label((i + 1).ToString(CultureInfo.InvariantCulture), rect, 34,
+                    i < lit ? ModernUi.Background : ModernUi.Text, true, TextAnchor.MiddleCenter);
             }
+            if (visual)
+            {
+                float progress = (float)session.SweepFraction(nowMs) * step * 3;
+                ui.PanelRect(ui.At(first, 548, step * 3, 8), ModernUi.Line);
+                ui.PanelRect(ui.At(first + step * 3 - 2, 536, 4, 32), ModernUi.Magenta);
+                if (lit > 0)
+                {
+                    ui.PanelRect(ui.At(first, 548, progress, 8), ModernUi.Cyan);
+                    ui.PanelRect(ui.At(first + progress - 4, 538, 8, 28), lit == 4 ? ModernUi.Magenta : ModernUi.Cyan);
+                }
+            }
+            else Center("第 4 拍为目标拍", 530, 40, 19, ModernUi.Magenta);
+
+            ui.PanelRect(ui.At(364, 606, 1192, 132), ModernUi.PanelRaised);
+            Metric(0, "本次偏差", session.HasLastDiff ? FormatSigned(session.LastDiffMs) + " ms" : "—");
+            Metric(1, "采样数", session.SampleCount + " / " + Play.CalibrationSession.MaxSamples);
+            Metric(2, "平均偏差", session.SampleCount > 0 ? FormatSigned(session.RawAverageMs) + " ms" : "—");
+            Metric(3, "判定偏移", FormatSigned(session.TimingOffsetMs) + " ms");
+            Metric(4, "视觉偏移", FormatSigned(session.VisualOffsetMs) + " ms");
+            Center("轨道键 / 空格 / 鼠标左键  采样      " + (rBound ? "Ctrl + R" : "R") +
+                "  重测      Enter  " + (visual ? "保存并完成" : "保存并进入下一步") + "      Esc  返回",
+                770, 48, 21, ModernUi.Text, true);
+            Center("取最近 8 次的平均值向下取整，未采样时保留原偏移", 826, 36, 18, ModernUi.TextDim);
+            if (!string.IsNullOrEmpty(externalError))
+                Center(externalError, 876, 40, 18, ModernUi.Danger);
         }
 
-        void DrawSweep(Play.CalibrationSession session, double nowMs)
-        {
-            var track = ui.At(760, 592, 410, 8);
-            ui.PanelRect(track, ModernUi.Line);
-            double fraction = session.SweepFraction(nowMs);
-            var fill = new Rect(track.x, track.y, (float)(track.width * fraction), track.height);
-            ui.PanelRect(fill, ModernUi.Cyan);
-            var head = new Rect(track.x + (float)(track.width * fraction) - ui.Px(3f),
-                track.y - ui.Px(10f), ui.Px(6f), ui.Px(28f));
-            ui.PanelRect(head, ModernUi.Cyan);
-        }
+        void Center(string text, float y, float h, float size, Color color, bool bold = false)
+            => ui.Label(text, ui.At(364, y, 1192, h), size, color, bold, TextAnchor.MiddleCenter);
 
-        void DrawOffsetColumn(Play.CalibrationSession session)
+        void Metric(int index, string label, string value)
         {
-            float x = 1200f;
-            ui.Label("当前偏移", ui.At(x, 640, 460, 30), 17f, ModernUi.TextDim);
-            ui.Label("判定", ui.At(x, 678, 90, 40), 20f, ModernUi.TextDim);
-            ui.Label(FormatSigned(session.TimingOffsetMs) + " ms", ui.At(x + 76, 670, 240, 40),
-                22f, ModernUi.Text, true);
-            ui.Label("视觉", ui.At(x, 724, 90, 40), 20f, ModernUi.TextDim);
-            ui.Label(FormatSigned(session.VisualOffsetMs) + " ms", ui.At(x + 76, 716, 240, 40),
-                22f, ModernUi.Text, true);
+            const float w = 1192f / 5;
+            float x = 364 + index * w;
+            if (index > 0) ui.PanelRect(ui.At(x, 632, 2, 80), ModernUi.Line);
+            ui.Label(label, ui.At(x, 625, w, 34), 19, ModernUi.TextDim, false, TextAnchor.MiddleCenter);
+            ui.Label(value, ui.At(x, 664, w, 54), 27, index == 2 ? ModernUi.Cyan : ModernUi.Text,
+                true, TextAnchor.MiddleCenter);
         }
 
         static string FormatSigned(double value)

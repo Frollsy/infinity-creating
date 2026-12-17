@@ -64,7 +64,6 @@ namespace InfinityCreating.View
                         bursts.Add(e);
                 bursts.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
             }
-            jacketTexture = null;
             UpdateJacketTexture(double.NegativeInfinity);
         }
 

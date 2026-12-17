@@ -78,6 +78,7 @@ namespace InfinityCreating.Play
         public readonly Judge Judge;
         public readonly int Lane;
         public readonly HitKind Kind;
+        public readonly bool TimedPress;
         public readonly int ComboAfter;
         public readonly bool Indicator;
         public readonly bool Particles;
@@ -93,8 +94,9 @@ namespace InfinityCreating.Play
 
             public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
                 bool indicator, bool particles, bool dust, double noteMs, int groupId = 0,
-                int covered = 0)
+                int covered = 0, bool timedPress = false)
             {
+                TimedPress = timedPress;
                 Judge = judge;
                 Lane = lane;
                 Kind = kind;
@@ -454,8 +456,11 @@ namespace InfinityCreating.Play
         }
 
         // ----------------------------------------------------------------- update
+        public double LastUpdateMs { get; private set; }
+
         public void Update(double nowMs, bool[] keyHeld, bool[] keyPressed)
         {
+            LastUpdateMs = nowMs;
             judgementsThisUpdate.Clear();
             Array.Clear(lanesBlocked, 0, lanesBlocked.Length);
             pressedKeysThisFrame = keyPressed;
@@ -598,7 +603,7 @@ namespace InfinityCreating.Play
                 }
 
                 JudgeNow(judge, early, WideBumper.First(n.Covered), HitKind.Wide,
-                    noteMs: n.Ms, groupId: n.GroupId, covered: n.Covered);
+                    timedPress: n.Kind == NoteKind.WideStrict, noteMs: n.Ms, groupId: n.GroupId, covered: n.Covered);
                 nextWide++;
             }
         }
@@ -744,7 +749,7 @@ namespace InfinityCreating.Play
                     else return; // > 200ms early: ignored entirely
                     JudgeNow(j, early, lane,
                         n.Kind == NoteKind.BumperWide || n.Kind == NoteKind.BumperChip ? HitKind.Wide : HitKind.Chip,
-                        noteMs: n.Ms, groupId: n.GroupId);
+                        noteMs: n.Ms, groupId: n.GroupId, timedPress: true);
                     next[lane]++;
                     MarkPressConsumed(lane);
                     break;
@@ -816,7 +821,7 @@ namespace InfinityCreating.Play
                     {
                         JudgeNow(Judge.Acrit, false, lane,
                             lane >= 4 ? HitKind.Wide : HitKind.Chip, noteMs: n.Ms,
-                            groupId: n.GroupId);
+                            groupId: n.GroupId, timedPress: n.Kind != NoteKind.BumperWide);
                         next[lane]++;
                     }
                     break;
@@ -918,7 +923,7 @@ namespace InfinityCreating.Play
         // ------------------------------------------------------------------ judge
         void JudgeNow(Judge j, bool early, int lane, HitKind kind,
             bool indicator = true, bool particles = true, bool dust = true,
-            double noteMs = double.NaN, int groupId = 0, int covered = 0)
+            double noteMs = double.NaN, int groupId = 0, int covered = 0, bool timedPress = false)
         {
             LastJudgeLane = lane;
             LastHitKind = kind;
@@ -942,7 +947,7 @@ namespace InfinityCreating.Play
             AccuracySum += Weight(j);
             AccuracyCount++;
             judgementsThisUpdate.Add(new JudgedHit(j, lane, kind, Combo, indicator, particles, dust,
-                noteMs, groupId, covered));
+                noteMs, groupId, covered, timedPress));
         }
 
         void JudgeGoodEarly(int lane, double noteMs, int groupId = 0)

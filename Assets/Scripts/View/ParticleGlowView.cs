@@ -82,6 +82,7 @@ namespace InfinityCreating.View
 
             overlay = new GameObject("Particle Glow").AddComponent<SpriteRenderer>();
             overlay.transform.SetParent(gameplayRoot, true);
+            overlay.gameObject.layer = gameplayRoot.gameObject.layer;
             var white = Texture2D.whiteTexture;
             overlay.sprite = Sprite.Create(white, new Rect(0, 0, white.width, white.height),
                 new Vector2(0.5f, 0.5f), 1f, 0, SpriteMeshType.FullRect);

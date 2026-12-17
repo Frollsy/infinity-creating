@@ -298,7 +298,7 @@ namespace InfinityCreating
             if (File.Exists(draft)) File.Delete(draft);
         }
 
-        static string Hash(string text)
+        internal static string Hash(string text)
         {
             using var sha = SHA256.Create();
             return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "");

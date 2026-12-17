@@ -51,7 +51,7 @@ namespace InfinityCreating.View
                     false, TextAnchor.UpperLeft, true);
             }
 
-            string[] labels = { "继续上次游玩", "选择歌曲", "设置", "新建谱面", "退出游戏" };
+            string[] labels = { "继续上次游玩", "选择歌曲", "设置", "ICE · 新建谱面", "退出游戏" };
             bool[] enabled = { hasLast, true, true, true, true };
             if (!enabled[focus]) focus = 1;
             int oldFocus = focus;

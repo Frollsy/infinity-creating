@@ -122,6 +122,33 @@ namespace InfinityCreating.View
         readonly List<RenderNote> visualNotes = new List<RenderNote>();
         Play.PlaySession session;
         int firstVisibleNote;
+        double[] previewEnds;
+
+        // Random access without simulating judgements. Prefix maxima keep a hold that
+        // started before the seek in the visible range, even across intervening chips.
+        public void SetPreviewChart(Play.PlaySession preview)
+        {
+            SetChart(preview);
+            previewEnds = new double[notes.Count];
+            double end = double.NegativeInfinity;
+            for (int i = 0; i < notes.Count; i++)
+            {
+                var n = notes[i];
+                previewEnds[i] = end = Math.Max(end, n.Kind == Play.NoteKind.Hold ? n.End : n.Ms);
+            }
+        }
+
+        void SeekPreview(double ms)
+        {
+            int lo = 0, hi = previewEnds.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (previewEnds[mid] < ms) lo = mid + 1;
+                else hi = mid;
+            }
+            firstVisibleNote = lo;
+        }
         int stableLane;
         int stableNoteIndex;
         int stablePart;
@@ -135,11 +162,19 @@ namespace InfinityCreating.View
         double fieldPivotY = Play.NoteFieldRotation.DefaultPivotY;
 
         // ------------------------------------------------------------------ init
+        GameObject NewChild(string name)
+        {
+            var child = new GameObject(name) { layer = root.gameObject.layer };
+            child.transform.SetParent(root, false);
+            return child;
+        }
+
         public void Init(Transform parent, SkinProvider skinProvider)
         {
             skin = skinProvider ?? new SkinProvider(SkinProvider.Mode.Placeholder);
             root = new GameObject("Playfield").transform;
             root.SetParent(parent, false);
+            if (parent != null) root.gameObject.layer = parent.gameObject.layer;
 
             whiteSprite = MakeWhiteSprite();
 
@@ -185,8 +220,7 @@ namespace InfinityCreating.View
             // left pair blue / right pair red, separators baked in). Drawn 1:1 over the canvas.
             if (laneOverlaySprite != null)
             {
-                var go = new GameObject("lanebg");
-                go.transform.SetParent(root, false);
+                var go = NewChild("lanebg");
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = laneOverlaySprite;
                 sr.color = Color.white;
@@ -200,8 +234,7 @@ namespace InfinityCreating.View
             // lane overlay, i.e. the band below the judge line.
             if (holdOverlaySprite != null)
             {
-                var go = new GameObject("holdoverlay");
-                go.transform.SetParent(root, false);
+                var go = NewChild("holdoverlay");
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = holdOverlaySprite;
                 sr.color = Color.white;
@@ -214,8 +247,7 @@ namespace InfinityCreating.View
             for (int i = 0; i <= 4 && laneOverlaySprite == null; i++)
             {
                 float x = (float)(126 - LaneWidth * 0.5 + i * LaneWidth);
-                var go = new GameObject("sep" + i);
-                go.transform.SetParent(root, false);
+                var go = NewChild("sep" + i);
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = whiteSprite;
                 sr.color = line;
@@ -228,8 +260,7 @@ namespace InfinityCreating.View
             // bumper seams (slightly brighter, they are playable tracks)
             for (int b = 0; b < 3 && laneOverlaySprite == null; b++)
             {
-                var go = new GameObject("seam" + b);
-                go.transform.SetParent(root, false);
+                var go = NewChild("seam" + b);
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = whiteSprite;
                 sr.color = new Color(0.14f, 0.14f, 0.14f, 1f);
@@ -243,8 +274,7 @@ namespace InfinityCreating.View
             // already drawn above, so only add a fallback line when the band sprite is missing.
             if (holdOverlaySprite == null)
             {
-                var jl = new GameObject("judgeline");
-                jl.transform.SetParent(root, false);
+                var jl = NewChild("judgeline");
                 var jlSr = jl.AddComponent<SpriteRenderer>();
                 jlSr.sprite = whiteSprite;
                 jlSr.color = new Color(0.95f, 0.95f, 0.95f, 1f);
@@ -256,8 +286,7 @@ namespace InfinityCreating.View
 
             // obj_laneoverlay_Draw_0: when driven is nonzero the original draws an additional
             // 93px white line at TARGET_Y_POS on top of the baked lane overlay.
-            var driven = new GameObject("driven-line");
-            driven.transform.SetParent(root, false);
+            var driven = NewChild("driven-line");
             drivenLine = driven.AddComponent<SpriteRenderer>();
             drivenLine.sprite = whiteSprite;
             drivenLine.color = Color.white;
@@ -289,6 +318,7 @@ namespace InfinityCreating.View
         {
             this.session = session;
             notes.Clear();
+            previewEnds = null;
             firstVisibleNote = 0;
             for (int lane = 0; lane < 7; lane++)
             {
@@ -392,7 +422,8 @@ namespace InfinityCreating.View
                 nowMs, NoteSpeed, YOffset, Driven, BeatsPerSecond, Wave);
             if (root == null) return;
             used = 0;
-            AdvanceVisibleWindow();
+            if (previewEnds != null) SeekPreview(nowMs);
+            else AdvanceVisibleWindow();
             UpdateOverlayAlpha(motion);
             UpdateDrivenLine(motion);
             float judgeLineY = (float)(180.0 - motion.JudgementLineY);
@@ -415,7 +446,11 @@ namespace InfinityCreating.View
             for (int i = firstVisibleNote; i < notes.Count; i++)
             {
                 var n = notes[i];
-                if (!IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) continue;
+                if (previewEnds != null)
+                {
+                    if ((n.Kind == Play.NoteKind.Hold ? n.End : n.Ms) < nowMs) continue;
+                }
+                else if (!IsRenderable(session, n.Lane, n.IndexInLane, n.Kind, n.Source)) continue;
                 if (n.Ms > motion.DrawUntilMs) break;
                 stableLane = n.Lane;
                 stableNoteIndex = n.IndexInLane;
@@ -451,7 +486,9 @@ namespace InfinityCreating.View
                     Color holdTint = new Color(1f, 1f, 1f, alpha);
                     bool headConsumed = session != null &&
                                         !session.IsNotePending(n.Lane, n.IndexInLane);
-                    bool activeHold = session != null && session.IsHoldTracked(n.Source);
+                    bool activeHold = previewEnds != null ? nowMs > n.Ms :
+                        session != null && session.IsHoldTracked(n.Source);
+                    if (previewEnds != null) headConsumed = activeHold;
                     int holdOrder = RenderPriority.Hold(activeHold);
 
                     float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane, n.GroupId));
@@ -554,7 +591,7 @@ namespace InfinityCreating.View
             }
 
             RenderVisualNotes(motion, futureDistance, scrollTimeMs, judgeLineY);
-            RenderWideNotes(motion, futureDistance, scrollTimeMs);
+            RenderWideNotes(motion, futureDistance, scrollTimeMs, nowMs);
         }
 
         /// <summary>
@@ -563,21 +600,21 @@ namespace InfinityCreating.View
         /// distance from there to the middle of the covered span.
         /// </summary>
         void RenderWideNotes(Play.NoteMotionSnapshot motion, double futureDistance,
-            double scrollTimeMs)
+            double scrollTimeMs, double nowMs)
         {
             if (session == null) return;
-            DrawWideNotes(motion, futureDistance, scrollTimeMs, session.WideLaneNotes, judged: true);
+            DrawWideNotes(motion, futureDistance, scrollTimeMs, session.WideLaneNotes, judged: true, nowMs);
             DrawWideNotes(motion, futureDistance, scrollTimeMs, session.VisualWideLaneNotes,
                 judged: false);
         }
 
         void DrawWideNotes(Play.NoteMotionSnapshot motion, double futureDistance,
-            double scrollTimeMs, IReadOnlyList<Play.LaneNote> list, bool judged)
+            double scrollTimeMs, IReadOnlyList<Play.LaneNote> list, bool judged, double nowMs = 0)
         {
             if (list == null || list.Count == 0) return;
             for (int i = 0; i < list.Count; i++)
             {
-                if (judged && !session.IsWideNotePending(i)) continue;
+                if (judged && (previewEnds != null ? list[i].Ms < nowMs : !session.IsWideNotePending(i))) continue;
                 var n = list[i];
                 if (n.Ms > motion.DrawUntilMs) break;
                 double distance = n.Ms - scrollTimeMs;
@@ -914,8 +951,7 @@ namespace InfinityCreating.View
                 var art = skin.GimmickNoteSprite("sp_laneOverlay_allison_0");
                 if (art != null)
                 {
-                    greenLaneOverlay = new GameObject("Allison Lane Overlay").AddComponent<SpriteRenderer>();
-                    greenLaneOverlay.transform.SetParent(root, false);
+                    greenLaneOverlay = NewChild("Allison Lane Overlay").AddComponent<SpriteRenderer>();
                     greenLaneOverlay.transform.localPosition = new Vector3(160f, 90f, 0f);
                     greenLaneOverlay.sortingOrder = RenderPriority.DrivenLine + 1;
                     greenLaneOverlay.sprite = art;
@@ -1014,6 +1050,11 @@ namespace InfinityCreating.View
         public void DisposeSkins()
         {
             if (skinBlendMaterial != null) UnityEngine.Object.Destroy(skinBlendMaterial);
+            if (whiteSprite != null)
+            {
+                UnityEngine.Object.Destroy(whiteSprite.texture);
+                UnityEngine.Object.Destroy(whiteSprite);
+            }
         }
 
         void DrawSkinned(SkinPart part, int frame, Sprite normal, float green, float x, float y,
@@ -1068,8 +1109,7 @@ namespace InfinityCreating.View
 
         void AddNoteRenderer()
         {
-            var go = new GameObject("n" + pool.Count);
-            go.transform.SetParent(root, false);
+            var go = NewChild("n" + pool.Count);
             var sr = go.AddComponent<SpriteRenderer>();
             if (pool.Count == 0) defaultNoteMaterial = sr.sharedMaterial;
             sr.sortingOrder = RenderPriority.Note;

@@ -160,6 +160,8 @@ namespace InfinityCreating.Play
                 { "yoffsetb", 0.0 },
             };
 
+        public static IEnumerable<string> Names => Values.Keys;
+
         /// <summary>True when the name is a standard gimmick, with its factory default.</summary>
         public static bool TryGet(string name, out double value)
         {

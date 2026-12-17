@@ -161,6 +161,8 @@ namespace InfinityCreating.EditorTools
             CheckGimmickScreenCover(sb);
             CheckScreenInvert(sb);
             CheckGameplayCamera(sb);
+            GimmickEditorChecks.Run();
+            sb.AppendLine("gimmick editor checks failed=0");
             CheckJumptoBeat(sb);
             CheckReusableSamplers(sb);
             CheckVsmJacketCompatibility(sb);
@@ -3828,6 +3830,15 @@ namespace InfinityCreating.EditorTools
             sb.AppendLine("gimmick side things checks failed=" + (ok ? 0 : 1));
         }
 
+        public static void RunStarJacketChecks()
+        {
+            var report = new StringBuilder();
+            CheckGimmickStar(report);
+            Debug.Log(report.ToString());
+            if (!report.ToString().Contains("gimmick star checks failed=0"))
+                throw new InvalidOperationException(report.ToString());
+        }
+
         static void CheckGimmickStar(StringBuilder sb)
         {
             var chart = new VscChart();
@@ -3916,9 +3927,21 @@ namespace InfinityCreating.EditorTools
                 JacketPath = jacketPath,
             }, "ENCORE");
             jacketLayer.ConfigureJacket(jacketCatalog, empty);
-            bool jacketMaterial = jacketLayer.JacketSamplingReady;
+            jacketLayer.SetVisible(true);
+            jacketLayer.Render(empty, -1);
+            jacketLayer.Render(empty, 1);
+            bool idle = !jacketLayer.JacketSamplingReady && jacketSkin.CachedJacketCount == 0;
+            var shared = jacketSkin.Jacket(jacketPath);
+            jacketLayer.SetChart(timeline);
+            jacketLayer.Render(timeline, -1);
+            jacketLayer.Render(timeline, 1);
             bool jacketShader = jacketLayer.MaskUsesPixelJacket;
+            bool sharedMask = shared != null && !jacketLayer.JacketSamplingReady &&
+                jacketParent.GetComponentsInChildren<SpriteRenderer>().Any(r =>
+                    r.enabled && r.sortingOrder == View.RenderPriority.MaskedStars &&
+                    r.sharedMaterial.GetTexture("_JacketTex") == shared);
             Color bottomLeft = jacketLayer.SampleJacketAt(0, 180);
+            bool jacketMaterial = jacketLayer.JacketSamplingReady;
             Color bottomRight = jacketLayer.SampleJacketAt(320, 180);
             Color topLeft = jacketLayer.SampleJacketAt(0, 0);
             Color topRight = jacketLayer.SampleJacketAt(320, 0);
@@ -3936,10 +3959,10 @@ namespace InfinityCreating.EditorTools
             Directory.Delete(jacketRoot, true);
 
             bool ok = instant && gradient && timing && layers && spawned && cleared
-                && jacketShader && jacketSample;
+                && idle && sharedMask && jacketShader && jacketSample;
             sb.AppendLine($"GIMMICK STAR instant={instant} gradient={gradient} "
                 + $"timing={timing} layers={layers} spawned={spawned} cleared={cleared} "
-                + $"jacket-ready={jacketMaterial} jacket-shader={jacketShader} "
+                + $"idle={idle} shared-mask={sharedMask} jacket-ready={jacketMaterial} jacket-shader={jacketShader} "
                 + $"jacket-sample={jacketSample}");
             sb.AppendLine("gimmick star checks failed=" + (ok ? 0 : 1));
         }
@@ -6854,11 +6877,61 @@ namespace InfinityCreating.EditorTools
             }
         }
 
+        public static void RunJudgementChecks()
+        {
+            RunCalibrationChecks();
+            var settings = new App.AppSettings { JudgementStyle = 2, TextJudgements = true };
+            var save = new App.SaveData();
+            save.ReadSettings(settings.Clone());
+            var restored = new App.AppSettings();
+            save.WriteSettings(restored);
+            if (restored.JudgementStyle != 2 || !restored.TextJudgements)
+                throw new InvalidOperationException("Judgement options failed to round-trip");
+            var session = new Play.PlaySession();
+            session.Lanes[0].Add(new Play.LaneNote { Ms = 100, Kind = Play.NoteKind.Chip });
+            var keys = new[] { true, false, false, false };
+            session.Update(55, keys, keys);
+            if (session.JudgementsThisUpdate.Count != 1 || !session.JudgementsThisUpdate[0].TimedPress ||
+                session.LastUpdateMs - session.JudgementsThisUpdate[0].NoteMs != -45)
+                throw new InvalidOperationException("Manual chip timing");
+            var feedback = new Play.JudgementFeedback();
+            var hit = new Play.JudgedHit(Play.Judge.Crit, 0, Play.HitKind.Chip, 1, true, true, true, 100, timedPress: true);
+            feedback.Record(hit, 100, -35, 35);
+            feedback.Record(hit, 200, 70, 35);
+            feedback.Record(new Play.JudgedHit(Play.Judge.Miss, 1, Play.HitKind.HoldTail, 0, false, false, false, 300),
+                300, 0, 35);
+            if (feedback.ComboAt != 200 || feedback.Marks.Count != 2 ||
+                feedback.Marks[0].Offset != -7 || feedback.Marks[1].Offset != 14 ||
+                Play.JudgementFeedback.Pop(250) != 1.00390625f ||
+                Play.JudgementFeedback.LegacyY(250) != 24.09375f ||
+                Play.JudgementFeedback.ComboOffset(500) != .09375f ||
+                Play.JudgementFeedback.TextAlpha(2000) != 1 || Play.JudgementFeedback.TextAlpha(2167) != 0 ||
+                Math.Abs(Play.JudgementFeedback.MarkAlpha(1000) - 1f / 3) > .0001)
+                throw new InvalidOperationException("Judgement animation or timing marks");
+            feedback.Advance(1300);
+            if (feedback.Marks.Count != 1) throw new InvalidOperationException("Graph expiry");
+            feedback.Advance(0);
+            if (feedback.Marks.Count != 0) throw new InvalidOperationException("Graph rewind");
+            Debug.Log("Judgement feedback checks passed");
+        }
+
         /// <summary>
         /// Item 9: the timing calibration maths, ported from <c>obj_timing_calibration</c>:
         /// 0.5 s beats, five per loop, the fourth beat is the target, only its ±500 ms window counts,
         /// the last eight samples are averaged and floored, and both phases write their own offset.
         /// </summary>
+        public static void RunCalibrationChecks()
+        {
+            var report = new StringBuilder();
+            CheckSettingsLayout(report);
+            CheckCalibration(report);
+            string results = report.ToString();
+            Debug.Log(results);
+            if (!results.Contains("settings layout checks failed=0") ||
+                !results.Contains("timing calibration checks failed=0"))
+                throw new InvalidOperationException(results);
+        }
+
         static void CheckCalibration(StringBuilder sb)
         {
             int fail = 0;
@@ -6872,10 +6945,29 @@ namespace InfinityCreating.EditorTools
             var buffer = new List<double>();
             session.PullTicks(0.0, 120.0, buffer);
             bool firstTick = buffer.Count == 1 && Math.Abs(buffer[0]) < 1e-9;
-            session.PullTicks(890.0, 120.0, buffer);
-            bool spacing = buffer.Count == 2
-                           && Math.Abs(buffer[0] - 500.0) < 1e-9
-                           && Math.Abs(buffer[1] - 1000.0) < 1e-9;
+            bool spacing = session.PullTicks(390,120,buffer)==1 && buffer[0]==500 &&
+                session.PullTicks(890,120,buffer)==1 && buffer[0]==1000 &&
+                session.PullTicks(1390,120,buffer)==1 && session.IsTargetClick(buffer[0]) &&
+                session.PullTicks(1890,120,buffer)==0 && session.PullTicks(2000,120,buffer)==0 &&
+                session.PullTicks(2390,120,buffer)==1 && buffer[0]==2500 && !session.IsTargetClick(buffer[0]);
+            session.Begin(Play.CalibrationSession.Phase.Timing,350.2);
+            bool lead = session.LitDots(200)==0 && session.PullTicks(240,120,buffer)==1;
+            var sounds = new List<double>(buffer);
+            for (double now=257; now<5100; now+=17)
+            {
+                session.PullTicks(now,120,buffer);
+                sounds.AddRange(buffer);
+            }
+            bool rhythm = sounds.Count==8 && sounds.Count(session.IsTargetClick)==2 &&
+                Math.Abs(sounds[4]-sounds[3]-1000)<.001;
+            bool stall = session.PullTicks(10750,120,buffer)==1 && Math.Abs(buffer[0]-10850.2)<.001;
+            session.SetOffsets(26,-12);
+            session.Confirm(12000);
+            bool silent = session.PullTicks(12000,3000,buffer)==0 && session.Confirm(13000) &&
+                session.TimingOffsetMs==26 && session.VisualOffsetMs==-12;
+            if (!lead || !rhythm || !stall || !silent) fail++;
+            sb.AppendLine($"CALIBRATION lead={lead} rhythm={rhythm} stall={stall} silent={silent}");
+            session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
             if (!constants) fail++;
             if (!firstTick) fail++;
             if (!spacing) fail++;
@@ -6934,11 +7026,12 @@ namespace InfinityCreating.EditorTools
             if (!finished) fail++;
             if (!noTicksAfterDone) fail++;
 
-            // reset zeroes the current phase and drops the samples
+            // Clearing a measurement must preserve the last confirmed value.
             session.Begin(Play.CalibrationSession.Phase.Timing, 0.0);
             session.Press(1490.0);
+            double previous = session.TimingOffsetMs;
             session.Reset();
-            bool reset = session.SampleCount == 0 && Math.Abs(session.TimingOffsetMs) < 1e-9;
+            bool reset = session.SampleCount == 0 && session.TimingOffsetMs == previous;
             if (!reset) fail++;
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                 "CALIBRATION visual finished={0} visual={1:0} reset={2} -> {3}",
@@ -6954,7 +7047,7 @@ namespace InfinityCreating.EditorTools
             bool sweep = Math.Abs(session.SweepFraction(750.0) - 0.5) < 1e-9
                          && Math.Abs(session.SweepFraction(1500.0) - 1.0) < 1e-9
                          && Math.Abs(session.SweepFraction(0.0)) < 1e-9
-                         && Math.Abs(session.SweepFraction(2400.0) - 1.0) < 1e-9;
+                         && Math.Abs(session.SweepFraction(2400.0)) < 1e-9;
             bool target = Math.Abs(session.TargetTime(1400.0) - 1500.0) < 1e-9
                           && Math.Abs(session.TargetTime(2600.0) - 4000.0) < 1e-9;
             if (!pips) fail++;

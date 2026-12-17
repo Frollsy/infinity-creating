@@ -7,7 +7,7 @@ namespace InfinityCreating.Play
     /// Timing calibration, ported from <c>obj_timing_calibration</c> (Step/Draw/event_user 0/1):
     ///
     /// <list type="bullet">
-    /// <item>a click every <see cref="BeatMs"/> = 0.5 s, five beats per loop;</item>
+    /// <item>four clicks spaced by <see cref="BeatMs"/> = 0.5 s and one silent beat per loop;</item>
     /// <item>the <b>fourth</b> beat of each loop is the target (the original plays a different SE
     /// there and lights all four pips); the fifth beat resets the loop silently;</item>
     /// <item>a press counts only inside the fourth beat's ±0.5 s window. Before the target it is
@@ -38,7 +38,6 @@ namespace InfinityCreating.Play
             Done,
         }
 
-        readonly List<double> ticks = new List<double>(8);
         readonly List<double> samples = new List<double>(MaxSamples + 1);
 
         double startMs;
@@ -80,9 +79,7 @@ namespace InfinityCreating.Play
             Current = phase;
             startMs = nowMs;
             nextTickIndex = 0;
-            samples.Clear();
-            LastDiffMs = 0.0;
-            HasLastDiff = false;
+            Reset();
         }
 
         public void Stop()
@@ -103,17 +100,23 @@ namespace InfinityCreating.Play
         {
             if (buffer == null) return 0;
             buffer.Clear();
-            if (Current != Phase.Timing && Current != Phase.Visual) return 0;
+            if (Current != Phase.Timing) return 0;
 
-            int scheduled = 0;
-            while (TickTime(nextTickIndex) <= nowMs + lookaheadMs && scheduled < 16)
+            // Never replay old clicks after a stall or a focus change. At most one
+            // slightly late tick may be played immediately by the audio layer.
+            const double lateGraceMs = 50;
+            int first = (int)Math.Ceiling((nowMs - lateGraceMs - startMs) / BeatMs);
+            nextTickIndex = Math.Max(nextTickIndex, first);
+            while (TickTime(nextTickIndex) <= nowMs + lookaheadMs && buffer.Count < 16)
             {
-                buffer.Add(TickTime(nextTickIndex));
-                nextTickIndex++;
-                scheduled++;
+                int index = nextTickIndex++;
+                if (index % BeatsPerLoop <= TargetBeat) buffer.Add(TickTime(index));
             }
-            return scheduled;
+            return buffer.Count;
         }
+
+        public bool IsTargetClick(double tickMs)
+            => (int)Math.Round((tickMs - startMs) / BeatMs) % BeatsPerLoop == TargetBeat;
 
         /// <summary>Index of the beat currently sounding, 0..4.</summary>
         public int BeatInLoop(double nowMs)
@@ -129,6 +132,7 @@ namespace InfinityCreating.Play
         /// <summary>How many of the four pips are lit (the original's <c>count</c> mapping).</summary>
         public int LitDots(double nowMs)
         {
+            if (nowMs < startMs) return 0;
             int beat = BeatInLoop(nowMs);
             if (beat >= BeatsPerLoop - 1) return 0;   // count == 5 -> loop reset, nothing lit
             return beat + 1;
@@ -140,6 +144,7 @@ namespace InfinityCreating.Play
         /// </summary>
         public double SweepFraction(double nowMs)
         {
+            if (BeatInLoop(nowMs) > TargetBeat) return 0;
             double loopStart = LoopStart(nowMs);
             double fraction = (nowMs - loopStart) / (TargetBeat * BeatMs);
             if (fraction < 0.0) return 0.0;
@@ -176,14 +181,12 @@ namespace InfinityCreating.Play
             return true;
         }
 
-        /// <summary>Clears the samples and zeroes the offset of the current phase.</summary>
+        /// <summary>Clears samples without overwriting an existing offset.</summary>
         public void Reset()
         {
             samples.Clear();
             LastDiffMs = 0.0;
             HasLastDiff = false;
-            if (Current == Phase.Timing) TimingOffsetMs = 0.0;
-            else if (Current == Phase.Visual) VisualOffsetMs = 0.0;
         }
 
         /// <summary>
@@ -194,13 +197,13 @@ namespace InfinityCreating.Play
         {
             if (Current == Phase.Timing)
             {
-                TimingOffsetMs = Math.Floor(RawAverageMs);
+                if (samples.Count > 0) TimingOffsetMs = Math.Clamp(Math.Floor(RawAverageMs), -300, 300);
                 Begin(Phase.Visual, nowMs);
                 return false;
             }
             if (Current == Phase.Visual)
             {
-                VisualOffsetMs = Math.Floor(RawAverageMs);
+                if (samples.Count > 0) VisualOffsetMs = Math.Clamp(Math.Floor(RawAverageMs), -300, 300);
                 samples.Clear();
                 Current = Phase.Done;
                 return true;

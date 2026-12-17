@@ -173,7 +173,7 @@ namespace InfinityCreating.View
                 play();
                 Event.current.Use();
             }
-            if (ui.Button(ui.At(1350, 836, 390, 56), "编辑当前难度", false, false, playEnabled, 23f))
+            if (ui.Button(ui.At(1350, 836, 390, 56), "ICE · 编辑当前难度", false, false, playEnabled, 23f))
             {
                 edit();
                 Event.current.Use();

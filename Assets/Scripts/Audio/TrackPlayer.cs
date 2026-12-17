@@ -15,6 +15,14 @@ namespace InfinityCreating.Audio
         readonly AudioSource source;
         AudioClip clip;
 
+        public EditorWaveform ReadWaveform(EditorWaveform wave)
+        {
+            if (clip == null || clip.samples <= 0) return null;
+            wave ??= new EditorWaveform(clip.samples,clip.frequency);
+            wave.Advance(clip);
+            return wave;
+        }
+
         public bool HasClip => clip != null;
         public double LengthMs => clip != null ? clip.length * 1000.0 : 0.0;
 
@@ -101,7 +109,7 @@ namespace InfinityCreating.Audio
             source.Stop();
             int firstSample = (int)Math.Clamp(Math.Round(ms * clip.frequency / 1000.0), 0, clip.samples - 1);
             source.timeSamples = firstSample;
-            source.PlayScheduled(startDsp + Math.Max(0, -ms) / 1000.0);
+            source.PlayScheduled(startDsp + Math.Max(0, -ms) / (1000.0 * source.pitch));
         }
 
         public void UnPause()

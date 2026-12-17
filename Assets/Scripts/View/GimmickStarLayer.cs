@@ -36,6 +36,7 @@ namespace InfinityCreating.View
         VsmTimeline timeline;
         BackgroundJacketCatalog jacketCatalog;
         Texture2D jacketTexture;
+        Texture2D readableTexture;
         Color32[] jacketPixels;
         int jacketWidth;
         int jacketHeight;
@@ -98,8 +99,10 @@ namespace InfinityCreating.View
             jacketCatalog = catalog;
             timeline = modTimeline;
             jacketTexture = null;
+            readableTexture = null;
             jacketPixels = null;
-            UpdateJacketTexture(0.0);
+            if (maskJacketMaterial != null)
+                maskJacketMaterial.SetTexture("_JacketTex", Texture2D.whiteTexture);
         }
 
         public void SetVisible(bool value)
@@ -163,8 +166,7 @@ namespace InfinityCreating.View
                 }
             }
             previousMs = timeMs;
-            UpdateJacketTexture(timeMs);
-            DrawCurrent();
+            DrawCurrent(timeMs);
         }
 
         void UpdateStars(double deltaTicks, double deltaSeconds, double multiplier,
@@ -244,8 +246,9 @@ namespace InfinityCreating.View
                 : defaultStarMaterial;
         }
 
-        void DrawCurrent()
+        void DrawCurrent(double timeMs)
         {
+            bool maskBound = false;
             for (int i = 0; i < pool.Count; i++)
             {
                 var star = pool[i];
@@ -264,6 +267,13 @@ namespace InfinityCreating.View
                 star.Renderer.transform.localPosition = new Vector3(
                     (float)star.X, (float)(180.0 - star.Y),
                     -i * 0.000001f);
+                // A chart can cycle large jackets without spawning a single masked star.
+                // Resolve once per visible batch, including stars frozen by active_startrans.
+                if (star.Mask && !maskBound)
+                {
+                    UpdateJacketTexture(timeMs);
+                    maskBound = true;
+                }
                 Color tint = star.Mask
                     ? maskJacketMaterial != null ? Color.white : SampleJacketAt(star.X, star.Y)
                     : StarGimmick.GradientColor(star.TopRgb, star.BottomRgb, star.Y);
@@ -287,25 +297,39 @@ namespace InfinityCreating.View
 
         void UpdateJacketTexture(double timeMs)
         {
-            Texture2D next = null;
-            if (jacketCatalog != null)
+            if (skin == null || jacketCatalog == null) return;
+            var choice = jacketCatalog.Resolve(timeline, timeMs, mods);
+            if (maskJacketMaterial == null)
             {
-                var choice = jacketCatalog.Resolve(timeline, timeMs, mods);
-                next = skin != null ? skin.ReadableJacket(choice) : null;
+                LoadPixels(choice);
+                return;
             }
+
+            // The shader samples the same GPU texture as dust and Plaudite bursts.
+            // ReadableJacket would decode a second PNG on the main thread.
+            var next = choice.Kind == BackgroundJacketKind.Builtin
+                ? skin.BuiltinJacket(choice.Builtin) : skin.Jacket(choice.Path);
             if (next == jacketTexture) return;
             jacketTexture = next;
-            jacketPixels = jacketTexture != null ? jacketTexture.GetPixels32() : null;
-            jacketWidth = jacketTexture != null ? jacketTexture.width : 0;
-            jacketHeight = jacketTexture != null ? jacketTexture.height : 0;
-            if (maskJacketMaterial != null)
-                maskJacketMaterial.SetTexture("_JacketTex",
-                    jacketTexture != null ? jacketTexture : Texture2D.whiteTexture);
+            jacketPixels = null;
+            maskJacketMaterial.SetTexture("_JacketTex", next != null ? next : Texture2D.whiteTexture);
+        }
+
+        void LoadPixels(in BackgroundJacketSelection choice)
+        {
+            var next = skin.ReadableJacket(choice);
+            if (next == readableTexture && jacketPixels != null) return;
+            readableTexture = next;
+            jacketPixels = next != null ? next.GetPixels32() : null;
+            jacketWidth = next != null ? next.width : 0;
+            jacketHeight = next != null ? next.height : 0;
         }
 
         /// <summary>Bilinear jacket colour for a point in the original 320x180, Y-down field.</summary>
         public Color SampleJacketAt(double x, double y)
         {
+            if (jacketPixels == null && skin != null && jacketCatalog != null)
+                LoadPixels(jacketCatalog.Resolve(timeline, double.IsFinite(previousMs) ? previousMs : 0, mods));
             if (jacketPixels == null || jacketWidth <= 0 || jacketHeight <= 0)
                 return Color.white;
             float u = Mathf.Clamp01((float)(x / 320.0)) * (jacketWidth - 1);

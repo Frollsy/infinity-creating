@@ -174,6 +174,7 @@ namespace InfinityCreating.View
         public bool BeginFrame(VsmTimeline timeline, double timeMs, bool custom,
             bool captureAllowed, bool newTrapezoidCalculation = false)
         {
+            previewResult = null;
             postProcess = timeline != null
                 ? ProxyPostProcessSettings.Sample(timeline, timeMs, Mods)
                 : ProxyPostProcessSettings.Identity;
@@ -217,11 +218,43 @@ namespace InfinityCreating.View
             return true;
         }
 
+        RenderTexture previewResult;
+
         public void Draw()
         {
             if (!Active || capture == null || composition == null
                 || Event.current.type != EventType.Repaint) return;
+            float scale = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
+            var destination = new Rect(
+                (Screen.width - 320f * scale) * 0.5f,
+                (Screen.height - 180f * scale) * 0.5f,
+                320f * scale,
+                180f * scale);
 
+            GUI.DrawTexture(destination, Compose(), ScaleMode.StretchToFill, false);
+        }
+
+        public void DrawPreview(Rect destination)
+        {
+            // IMGUI may repaint many times while the editor cursor is paused.
+            if (previewResult == null || !previewResult.IsCreated())
+            {
+                var matrix = GUI.matrix;
+                var color = GUI.color;
+                var target = RenderTexture.active;
+                try { previewResult = Compose(); }
+                finally
+                {
+                    Graphics.SetRenderTarget(target);
+                    GUI.matrix = matrix;
+                    GUI.color = color;
+                }
+            }
+            GUI.DrawTexture(destination, previewResult, ScaleMode.StretchToFill, false);
+        }
+
+        RenderTexture Compose()
+        {
             Color previousColor = GUI.color;
             try
             {
@@ -271,7 +304,7 @@ namespace InfinityCreating.View
                 // is captured and recursively post-processed on the following frame.
                 Graphics.SetRenderTarget(null);
             }
-            DrawFinalComposition();
+            return DrawFinalComposition();
         }
 
         void ApplyRoomFilter(int pass)
@@ -389,16 +422,9 @@ namespace InfinityCreating.View
             DrawProxy(proxy, scale, originX, waveBeat, outerMatrix, alphaScale);
         }
 
-        void DrawFinalComposition()
+        RenderTexture DrawFinalComposition()
         {
             GUI.matrix = Matrix4x4.identity;
-            float scale = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
-            var destination = new Rect(
-                (Screen.width - 320f * scale) * 0.5f,
-                (Screen.height - 180f * scale) * 0.5f,
-                320f * scale,
-                180f * scale);
-
             GUI.color = Color.white;
             RenderTexture finalTexture = composition;
             if (PostProcessEnabled && postProcess.HasMainEffect)
@@ -422,7 +448,7 @@ namespace InfinityCreating.View
               if (PostProcessEnabled && postProcess.PosterizeEnabled)
                   finalTexture = ApplyFinalPosterize(finalTexture);
               Graphics.SetRenderTarget(null);
-              GUI.DrawTexture(destination, finalTexture, ScaleMode.StretchToFill, false);
+              return finalTexture;
         }
 
           /// <summary>

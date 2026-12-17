@@ -56,6 +56,7 @@ namespace InfinityCreating
         App.AppController app;
         App.AppSettings settings = new App.AppSettings();
         PlayfieldView view;
+        Sprite[] dustFrames, sparkFrames;
         BackgroundParticleView backgroundParticles;
         readonly ParticleGlowView particleGlow = new ParticleGlowView();
         readonly BackgroundZoomView backgroundZoom = new BackgroundZoomView();
@@ -171,9 +172,9 @@ namespace InfinityCreating
             view.Init(gameplayCamera.Stage, skin);
             view.HitBoxes = new HitBoxLayer(gameplayCamera.Stage);
             pressIndicators = new View.PressIndicatorLayer(gameplayCamera.Stage, skin);
-            var dustFrames = new[] { skin.Dust(0), skin.Dust(1), skin.Dust(2), skin.Dust(3) };
+            dustFrames = new[] { skin.Dust(0), skin.Dust(1), skin.Dust(2), skin.Dust(3) };
             if (dustFrames[0] == null) dustFrames = ProceduralSkinAssets.DustFrames();
-            var sparkFrames = new[]
+            sparkFrames = new[]
             {
                 skin.NoteParticle(0), skin.NoteParticle(1), skin.NoteParticle(2),
                 skin.NoteParticle(3), skin.NoteParticle(4),
@@ -473,6 +474,7 @@ namespace InfinityCreating
             skin.TickMenuJackets();
             TickCalibration();
             TickEditor();
+            TickGimmickPreview();
             long traceInput = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             var session = app.Session;
@@ -509,6 +511,7 @@ namespace InfinityCreating
             long traceGame = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
 
+            feedback.Advance(app.NowMs);
             if (app.JudgedThisFrame) EmitHitParticles();
             UpdateFcAcOverlay();
 
@@ -555,7 +558,7 @@ namespace InfinityCreating
             // included in proxy crops. Combo/judgement use Draw GUI and stay fixed.
             bool showHud = gameplayReady;
             hudWorld.SetVisible(showHud);
-            if (showHud) hudWorld.Render(BuildHud(), includeFixedJudgement: !proxyActive);
+            if (showHud) hudWorld.Render(BuildHud(), proxyActive ? null : hud);
             long traceHud = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             long traceEffects = 0;
             long traceBackground = 0;
@@ -682,7 +685,7 @@ namespace InfinityCreating
             textLayer.Render(app.Vsm, app.GimmickTimeMs, app.Mods);
             hudWorld.SetVisible(showHud);
             if (showHud)
-                hudWorld.Render(BuildHud(), includeFixedJudgement: false);
+                hudWorld.Render(BuildHud());
             cam.targetTexture = proxyComposite.CaptureTexture;
         }
 
@@ -693,6 +696,18 @@ namespace InfinityCreating
             yield return new WaitForSecondsRealtime(0.5f);
             Application.Quit();
         }
+
+        Texture2D JudgementArt(int judge)
+        {
+            switch ((Play.JudgementStyle)settings.JudgementStyle)
+            {
+                case Play.JudgementStyle.Graph: return null;
+                case Play.JudgementStyle.Legacy: return skin.LegacyJudgement(judge + 1);
+                default: return skin.Judgement(judge + 1);
+            }
+        }
+
+        readonly Play.JudgementFeedback feedback = new Play.JudgementFeedback();
 
         /// <summary>
         /// Hit effects, ported from KuroakiGimmick's SceneRenderer.Judgment.cs: the expanding box,
@@ -710,7 +725,11 @@ namespace InfinityCreating
 
             double t = app.VisualTimeMs;
             foreach (var hit in session.JudgementsThisUpdate)
+            {
+                feedback.Record(hit, app.LastJudgeAt, session.Autoplay ? 0 : session.LastUpdateMs - hit.NoteMs,
+                    session.JudgeWindow(0));
                 EmitHitParticles(in hit, t);
+            }
         }
 
         /// <summary>
@@ -767,6 +786,33 @@ namespace InfinityCreating
 
         void EmitHitParticles(in Play.JudgedHit hit, double t)
         {
+            EmitFieldHit(view, noteMotion, hit, t);
+            int judge = (int)hit.Judge;
+            // handle_judgement dispatches o_combodisplay's event_user(0) for every non-miss
+            // judgement. Good advances neither combo nor max combo, but still has a popup and dust.
+            if (judge >= 0 && judge < 4)
+            {
+                var session = app.Session;
+                // The particle origin follows whatever the combo slot is showing (op_minusscore),
+                // because the original measures string_width(combo_text) right after building it.
+                string comboRaw = View.HudView.ComboDisplayText(settings.ComboDisplay, hit.ComboAfter,
+                    session.Score, session.GameScore, session.MinusScore,
+                    session.Accuracy, session.XAccuracy);
+                float halfWidth = View.HudView.ComboDustOffsetForText(comboRaw);
+                bool hideCombo = app.Vsm != null &&
+                    Play.ModRead.At(app.Mods, app.Vsm, "hide_combo", t, 0.0) != 0.0;
+                if (halfWidth > 0f && !hideCombo)
+                {
+                    // o_combodisplay draws its particles in the same Draw GUI event, after the text,
+                    // so they belong to the fixed GUI layer and are never proxy-captured.
+                    view.HitFx?.EmitComboDust(halfWidth, t, screenFixed: true);
+                }
+            }
+        }
+
+        static void EmitFieldHit(PlayfieldView view, Play.NoteMotionSnapshot noteMotion,
+            in Play.JudgedHit hit, double t)
+        {
             int lane = hit.Lane;
             int judge = (int)hit.Judge;
             // Wide bumpers are judged on their first covered column but their effects belong on the
@@ -813,27 +859,6 @@ namespace InfinityCreating
             else if (hit.Particles || hit.Dust)
             {
                 view.HitFx?.EmitHit(x, y, judge, wide, lane, t, hit.Particles, hit.Dust, rotationDeg);
-            }
-
-            // handle_judgement dispatches o_combodisplay's event_user(0) for every non-miss
-            // judgement. Good advances neither combo nor max combo, but still has a popup and dust.
-            if (judge >= 0 && judge < 4)
-            {
-                var session = app.Session;
-                // The particle origin follows whatever the combo slot is showing (op_minusscore),
-                // because the original measures string_width(combo_text) right after building it.
-                string comboRaw = View.HudView.ComboDisplayText(settings.ComboDisplay, hit.ComboAfter,
-                    session.Score, session.GameScore, session.MinusScore,
-                    session.Accuracy, session.XAccuracy);
-                float halfWidth = View.HudView.ComboDustOffsetForText(comboRaw);
-                bool hideCombo = app.Vsm != null &&
-                    Play.ModRead.At(app.Mods, app.Vsm, "hide_combo", t, 0.0) != 0.0;
-                if (halfWidth > 0f && !hideCombo)
-                {
-                    // o_combodisplay draws its particles in the same Draw GUI event, after the text,
-                    // so they belong to the fixed GUI layer and are never proxy-captured.
-                    view.HitFx?.EmitComboDust(halfWidth, t, screenFixed: true);
-                }
             }
         }
 
@@ -954,7 +979,7 @@ namespace InfinityCreating
             if (calibration.Current == Play.CalibrationSession.Phase.Timing ||
                 calibration.Current == Play.CalibrationSession.Phase.Visual) return;
             calibration.SetOffsets(settings.TimingOffsetMs, settings.VisualOffsetMs);
-            calibration.Begin(Play.CalibrationSession.Phase.Timing, DspNowMs());
+            calibration.Begin(Play.CalibrationSession.Phase.Timing, DspNowMs() + 350);
             calibrationClick.Stop();
             Debug.Log($"[Infinity/Creating] calibration start timing={settings.TimingOffsetMs:0} "
                 + $"visual={settings.VisualOffsetMs:0} beat=0.5s loop=5 target=4");
@@ -970,36 +995,42 @@ namespace InfinityCreating
             if (app == null || app.State != App.AppState.Calibration) return;
 
             double now = DspNowMs();
-            bool timingPhase = calibration.Current == Play.CalibrationSession.Phase.Timing;
-            int scheduled = calibration.PullTicks(now, CalibrationLookaheadMs, calibrationTicks);
-            if (timingPhase)
+            if (menuTransition.Active || calibration.Current == Play.CalibrationSession.Phase.Idle) return;
+            if (Input.GetKeyDown(KeyCode.Escape))
             {
-                // the visual phase is silent in the reference (obj_timing_calibration event_user 1)
-                for (int i = 0; i < scheduled; i++)
-                {
-                    double tickMs = calibrationTicks[i];
-                    int beat = (int)Math.Round((tickMs - calibration.StartMs)
-                        / Play.CalibrationSession.BeatMs) % Play.CalibrationSession.BeatsPerLoop;
-                    calibrationClick.Schedule(tickMs / 1000.0,
-                        beat == Play.CalibrationSession.TargetBeat);
-                }
+                LeaveCalibration();
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            {
+                ConfirmCalibration(now);
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.R) && (Input.GetKey(KeyCode.LeftControl) ||
+                Input.GetKey(KeyCode.RightControl) || Array.IndexOf(laneKeyCodes, KeyCode.R) < 0))
+            {
+                calibrationClick.Stop();
+                calibration.Begin(calibration.Current, now + CalibrationLookaheadMs);
+                return;
+            }
+
+            int scheduled = calibration.PullTicks(now, CalibrationLookaheadMs, calibrationTicks);
+            for (int i = 0; i < scheduled; i++)
+            {
+                double tickMs = calibrationTicks[i];
+                calibrationClick.Schedule(tickMs / 1000.0,
+                    calibration.IsTargetClick(tickMs));
             }
 
             bool sampled = Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.Space);
             for (int lane = 0; lane < 4 && !sampled; lane++)
                 sampled = Input.GetKeyDown(laneKeyCodes[lane]);
             if (sampled) calibration.Press(now);
-
-            if (Input.GetKeyDown(KeyCode.R)) calibration.Reset();
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
-                ConfirmCalibration(now);
-            else if (Input.GetKeyDown(KeyCode.Escape))
-                LeaveCalibration();
         }
 
-        /// <summary>Phase 1 confirm writes judge_offset, phase 2 confirm writes visual_offset.</summary>
         void ConfirmCalibration(double now)
         {
+            calibrationClick.Stop();
             int samples = calibration.SampleCount;
             bool finished = calibration.Confirm(now);
             settings.TimingOffsetMs = calibration.TimingOffsetMs;
@@ -1079,6 +1110,8 @@ namespace InfinityCreating
 
         void OnDestroy()
         {
+            chartEditor.ClearPlots();
+            DisposeGimmickPreview();
             gameplayCamera?.Dispose();
             skin?.ClearChartJacketCache();
             if (screenInvertMaterial != null) Destroy(screenInvertMaterial);
@@ -1090,6 +1123,10 @@ namespace InfinityCreating
             backgroundZoom.Dispose();
             distortedBackground.Dispose();
             textLayer?.Dispose();
+            previewText?.Dispose();
+            previewGlow.Dispose();
+            previewDistortion.Dispose();
+            previewZoom.Dispose();
             view?.DisposeSkins();
         }
 
@@ -1129,7 +1166,8 @@ namespace InfinityCreating
                 Application.targetFrameRate = background ? BackgroundFrameRate : settings.GameplayFrameRate;
                 return;
             }
-            Application.targetFrameRate = app != null && app.State == App.AppState.Play
+            Application.targetFrameRate = app != null &&
+                (app.State == App.AppState.Play || app.State == App.AppState.Calibration)
                 ? settings.GameplayFrameRate
                 : MenuFrameRate;
         }
@@ -1142,6 +1180,7 @@ namespace InfinityCreating
 
         void OnChartStarted(SongEntry song, string difficulty)
         {
+            feedback.Clear();
             // a new chart = a new timeline: anything still flying belongs to the previous one
             view.HitFx?.Clear();
             view.HitBoxes?.Clear();
@@ -1177,6 +1216,7 @@ namespace InfinityCreating
 
         void OnPlaybackJumped(double targetMs)
         {
+            feedback.Clear();
             track.PlayFrom(targetMs);
             audioClock.Rebase(targetMs);
 
@@ -1588,7 +1628,7 @@ namespace InfinityCreating
                 if (Event.current.type == EventType.Repaint && app.State == App.AppState.Play &&
                     !audioLoading && Play.ModRead.At(app.Mods, app.Vsm, VsmTimeline.ScreenInvertMod,
                         app.GimmickTimeMs, 0) == 1)
-                    DrawScreenInvert();
+                    DrawScreenInvert(new Rect(0, 0, Screen.width, Screen.height));
                 return;
             }
 
@@ -1604,7 +1644,7 @@ namespace InfinityCreating
             }
         }
 
-        void DrawScreenInvert()
+        void DrawScreenInvert(Rect area)
         {
             if (screenInvertMaterial == null)
             {
@@ -1614,7 +1654,7 @@ namespace InfinityCreating
             }
 
             // Invert the backbuffer after the gameplay composite, HUD and overlays have drawn.
-            Graphics.DrawTexture(new Rect(0, 0, Screen.width, Screen.height),
+            Graphics.DrawTexture(area,
                 Texture2D.whiteTexture, new Rect(0, 0, 1, 1), 0, 0, 0, 0, Color.white, screenInvertMaterial);
         }
 
@@ -1660,7 +1700,8 @@ namespace InfinityCreating
                 }
 
                 case App.AppState.Calibration:
-                    calibrationView.Draw(menuAtmosphere, calibration, DspNowMs(), app.LastError);
+                    calibrationView.Draw(menuAtmosphere, calibration, DspNowMs(), app.LastError,
+                        Array.IndexOf(laneKeyCodes, KeyCode.R) >= 0);
                     break;
 
                 case App.AppState.Results:
@@ -1826,6 +1867,9 @@ namespace InfinityCreating
                 ComboAlpha = 1f,
                 HideCombo = app.Vsm != null &&
                     Play.ModRead.At(app.Mods, app.Vsm, "hide_combo", app.GimmickTimeMs, 0.0) != 0.0,
+                JudgementStyle = (Play.JudgementStyle)settings.JudgementStyle,
+                TextJudgements = settings.TextJudgements,
+                Feedback = feedback,
                 ComboDisplay = settings.ComboDisplay,
                 FcAcIndicator = settings.FcAcIndicator,
                 JudgementCounter = settings.JudgementCounter,
@@ -1858,10 +1902,11 @@ namespace InfinityCreating
                 s.NoteCount = app.Session.NoteCount;
                 s.Judge = app.LastJudge;
                 s.JudgeAgeMs = app.NowMs - app.LastJudgeAt;
-                s.JudgeTexture = app.LastJudge >= 0 ? skin.Judgement(app.LastJudge + 1) : null;
+                s.JudgeTexture = app.LastJudge >= 0 ? JudgementArt(app.LastJudge) : null;
                 // The closing banner replaces the judgement popup so the two do not overlap.
                 if (app.EndStarted)
                 {
+                    s.HideCombo = true;
                     s.Judge = -1;
                     s.JudgeTexture = null;
                 }

@@ -114,7 +114,6 @@ namespace InfinityCreating.View
         {
             jacketCatalog = catalog;
             timeline = modTimeline;
-            jacketTexture = null;
             UpdateJacketTexture(0.0);
         }
 
@@ -131,6 +130,27 @@ namespace InfinityCreating.View
         }
 
         public void Clear() => HideAll();
+
+        // Scrubbing crosses arbitrary numbers of callbacks. Replay just the lifetime of
+        // the visible shower at a fixed cadence, without reading intermediate jackets.
+        public void RenderPreview(VsmTimeline value, double timeMs)
+        {
+            if (!ReferenceEquals(timeline, value)) SetChart(value);
+            if (callbacks.Count != 0 && double.IsFinite(timeMs) &&
+                (!double.IsFinite(previousMs) || timeMs < previousMs || timeMs - previousMs > 100))
+            {
+                Reset(timeMs - PlauditeBurstGimmick.LifetimeSeconds * 1000);
+                for (int i = 119; i > 0; i--)
+                {
+                    double tick = timeMs - i * (1000.0 / 60);
+                    bool started = ProcessCrossedCallbacks(tick);
+                    if (started || IsContinuousActive(tick)) SpawnOne(tick);
+                    UpdateParticles(1000.0 / 60);
+                    previousMs = tick;
+                }
+            }
+            Render(value, timeMs);
+        }
 
         public void Render(VsmTimeline value, double timeMs)
         {

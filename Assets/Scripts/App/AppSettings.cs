@@ -91,6 +91,8 @@ namespace InfinityCreating.App
         /// <summary><c>op_pacemaker</c>: the running "当前评级" grade above the tally.</summary>
         public bool Pacemaker { get; set; }
 
+        public int JudgementStyle { get; set; }
+        public bool TextJudgements { get; set; }
         /// <summary>
         /// <c>op_minusscore</c>: what the combo display shows. 1 = combo, 2 = EX score,
         /// 3 = score, 4 = remaining score, 5 = accuracy, 6 = EX accuracy.
@@ -134,6 +136,7 @@ namespace InfinityCreating.App
             if (BackgroundParticleDensity > 3) BackgroundParticleDensity = 3;
             if (FrameRateIndex < 0) FrameRateIndex = 0;
             if (FrameRateIndex >= FrameRateOptions.Length) FrameRateIndex = 4;
+            JudgementStyle = System.Math.Clamp(JudgementStyle, 0, 2);
             if (ComboDisplay < 1) ComboDisplay = 1;
             if (ComboDisplay > 6) ComboDisplay = 6;
             if (LaneKeys == null || LaneKeys.Length != App.LaneKeyBindings.Defaults.Length)
@@ -193,6 +196,8 @@ namespace InfinityCreating.App
                 FcAcIndicator = FcAcIndicator,
                 JudgementCounter = JudgementCounter,
                 Pacemaker = Pacemaker,
+                JudgementStyle = JudgementStyle,
+                TextJudgements = TextJudgements,
                 ComboDisplay = ComboDisplay,
                 LaneBeamOpacity = LaneBeamOpacity,
                 PauseUnfocus = PauseUnfocus,

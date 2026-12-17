@@ -1221,6 +1221,7 @@ namespace InfinityCreating.View
         /// The 2024 gameplay HUD frame: one 320x180 overlay that carries the PAUSE box, the score
         /// windows and the corner brackets (cc_Draw_0 draws it at 0,0).
         /// </summary>
+        public Texture2D LegacyJudgement(int frame) => InfoTexture("Play/sp_judgements_" + frame);
         public Texture2D HudOverlay() => InfoTexture("Play/sp_hud_overlay");
 
         /// <summary>Score window art: 0 = main score, 1 = course, 2 = ex score.</summary>

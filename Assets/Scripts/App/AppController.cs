@@ -270,12 +270,14 @@ namespace InfinityCreating.App
         SongEntry editorTestSong;
         string editorTestDifficulty;
         VscChart editorTestChart;
+        EditorPreviewSources editorSources;
         double? editorTestStart;
         bool editorTestAutoplay;
 
         public void OpenChartEditor()
         {
             editorTestChart = null;
+            editorSources = null;
             editorTestSong = null;
             LastError = null;
             State = AppState.ChartEditor;
@@ -283,15 +285,17 @@ namespace InfinityCreating.App
         }
 
         public bool StartEditorTest(SongEntry song, string difficulty, VscChart chart,
-            double? startMs, bool autoplayTest)
+            double? startMs, bool autoplayTest, EditorPreviewSources sources = null)
         {
             editorTestSong = song;
             editorTestDifficulty = difficulty;
             editorTestChart = chart;
+            editorSources = sources;
             editorTestStart = startMs;
             editorTestAutoplay = autoplayTest;
             if (LoadCurrentChart(preserveOldStateOnFailure: true)) return true;
             editorTestChart = null;
+            editorSources = null;
             editorTestSong = null;
             return false;
         }
@@ -325,7 +329,9 @@ namespace InfinityCreating.App
                 double bpm = InitialBpm(song);
                 session.Build(chart, bpm);
                 string vsmPath = ChartLibrary.FindGimmickPath(chartPath);
-                var vsm = VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
+                var vsm = IsEditorTest && editorSources?.Vsm != null
+                    ? VsmTimeline.FromSource(editorSources.VsmPath, editorSources.Vsm, chart, bpm, NoteSpeed)
+                    : VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
                 var vsp = VspCatalog.LoadForChart(chartPath);
                 vsp.AddTimelineDiagnostics(vsm);
                 var text = TextCatalog.Load(chartPath, diff);
@@ -348,10 +354,7 @@ namespace InfinityCreating.App
                     if (e.Type == 2) maxT = Math.Max(maxT, e.End);
                 }
 
-                double firstNoteMs = double.MaxValue;
-                foreach (var e in chart.Events)
-                    if (e.Type != 3) firstNoteMs = Math.Min(firstNoteMs, e.Ms);
-                if (firstNoteMs == double.MaxValue) firstNoteMs = 0.0;
+                double preroll = ChartPreroll(chart, out double firstNoteMs);
 
                 loadedChartId = ReadChartId(chartPath, diff, song.FolderRel);
                 loadedDifficulty = diff;
@@ -374,11 +377,7 @@ namespace InfinityCreating.App
                 NewTrapezoidCalculation = newTrapezoidCalculation;
                 LastError = null;
 
-                // Original start position (cc_Create_0:109): always a pre-roll, with another
-                // 1.5s when the chart already starts with notes at t=0.
-                const double countInSeconds = 1.5;
-                double startSec = Math.Min(firstNoteMs / 1000.0 - 1.5, 0.0) - countInSeconds;
-                ChartStartMs = startSec * 1000.0;
+                ChartStartMs = preroll;
                 if (IsEditorTest && editorTestStart.HasValue)
                 {
                     ChartStartMs = editorTestStart.Value;
@@ -1053,7 +1052,21 @@ namespace InfinityCreating.App
             return string.IsNullOrEmpty(id) ? fallback : id;
         }
 
-        static bool ReadGimmickFlag(string chartPath, string difficulty, string key, bool fallback)
+        internal static double ChartPreroll(VscChart chart, out double firstNoteMs)
+        {
+            firstNoteMs = double.MaxValue;
+            foreach (var e in chart.Events)
+                if (e.Type != 3) firstNoteMs = Math.Min(firstNoteMs, e.Ms);
+            if (firstNoteMs == double.MaxValue) firstNoteMs = 0.0;
+
+            // Original start position (cc_Create_0:109): always a pre-roll, with another
+            // 1.5s when the chart already starts with notes at t=0.
+            const double countInSeconds = 1.5;
+            double startSec = Math.Min(firstNoteMs / 1000.0 - 1.5, 0.0) - countInSeconds;
+            return startSec * 1000.0;
+        }
+
+        internal static bool ReadGimmickFlag(string chartPath, string difficulty, string key, bool fallback)
         {
             try
             {

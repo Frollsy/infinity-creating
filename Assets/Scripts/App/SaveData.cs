@@ -32,6 +32,8 @@ namespace InfinityCreating.App
         public bool fcAcIndicator = true;
         public bool judgementCounter;
         public bool pacemaker;
+        public int judgementStyle;
+        public bool textJudgements;
         public int comboDisplay = 1;
         public int laneBeamOpacity = 50;
         public bool pauseUnfocus;
@@ -59,6 +61,8 @@ namespace InfinityCreating.App
             fcAcIndicator = settings.FcAcIndicator;
             judgementCounter = settings.JudgementCounter;
             pacemaker = settings.Pacemaker;
+            judgementStyle = settings.JudgementStyle;
+            textJudgements = settings.TextJudgements;
             comboDisplay = settings.ComboDisplay;
             laneBeamOpacity = settings.LaneBeamOpacity;
             pauseUnfocus = settings.PauseUnfocus;
@@ -89,6 +93,8 @@ namespace InfinityCreating.App
             settings.FcAcIndicator = fcAcIndicator;
             settings.JudgementCounter = judgementCounter;
             settings.Pacemaker = pacemaker;
+            settings.JudgementStyle = judgementStyle;
+            settings.TextJudgements = textJudgements;
             settings.ComboDisplay = comboDisplay == 0 ? 1 : comboDisplay;
             settings.LaneBeamOpacity = laneBeamOpacity;
             settings.PauseUnfocus = pauseUnfocus;

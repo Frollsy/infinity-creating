@@ -92,6 +92,7 @@ namespace InfinityCreating.View
 
             overlay = new GameObject(surfaceName).AddComponent<SpriteRenderer>();
             overlay.transform.SetParent(gameplayRoot, true);
+            overlay.gameObject.layer = gameplayRoot.gameObject.layer;
             overlay.transform.position = new Vector3(160f, 90f, 0f);
             var white = Texture2D.whiteTexture;
             overlay.sprite = Sprite.Create(white, new Rect(0, 0, white.width, white.height),

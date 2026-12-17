@@ -38,6 +38,9 @@ namespace InfinityCreating.View
         public bool HideCombo;
 
         // ---- display options, straight from the original's op_* settings
+        public JudgementStyle JudgementStyle;
+        public bool TextJudgements;
+        public JudgementFeedback Feedback;
         public int ComboDisplay;           // op_minusscore: 1 combo, 2 EX, 3 score, 4 remaining, 5 acc, 6 EX acc
         public bool FcAcIndicator;         // op_fcacindicator
         public bool JudgementCounter;      // op_judgement_counter
@@ -107,7 +110,7 @@ namespace InfinityCreating.View
         string bottomInfoText = string.Empty;
         GUIStyle scoreFallback;
         GUIStyle bodyFallback;
-        GUIStyle judgeFallback;
+        GUIStyle judgeFallback, comboFallback;
 
         void EnsureFonts()
         {
@@ -145,14 +148,14 @@ namespace InfinityCreating.View
                 DrawPace(in s);
             }
             DrawAutoplayFixed(in s);
-            if (!s.HideCombo) DrawJudgement(in s);
+            DrawFeedback(in s);
         }
 
         /// <summary>Draws only the Draw-GUI portion retained above proxy post-processing.</summary>
         public void DrawFixed(in HudState s)
         {
             DrawAutoplayFixed(in s);
-            if (!s.HideCombo) DrawJudgement(in s);
+            DrawFeedback(in s);
         }
 
         // ------------------------------------------------------------- reference helpers
@@ -520,45 +523,139 @@ namespace InfinityCreating.View
             GUI.color = Color.white;
         }
 
+        static readonly string[] TierNames = { "A.CRITICAL", "CRITICAL", "GREAT", "GOOD", "FAILED" };
+        static readonly int[] TierColors = { 41471, 4841727, 2227968, 16776960, 255 };
+        static readonly int[] Ticks = { 0, 7, 14, 22, 30, 40 };
+
+        // Regular play must respect VSP image priority. Proxy and editor previews draw
+        // the same layout after compositing, in GUI space.
+        readonly struct FeedbackCanvas
+        {
+            public readonly HudSpriteView World;
+            public readonly float Scale, Origin;
+            public FeedbackCanvas(HudSpriteView world)
+            {
+                World = world;
+                Scale = Screen.height / 180f;
+                Origin = (Screen.width - 320 * Scale) * .5f;
+            }
+
+            public void Image(Texture2D texture, float x, float y, float w, float h, Color tint)
+            {
+                if (World != null) World.DrawTexture(texture, x, y, w, h, tint);
+                else
+                {
+                    GUI.color = tint;
+                    GUI.DrawTexture(Grid(x, y, w, h, Scale, Origin), texture, ScaleMode.StretchToFill, true);
+                    GUI.color = Color.white;
+                }
+            }
+
+            public void Text(BitmapFont font, string text, float x, float y, Color tint)
+            {
+                if (World != null) World.DrawText(font, text, x, y, tint);
+                else font.Draw(text, x, y, Scale, tint, Origin);
+            }
+        }
+
+        static void TimingLine(float offset, int tier, float alpha, FeedbackCanvas canvas)
+        {
+            Color color = HitBoxLayer.FromGm(TierColors[tier]);
+            color.a = alpha;
+            canvas.Image(Texture2D.whiteTexture, 159.5f + offset, 25, 1, 6, color);
+        }
+
+        static void DrawTimingGraph(in HudState s, float ui, FeedbackCanvas canvas)
+        {
+            for (int i = 0; i < Ticks.Length; i++)
+            {
+                int tier = Math.Max(0, i - 1);
+                TimingLine(Ticks[i], tier, ui * .55f, canvas);
+                if (i > 0) TimingLine(-Ticks[i], tier, ui * .55f, canvas);
+            }
+            if (s.Feedback != null)
+            {
+                var marks = s.Feedback.Marks;
+                for (int i = 0; i < marks.Count; i++)
+                {
+                    var mark = marks[i];
+                    TimingLine(mark.Offset, (int)mark.Tier,
+                        ui * JudgementFeedback.MarkAlpha(s.NowMs - mark.Ms), canvas);
+                }
+            }
+        }
+
+        void OutlinedText(string text, float cy, Color fill, Color edge, float alpha, FeedbackCanvas canvas)
+        {
+            EnsureFonts();
+            edge.a = fill.a = alpha;
+            if (body.Valid)
+            {
+                float x = 160 - body.Measure(text) * .5f;
+                float y = cy - body.LineHeight * .5f;
+                canvas.Text(body, text, x - 1, y, edge);
+                canvas.Text(body, text, x + 1, y, edge);
+                canvas.Text(body, text, x, y - 1, edge);
+                canvas.Text(body, text, x, y + 1, edge);
+                canvas.Text(body, text, x, y, fill);
+                return;
+            }
+            if (canvas.World != null) return;
+            var style = FallbackStyle(ref judgeFallback, Mathf.RoundToInt(9 * canvas.Scale),
+                TextAnchor.MiddleCenter, FontStyle.Bold);
+            var rect = Grid(0, cy - 8, 320, 16, canvas.Scale, canvas.Origin);
+            GUI.color = edge;
+            GUI.Label(new Rect(rect.x - canvas.Scale, rect.y, rect.width, rect.height), text, style);
+            GUI.Label(new Rect(rect.x + canvas.Scale, rect.y, rect.width, rect.height), text, style);
+            GUI.Label(new Rect(rect.x, rect.y - canvas.Scale, rect.width, rect.height), text, style);
+            GUI.Label(new Rect(rect.x, rect.y + canvas.Scale, rect.width, rect.height), text, style);
+            GUI.color = fill;
+            GUI.Label(rect, text, style);
+            GUI.color = Color.white;
+        }
+
         /// <summary>
         /// The game's judgement/combo pair, both drawn in 320x180 GUI space:
         /// <c>o_combodisplay</c> renders the combo text with the sprite font <c>sp_combofont_newer</c>
         /// (32px glyphs, separation -7) and <c>o_judgement_ingame</c> renders the outlined judgement
         /// art, which pops from 1.125 to 1 over 0.5s after every hit.
         /// </summary>
-        void DrawJudgement(in HudState s)
+        internal void DrawFeedback(in HudState s, HudSpriteView world = null)
         {
+            if (s.HideCombo) return;
+            var canvas = new FeedbackCanvas(world);
+            float ui = Mathf.Clamp01(s.ComboAlpha);
+            bool graph = s.JudgementStyle == JudgementStyle.Graph;
+            if (graph) DrawTimingGraph(s, ui, canvas);
             if (s.Judge < 0) return;
 
-            // everything below is expressed in the game's 320x180 GUI units and converted once here
-            float g = Screen.height / 180f;                       // one original pixel in screen px
-            float ox = (Screen.width - 320f * g) * 0.5f;          // playfield origin (letterboxed)
-            float ui = Mathf.Clamp01(s.ComboAlpha);
-
-            // ---- judgement art, centred at (160, 28); pops 1.125 -> 1 over 0.5s
-            float pop = 1f + 0.125f * Mathf.Clamp01(1f - (float)(s.JudgeAgeMs / 500.0));
-            if (s.JudgeTexture != null)
+            bool legacy = s.JudgementStyle == JudgementStyle.Legacy;
+            float pop = legacy ? 1 : JudgementFeedback.Pop(s.JudgeAgeMs);
+            float cy = legacy ? JudgementFeedback.LegacyY(s.JudgeAgeMs) : 28;
+            if (!graph && s.JudgeTexture != null)
             {
                 float w = s.JudgeTexture.width * pop;
                 float h = s.JudgeTexture.height * pop;
-                GUI.color = new Color(1f, 1f, 1f, ui);
-                GUI.DrawTexture(Grid(160f - w * 0.5f, 28f - h * 0.5f, w, h, g, ox), s.JudgeTexture,
-                    ScaleMode.StretchToFill, true);
+                canvas.Image(s.JudgeTexture, 160 - w * .5f, cy - h * .5f, w, h, new Color(1, 1, 1, ui));
             }
-            else
+            else if (!graph)
             {
-                GUI.color = JudgeColor(s.Judge, ui);
-                var style = FallbackStyle(ref judgeFallback, Mathf.RoundToInt(9f * g),
-                    TextAnchor.MiddleCenter, FontStyle.Bold);
-                GUI.Label(Grid(0f, 20f, 320f, 16f, g, ox), JudgeText(s.Judge), style);
+                bool failed = s.Judge == (int)Judge.Miss;
+                OutlinedText(legacy ? (failed ? "FAILED..." : TierNames[s.Judge]) : JudgeText(s.Judge),
+                    cy, legacy ? Color.white : JudgeColor(s.Judge, ui),
+                    legacy ? (failed ? Color.red : Rgb(0xEF7900, 1)) : Color.black, ui, canvas);
             }
+            float textAlpha = ui * JudgementFeedback.TextAlpha(s.JudgeAgeMs);
+            if (s.TextJudgements && textAlpha > 0)
+                OutlinedText(TierNames[s.Judge] + " " + s.Combo, 150,
+                    HitBoxLayer.FromGm(TierColors[s.Judge]), Color.black, textAlpha, canvas);
 
             // ---- combo display: op_minusscore picks what the number means
             string raw = ComboDisplayText(s.ComboDisplay, s.Combo, s.Score, s.GameScore,
                 s.MinusScore, s.Accuracy, s.XAccuracy);
             string text = ComboDigits(raw);
-            bool show = text.Length > 0 && (s.ComboDisplay != 1 || s.Combo > 0);
-            if (show && Skin != null)
+            bool show = text.Length > 0;
+            if (show)
             {
                 // font_add_sprite(sp_combofont_newer, 32, prop: true, sep: -7)
                 //   canvas 32x32, ink x 10..25 / y 8..24 -> advance = 15 + (-7) = 8 (digits overlap)
@@ -572,21 +669,29 @@ namespace InfinityCreating.View
 
                 // o_combodisplay: CreateUiTween(..., "y", EaseOutQuint, ystart + 3, ystart)
                 // i.e. the badge starts 3px LOWER and rises into place
-                float t = Mathf.Clamp01((float)(s.JudgeAgeMs / 500.0));
-                float bounce = 3f * (1f - Mathf.Sqrt(t));
+                float bounce = JudgementFeedback.ComboOffset(s.Feedback == null
+                    ? s.JudgeAgeMs : s.NowMs - s.Feedback.ComboAt);
                 float x0 = 160f - total * 0.5f;
                 float y0 = 6f + bounce;                            // ink top (4 = 8 - 4, tuned against the original)
 
-                GUI.color = new Color(1f, 1f, 1f, ui);
+                // The portable release has no external sprite font.
+                if (world == null && (Skin == null || Skin.ComboGlyph(text[0]) == null))
+                {
+                    var style = FallbackStyle(ref comboFallback, Mathf.RoundToInt(14 * canvas.Scale),
+                        TextAnchor.MiddleCenter, FontStyle.Bold);
+                    GUI.color = new Color(1, 1, 1, ui);
+                    GUI.Label(Grid(0, y0 - 4, 320, 20, canvas.Scale, canvas.Origin), text, style);
+                    GUI.color = Color.white;
+                    return;
+                }
                 for (int i = 0; i < text.Length; i++)
                 {
-                    var tex = Skin.ComboGlyph(text[i]);
+                    var tex = Skin?.ComboGlyph(text[i]);
                     if (tex == null) continue;
-                    GUI.DrawTexture(Grid(x0 + i * ComboAdvance - inkX, y0 - inkY, glyph, glyph, g, ox), tex,
-                        ScaleMode.StretchToFill, true);
+                    canvas.Image(tex, x0 + i * ComboAdvance - inkX, y0 - inkY, glyph, glyph,
+                        new Color(1, 1, 1, ui));
                 }
             }
-            GUI.color = Color.white;
         }
 
         static Color Rgb(int rgb, float alpha)

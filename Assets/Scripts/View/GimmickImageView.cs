@@ -38,6 +38,7 @@ namespace InfinityCreating.View
         {
             var go = new GameObject("GimmickImages");
             go.transform.SetParent(parent, false);
+            if (parent != null) go.layer = parent.gameObject.layer;
             root = go.transform;
             skin = skinProvider;
         }
@@ -82,6 +83,7 @@ namespace InfinityCreating.View
 
                 var go = new GameObject("vsp_" + image.Id);
                 go.transform.SetParent(root, false);
+                go.layer = root.gameObject.layer;
                 var renderer = go.AddComponent<SpriteRenderer>();
                 renderer.sprite = frames[0];
                 renderer.sortingOrder = RenderPriority.ClampVsp(image.LayerPriority);
