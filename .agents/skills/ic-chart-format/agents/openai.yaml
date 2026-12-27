@@ -1,0 +1,4 @@
+interface:
+  display_name: "i/c 谱面解读"
+  short_description: "Read i/c VSC notes and align VSM events with BPM changes"
+  default_prompt: "使用 $ic-chart-format 解读谱面，按时间对齐音符和演出。"
