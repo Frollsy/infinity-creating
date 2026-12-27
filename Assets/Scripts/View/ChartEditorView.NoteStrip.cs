@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using UnityEngine;
 using InfinityCreating.Play;
 
@@ -27,9 +28,29 @@ namespace InfinityCreating.View
 
         public readonly Span[] Items;
         readonly double[] maxEnd;
-        public NoteStripIndex(VscChart chart,VsmTimeline timing)
+        double[] edges;
+        public double[] Edges
         {
-            Items = chart.Events.Where(n=>ChartDocument.IsNote(n.Type)).Select(n=>new Span(n,timing))
+            get
+            {
+                if (edges != null) return edges;
+                var points = new List<double>(Items.Length);
+                foreach (var n in Items)
+                {
+                    points.Add(n.Head);
+                    if (n.Head != n.Tail) points.Add(n.Tail);
+                }
+                edges = points.ToArray();
+                Array.Sort(edges);
+                return edges;
+            }
+        }
+        public NoteStripIndex(VscChart chart,VsmTimeline timing)
+            : this(ChartEditorView.VisualNotes(chart).Reverse(), timing) { }
+
+        internal NoteStripIndex(IEnumerable<VscEvent> notes, VsmTimeline timing)
+        {
+            Items = notes.Select(n=>new Span(n,timing))
                 .Where(n=>n.Row>=0 && n.Row+n.Rows<=4).OrderBy(n=>n.Left).ToArray();
             maxEnd = new double[Items.Length];
             for (int i=0;i<Items.Length;i++)
@@ -54,6 +75,83 @@ namespace InfinityCreating.View
         const float NoteH = 60;
         NoteStripIndex stripIndex;
         VscChart stripChart;
+        readonly StripBitmap noteBitmap = new StripBitmap();
+        readonly StripBitmap referenceBitmap = new StripBitmap();
+
+        // Cache a wider time range so small pans only shift the UVs. The cursor,
+        // hover outline and beat grid are independent of the cached note pixels.
+        sealed class StripBitmap
+        {
+            Texture2D texture;
+            Color32[] pixels;
+            object source;
+            int width, height;
+            double origin, scale;
+            public double Start => origin;
+            public double End => origin + width / scale;
+            public int X(double beat) => Mathf.RoundToInt((float)((beat-origin)*scale));
+
+            public void Clear()
+            {
+                if (texture != null) UnityEngine.Object.Destroy(texture);
+                texture = null;
+                source = null;
+                pixels = null;
+            }
+
+            public bool Begin(object data, Rect area, double left, double span)
+            {
+                int w = Mathf.Clamp(Mathf.CeilToInt(area.width)*2, 4, Math.Min(8192,SystemInfo.maxTextureSize));
+                int h = Mathf.Clamp(Mathf.RoundToInt(area.height),1,512);
+                double density = w/(2*span);
+                if (texture != null && width == w && height == h && ReferenceEquals(source,data)
+                    && scale == density && left >= Start && left+span <= End) return false;
+                if (texture == null || width != w || height != h)
+                {
+                    Clear();
+                    width = w;
+                    height = h;
+                    texture = new Texture2D(w,h,TextureFormat.RGBA32,false)
+                    {
+                        filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                    pixels = new Color32[w*h];
+                }
+                else Array.Clear(pixels,0,pixels.Length);
+                origin = left - span*.5;
+                scale = density;
+                source = data;
+                return true;
+            }
+
+            public void Box(int x, int end, float top, float bottom, Color32 fill, Color32? edge = null)
+            {
+                x = Math.Max(0,x);
+                end = Math.Min(width,end);
+                if (x >= end) return;
+                int y0 = Mathf.Clamp(Mathf.RoundToInt(top*height),0,height-1);
+                int y1 = Mathf.Clamp(Mathf.RoundToInt(bottom*height),y0+1,height);
+                for (int y=y0; y<y1; y++)
+                {
+                    int row = (height-1-y)*width;
+                    bool border = edge.HasValue && (y==y0 || y==y1-1);
+                    for (int i=x; i<end; i++)
+                        pixels[row+i] = border || edge.HasValue && (i==x || i==end-1) ? edge.Value : fill;
+                }
+            }
+
+            public void Draw(Rect area, double left, bool upload)
+            {
+                if (upload)
+                {
+                    texture.SetPixels32(pixels);
+                    texture.Apply(false);
+                }
+                GUI.DrawTextureWithTexCoords(area,texture,new Rect((float)((left-origin)*scale/width),0,.5f,1));
+            }
+        }
+
         static readonly Color[] NoteFill =
         {
             new Color32(197,220,252,255), new Color32(249,197,224,255),
@@ -75,11 +173,7 @@ namespace InfinityCreating.View
             float top = GridY-36-NoteH, lane = NoteH/4;
             var area = ui.At(GridX,top,GridW,NoteH);
             if (!draw && !area.Contains(e.mousePosition)) return null;
-            if (stripChart != Document.Chart)
-            {
-                stripChart = Document.Chart;
-                stripIndex = new NoteStripIndex(stripChart,Document.Timing);
-            }
+            EnsureStrip();
             float X(double beat) => GridX+(float)(beat-leftBeat)*beatWidth;
             if (draw)
             {
@@ -100,38 +194,63 @@ namespace InfinityCreating.View
                 }
             }
 
+            var plot = ui.At(GridX, top, GridW, NoteH);
+            double margin = 5 / beatWidth;
+            if (draw)
+            {
+                bool update = noteBitmap.Begin(stripIndex,plot,leftBeat,span);
+                if (update)
+                {
+                    int start = stripIndex.First(noteBitmap.Start-margin);
+                    int half = Math.Max(1, noteBitmap.X(noteBitmap.Start+4/beatWidth));
+                    for (int pass=0;pass<3;pass++)
+                    for (int i=start;i<stripIndex.Items.Length;i++)
+                    {
+                        ref readonly var n = ref stripIndex.Items[i];
+                        if (n.Left>noteBitmap.End+margin) break;
+                        if (n.Right<noteBitmap.Start-margin) continue;
+                        float y = n.Row*lane;
+                        int type = n.Note.Type;
+                        if (pass==0)
+                        {
+                            if (type!=2) continue;
+                            Color tint = NoteFill[n.Row/2];
+                            tint.a = .47f;
+                            noteBitmap.Box(noteBitmap.X(n.Left),noteBitmap.X(n.Right),
+                                (y+lane/2-2)/NoteH,(y+lane/2+2)/NoteH,tint);
+                            continue;
+                        }
+                        if ((n.Rows>1)!=(pass==1)) continue;
+                        int color = type==6 || type==7 || WideBumper.IsMineType(type) ? 5 :
+                            n.Rows==1 ? n.Row/2 : n.Rows==4 ? 3 : n.Rows==3 ? (n.Row==0 ? 2 : 4) : n.Row+2;
+                        int x = noteBitmap.X(n.Head);
+                        noteBitmap.Box(x-half,x+half,(y+2)/NoteH,(y+n.Rows*lane-2)/NoteH,NoteFill[color],NoteEdge[color]);
+                    }
+                }
+                noteBitmap.Draw(plot,leftBeat,update);
+            }
+
+            if (!plot.Contains(e.mousePosition)) return null;
+            double pointer = leftBeat + (e.mousePosition.x-plot.x)/plot.width*span;
+            int first = stripIndex.First(pointer-margin);
             double? hit = null;
-            double margin = 5/beatWidth;
-            int first = stripIndex.First(leftBeat-margin);
-            // Hold bodies first, then bumpers, then chips so simultaneous notes remain readable.
-            for (int pass=draw ? 0 : 1;pass<3;pass++)
+            Rect outline = default;
+            // Hit-test source times, even when several heads occupy one screen pixel.
+            for (int pass=1;pass<3;pass++)
             for (int i=first;i<stripIndex.Items.Length;i++)
             {
-                var n = stripIndex.Items[i];
-                if (n.Left>leftBeat+span+margin) break;
-                if (n.Right<leftBeat-margin) continue;
-                float y = top+n.Row*lane;
-                int type = n.Note.Type;
-                if (pass==0)
-                {
-                    if (type!=2) continue;
-                    float begin = Math.Max(GridX,X(n.Left)), end = Math.Min(GridX+GridW,X(n.Right));
-                    Color tint = NoteFill[n.Row/2];
-                    tint.a = .47f;
-                    if (end>begin) ui.PanelRect(ui.At(begin,y+lane/2-2,end-begin,4),tint);
-                    continue;
-                }
+                ref readonly var n = ref stripIndex.Items[i];
+                if (n.Left>pointer+margin) break;
                 if ((n.Rows>1)!=(pass==1)) continue;
-                float left = Math.Max(GridX,X(n.Head)-4), right = Math.Min(GridX+GridW,X(n.Head)+4);
+                float x = X(n.Head);
+                float left = Math.Max(GridX,x-4), right = Math.Min(GridX+GridW,x+4);
                 if (right<=left) continue;
-                var rect = ui.At(left,y+2,right-left,n.Rows*lane-4);
-                bool hover = rect.Contains(e.mousePosition);
-                if (hover) hit = n.Note.Ms;
-                if (!draw) continue;
-                int color = type==6 || type==7 || WideBumper.IsMineType(type) ? 5 :
-                    n.Rows==1 ? n.Row/2 : n.Rows==4 ? 3 : n.Rows==3 ? (n.Row==0 ? 2 : 4) : n.Row+2;
-                ui.PanelRect(rect,NoteFill[color],hover ? Color.white : NoteEdge[color]);
+                var rect = ui.At(left,top+n.Row*lane+2,right-left,n.Rows*lane-4);
+                if (!rect.Contains(e.mousePosition)) continue;
+                hit = n.Note.Ms;
+                outline = rect;
             }
+            if (draw && hit.HasValue) ui.DrawBorder(outline,Color.white,1);
             return hit;
         }
     }

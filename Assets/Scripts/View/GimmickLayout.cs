@@ -7,7 +7,7 @@ namespace InfinityCreating.View
     // Logical pixels. Always leave room for the inspector's fields and the transport.
     public readonly struct GimmickLayout
     {
-        public const float Header = 42, Footer = 30, Tools = 40, Ruler = 36, Split = 8, Names = 180;
+        public const float Header = 42, Footer = 30, Tools = 40, Ruler = 36, Split = 8, Names = 256;
         public readonly float Width, Height, Scale, ToolY, TrackWidth, GridY, RowHeight, PlotHeight;
         public readonly int Rows;
         public readonly Rect Inspector, Preview;

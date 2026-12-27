@@ -110,22 +110,31 @@ namespace InfinityCreating
                 Duration = duration, Proxy = proxy };
         }
 
+        readonly HashSet<(string,int)> locks = new();
+        public bool Locked(string name, int proxy) => locks.Contains((name.ToLowerInvariant(),proxy));
+        public void Lock(string name, int proxy, bool state)
+        {
+            var key = (name.ToLowerInvariant(),proxy);
+            if (state) locks.Add(key);
+            else locks.Remove(key);
+        }
+        public void UnlockAll() => locks.Clear();
+        public int LockCount => locks.Count;
+
         object revisionToken;
         void Set(string value)
         {
-            revisionToken = new object();
-            Text = value;
-            Revision++;
-            Tracks.Clear();
-            Lines.Clear();
-            endsInMpf = false;
-            Unparsed = 0;
-            newline = value.Contains("\r\n") ? "\r\n" : value.Contains("\r") ? "\r" : "\n";
+            // Parse into temporary lists so a rejected source edit or undo leaves every clip valid.
+            var token = new object();
+            var tracks = new List<Track>();
+            var lines = new List<int>(Lines.Count);
+            bool mpf = false;
+            int unparsed = 0;
             var byTrack = new Dictionary<(string,int),Track>();
             for (int i = value.StartsWith("\uFEFF", StringComparison.Ordinal) ? 1 : 0; i < value.Length;)
             {
                 int start = i;
-                Lines.Add(start);
+                lines.Add(start);
                 while (i < value.Length && value[i] != '\r' && value[i] != '\n') i++;
                 int length = i - start;
                 if (i < value.Length && value[i++] == '\r' && i < value.Length && value[i] == '\n') i++;
@@ -134,25 +143,48 @@ namespace InfinityCreating
                 if (comment >= 0) body = body.Substring(0, comment);
                 string row = body.Trim();
                 if (row.Length == 0 || "!#;".IndexOf(row[0]) >= 0) continue;
-                if (row.Equals("mpf", StringComparison.OrdinalIgnoreCase)) { endsInMpf = true; continue; }
-                if (row.Equals("mods", StringComparison.OrdinalIgnoreCase)) { endsInMpf = false; continue; }
-                if (endsInMpf) continue;
+                if (row.Equals("mpf", StringComparison.OrdinalIgnoreCase)) { mpf = true; continue; }
+                if (row.Equals("mods", StringComparison.OrdinalIgnoreCase)) { mpf = false; continue; }
+                if (mpf) continue;
                 var clip = Parse(row.Split(',').Select(s => s.Trim()).ToArray());
-                if (clip == null) { Unparsed++; continue; }
-                clip.RevisionToken = revisionToken;
+                if (clip == null) { unparsed++; continue; }
+                clip.RevisionToken = token;
                 clip.Start = start;
                 clip.Length = body.Length;
-                clip.Line = Lines.Count;
+                clip.Line = lines.Count;
                 var key = (clip.Name.ToLowerInvariant(), clip.Proxy);
                 if (!byTrack.TryGetValue(key, out var track))
                 {
                     track = new Track(clip);
                     byTrack.Add(key, track);
-                    Tracks.Add(track);
+                    tracks.Add(track);
                 }
                 track.Events.Add(clip);
             }
-            foreach (var track in Tracks) track.Index();
+            foreach (var track in tracks) track.Index();
+            if (locks.Count > 0)
+            {
+                foreach (var old in Tracks)
+                {
+                    if (!Locked(old.Name,old.Proxy)) continue;
+                    if (!byTrack.TryGetValue((old.Name.ToLowerInvariant(),old.Proxy),out var next)
+                        || old.Events.Count != next.Events.Count)
+                        throw new InvalidOperationException("轨道已锁定 · " + old.Name);
+                    for (int i=0; i<old.Events.Count; i++)
+                        if (!old.Events[i].Fields.SequenceEqual(next.Events[i].Fields))
+                            throw new InvalidOperationException("轨道已锁定 · " + old.Name);
+                }
+            }
+            revisionToken = token;
+            Text = value;
+            Revision++;
+            Tracks.Clear();
+            Tracks.AddRange(tracks);
+            Lines.Clear();
+            Lines.AddRange(lines);
+            endsInMpf = mpf;
+            Unparsed = unparsed;
+            newline = value.Contains("\r\n") ? "\r\n" : value.Contains("\r") ? "\r" : "\n";
         }
 
         // A transient inspector edit must never enter undo history, autosave or test play.
@@ -265,15 +297,21 @@ namespace InfinityCreating
             return Tracks.SelectMany(t=>t.Events).First(c=>c.Line==first.Line);
         }
 
-        public Clip[] Append(IEnumerable<string[]> rows)
+        public string AppendedText(IEnumerable<string[]> rows, out int start)
         {
             var text = new StringBuilder(Text);
             if (Text.Length > 0 && !Text.EndsWith("\n") && !Text.EndsWith("\r")) text.Append(newline);
             if (endsInMpf) text.Append("mods").Append(newline);
-            int start = text.Length;
+            start = text.Length;
             foreach (var row in rows) text.Append(string.Join(",",Validate(row))).Append(newline);
-            if (start == text.Length) return Array.Empty<Clip>();
-            Change(text.ToString());
+            return start == text.Length ? Text : text.ToString();
+        }
+
+        public Clip[] Append(IEnumerable<string[]> rows)
+        {
+            string next = AppendedText(rows,out int start);
+            if (ReferenceEquals(next,Text)) return Array.Empty<Clip>();
+            Change(next);
             return Tracks.SelectMany(t=>t.Events).Where(c=>c.Start>=start).OrderBy(c=>c.Start).ToArray();
         }
 
@@ -285,19 +323,22 @@ namespace InfinityCreating
         public void Change(string value, bool merge = false)
         {
             if (value == Text) return;
-            if (!merge || !Dirty || undo.Count == 0 || redo.Count != 0) undo.Add(Text);
+            string previous = Text;
+            bool record = !merge || !Dirty || undo.Count == 0 || redo.Count != 0;
+            Set(value);
+            if (record) undo.Add(previous);
             while (undo.Count > 1 && (undo.Count > 80 || undo.Sum(s => (long)s.Length) > 16000000))
                 undo.RemoveAt(0);
             redo.Clear();
-            Set(value);
         }
 
         public void History(bool forward)
         {
             var from = forward ? redo : undo;
             if (from.Count == 0) return;
-            (forward ? undo : redo).Add(Text);
+            string previous = Text;
             Set(from[from.Count - 1]);
+            (forward ? undo : redo).Add(previous);
             from.RemoveAt(from.Count - 1);
         }
 

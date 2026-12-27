@@ -58,7 +58,12 @@ namespace InfinityCreating.View
             if (clip == null) { liveClip = null; return Gimmicks.Text; }
             if (refreshLive || liveClip != clip || liveDelta != delta)
             {
-                if (picked.Count == 1)
+                if (duplicateDrag && moving != null)
+                {
+                    try { liveText = Gimmicks.AppendedText(picked.OrderBy(c=>c.Start).Select(DragFields),out _); }
+                    catch (FormatException) { liveText = null; }
+                }
+                else if (picked.Count == 1)
                     liveText = Gimmicks.PreviewText(clip, pendingFields ? values : DragFields(clip));
                 else
                 {
@@ -71,6 +76,8 @@ namespace InfinityCreating.View
             }
             return liveText ?? Gimmicks.Text;
         }
+
+        public int PreviewWidth => prefs.quality switch { 1 => 1280, 2 => 640, _ => 768 };
 
         void DrawPreview()
         {
@@ -89,6 +96,107 @@ namespace InfinityCreating.View
             }
             Label(pendingFields && liveText == null ? "输入未完成 · 显示已应用版本" : PreviewStatus ?? "加载中",
                 10, panel.y+4, 230, 24, 13, ModernUi.Cyan);
+            string quality = prefs.quality switch { 1 => "高清", 2 => "性能", _ => "均衡" };
+            if (Tool(panel.xMax-92,panel.y+4,86,"画质 "+quality))
+            {
+                prefs.quality = (prefs.quality+1)%3;
+                SaveWorkspace();
+                Report($"预览 {PreviewWidth} × {PreviewWidth*9/16} · Proxy 合成保持高清");
+            }
+        }
+
+        bool gotoOpen, focusGoto;
+        string gotoInput, gotoError;
+
+        void CycleFollow()
+        {
+            if (!manualPan || prefs.follow is 0 or 3) prefs.follow = (prefs.follow + 1) % 4;
+            manualPan = false;
+            if (prefs.follow != 0) CenterGimmicks();
+            SaveWorkspace();
+            Report(prefs.follow switch
+            {
+                0 => "跟随已关闭",
+                1 => "翻页 · 播放头离开视野后自动翻页",
+                2 => "持续跟随 · 平移暂停，按 F 恢复",
+                _ => "锁定跟随 · 手动浏览后自动返回播放头"
+            });
+        }
+
+        void OpenGoto()
+        {
+            gotoOpen = focusGoto = true;
+            gotoInput = "";
+            gotoError = null;
+            GUI.FocusControl(null);
+        }
+
+        public static bool TryGoto(string input, VsmTimeline timing, double cursor, out double ms)
+        {
+            ms = 0;
+            string text = input?.Trim();
+            if (string.IsNullOrEmpty(text)) return false;
+            if (text.StartsWith("@"))
+            {
+                if (!int.TryParse(text.Substring(1),out int bar) || bar < 1) return false;
+                ms = timing.TimeAtBeat((bar-1)*4.0);
+            }
+            else if (text.Contains(":"))
+            {
+                var parts = text.Split(':');
+                if (parts.Length != 2 || !int.TryParse(parts[0],out int min) || min < 0 ||
+                    !ChartDocument.TryNumber(parts[1],out double sec) || sec < 0 || sec >= 60) return false;
+                ms = (min*60.0+sec)*1000;
+            }
+            else if (text.EndsWith("s",StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ChartDocument.TryNumber(text.Substring(0,text.Length-1),out double sec)) return false;
+                ms = sec*1000;
+            }
+            else
+            {
+                if (!ChartDocument.TryNumber(text,out double beat)) return false;
+                if (text[0] == '+' || text[0] == '-') beat += timing.BeatAtTime(cursor);
+                ms = timing.TimeAtBeat(beat);
+            }
+            return double.IsFinite(ms);
+        }
+
+        void DrawGoto(Action<double> seek)
+        {
+            var e = Event.current;
+            float x = (layout.Width-466)/2, y = (layout.Height-202)/2;
+            ui.PanelRect(ui.At(0,0,layout.Width,layout.Height),new Color(0,0,0,.64f));
+            ui.PanelRect(ui.At(x,y,466,202),ModernUi.PanelRaised,ModernUi.Line);
+            bool key = e.type == EventType.KeyDown;
+            bool submit = key && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter);
+            bool cancel = (key && e.keyCode == KeyCode.Escape) ||
+                (e.type == EventType.MouseDown && !ui.At(x,y,466,202).Contains(e.mousePosition));
+            if (submit || cancel) e.Use();
+            Label("跳转   /   Ctrl+G",x+16,y+8,430,30,18,ModernUi.Cyan);
+            var rect = ui.At(x+16,y+46,434,36);
+            ui.PanelRect(rect,ModernUi.Background,ModernUi.Cyan);
+            GUI.SetNextControlName("GMK.Goto");
+            string next = GUI.TextField(rect,gotoInput,CompactField());
+            if (next != gotoInput) { gotoInput = next; gotoError = null; }
+            if (focusGoto) { GUI.FocusControl("GMK.Goto"); focusGoto = false; }
+            Label("拍 465.625    秒 156s    时间 2:36.5    相对拍 +16 / -4",x+16,y+86,440,28,14);
+            Label(gotoError ?? "小节 @128    ·    第 1 小节从第 0 拍开始，每小节 4 拍",x+16,y+112,440,28,14,
+                gotoError == null ? ModernUi.TextDim : ModernUi.Danger);
+            cancel |= Tool(x+232,y+156,98,"取消");
+            submit |= Tool(x+338,y+156,112,"跳转  Enter",true);
+            if (submit && !cancel)
+            {
+                if (!TryGoto(gotoInput,Document.Timing,Cursor,out double ms) || ms < -3000 || ms > MaxTime)
+                {
+                    gotoError = "格式错误或超出时间轴范围";
+                    focusGoto = true;
+                    return;
+                }
+                Seek(seek,ms);
+                CenterGimmicks();
+            }
+            if (cancel || submit) { gotoOpen = false; GUI.FocusControl(null); }
         }
 
         void DrawTransport(Action audio, Action<double> seek)
@@ -133,7 +241,7 @@ namespace InfinityCreating.View
             if (Tool(820,y,28,"‹")) PanGimmicks(-GridW/beatWidth/2);
             if (Tool(852,y,28,"›")) PanGimmicks(GridW/beatWidth/2);
             if (Tool(892,y,28,"−")) StepDivision(-1);
-            Label($"吸附 1/{Divisions[division]}",926,y,78,28,14);
+            Label($"网格 1/{Divisions[division]}",926,y,78,28,14);
             if (Tool(1004,y,28,"+")) StepDivision(1);
             Label("缩放",1042,y,40,28,14);
             beatWidth = GUI.HorizontalSlider(ui.At(1084,y+7,Math.Min(238,w-1098),20),beatWidth,12,260);
@@ -156,13 +264,23 @@ namespace InfinityCreating.View
             if (referenceChart != Document.Chart)
             {
                 referenceChart = Document.Chart;
-                referenceBeats = referenceChart.Events.Where(n => n.Type != 3)
-                    .Select(n => Document.Timing.BeatAtTime(n.Ms)).Distinct().OrderBy(b => b).ToArray();
+                IndexNotes();
+                referenceBeats = renderedNotes.Select(n => n.Ms).Distinct()
+                    .Select(ms => Document.Timing.BeatAtTime(ms)).Distinct().OrderBy(b => b).ToArray();
             }
             float X(double beat) => GridX + (float)(beat - leftBeat) * beatWidth;
-            int first = Array.BinarySearch(referenceBeats, leftBeat);
-            for (int i = first < 0 ? ~first : first; i < referenceBeats.Length && referenceBeats[i] < leftBeat+span; i++)
-                ui.PanelRect(ui.At(X(referenceBeats[i]), GridY-9, 2, 8), ModernUi.Cyan);
+            var strip = ui.At(GridX,GridY-9,GridW,8);
+            bool upload = referenceBitmap.Begin(referenceBeats,strip,leftBeat,span);
+            if (upload)
+            {
+                int first = Array.BinarySearch(referenceBeats, referenceBitmap.Start);
+                for (int i = first < 0 ? ~first : first; i < referenceBeats.Length && referenceBeats[i] < referenceBitmap.End; i++)
+                {
+                    int x = referenceBitmap.X(referenceBeats[i]);
+                    referenceBitmap.Box(x,x+Math.Max(1,ui.Px(2)),0,1,ModernUi.Cyan);
+                }
+            }
+            referenceBitmap.Draw(strip,leftBeat,upload);
             void Line(double ms, Color color)
             {
                 double b = Document.Timing.BeatAtTime(ms);

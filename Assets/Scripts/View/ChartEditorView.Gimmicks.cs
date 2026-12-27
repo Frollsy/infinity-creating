@@ -17,7 +17,7 @@ namespace InfinityCreating.View
         float RowH => layout.RowHeight;
         const float GridX = GimmickLayout.Names;
         static readonly string[] ProxyNames = ("prx pry prxb pryb prxc pryc prxd pryd prrx prry prrz prrzb " +
-            "przm przmb przmc przx przy prz pra prcl prcr prct prcb shxa shya shxs shys shxp shyp").Split(' ');
+            "przm przmb przmc przx przy prz pra prcl prcr prct prcb prsx prsy prtrX prtrY prtrD shcb shcl shcr shct shfb shfl shfr shft shxa shya shxs shys shxp shyp").Split(' ');
         bool gmkMode, sourceMode, pendingFields;
         string searchGmk = "", lastSearch;
         string[] matchesGmk = Array.Empty<string>();
@@ -29,12 +29,16 @@ namespace InfinityCreating.View
         bool resizeClip, manualPan;
         double CursorBeat => Document.Timing.BeatAtTime(Cursor);
         bool EditorDirty => Document.Dirty || Gimmicks?.Dirty == true || pendingFields;
-        double Quantize(double beat) => Event.current.alt ? beat :
-            Math.Round(beat * Divisions[division]) / Divisions[division];
-
         void ResetGimmickView()
         {
             display = new GimmickTracks();
+            eventEdges = null;
+            templates.Clear();
+            contextTrack = null;
+            duplicateDrag = false;
+            catalogChart = null;
+            addTrack = null;
+            gotoOpen = manualPan = false;
             picked.Clear();
             framing = false;
             draggedTrack = null;
@@ -84,7 +88,10 @@ namespace InfinityCreating.View
             selectedClip = c;
             values = c == null ? null : (string[])c.Fields.Clone();
             pendingFields = false;
+            if (moving != null) eventEdges = null;
             moving = null;
+            delta = 0;
+            guide = default;
             GUI.FocusControl(null);
         }
 
@@ -98,7 +105,9 @@ namespace InfinityCreating.View
                     ApplyBatch(c=>BatchFields(c,values),true);
                     return true;
                 }
+                bool remember = !values.Skip(1).Take(4).SequenceEqual(selectedClip.Fields.Skip(1).Take(4));
                 SelectClip(Gimmicks.Put(selectedClip, values));
+                if (remember) Remember(selectedClip);
                 Report("已应用 · Ctrl+S 保存到难度 VSM");
                 return true;
             }
@@ -116,20 +125,131 @@ namespace InfinityCreating.View
             });
         }
 
-        void NewClip(string name, double beat, int? target = null)
+        readonly Dictionary<(string, int), string[]> templates = new();
+        GimmickDocument.Track addTrack;
+        double addBeat;
+
+        void Remember(Clip clip)
         {
-            int proxy = target ?? (ProxyNames.Contains(name) ? 0 : -1);
-            double initial = proxy >= 0 ? VsmProxyDefaults.Value(name)
-                : ModDefaults.TryGet(name, out double v) ? v : 0;
-            string from = ChartDocument.Number(initial);
-            InsertClip(new[] { ChartDocument.Number(beat), "0", "linear", from,
-                name == "cam3d" || name == "fx_invert" ? "1" : from, name, proxy.ToString() });
+            templates[(clip.Name.ToLowerInvariant(), clip.Proxy)] = (string[])clip.Fields.Clone();
+        }
+
+        public static string[] RecommendedClip(VsmTimeline timeline, string name, double beat, int proxy)
+        {
+            string key = name.ToLowerInvariant();
+            double initial = timeline.TrackDefault(key,proxy);
+            double ms = timeline.TimeAtBeat(beat);
+            double current = proxy >= 0 ? timeline.ProxyValueAt(key, ms, initial, proxy)
+                : timeline.ValueAt(key, ms, initial);
+            string[] Row(double from, double to, int length = 1) => new[] {
+                ChartDocument.Number(beat), length.ToString(), "linear", ChartDocument.Number(from),
+                ChartDocument.Number(to), name, proxy.ToString() };
+            double toggle = current >= .5 ? 0 : 1;
+            switch (key)
+            {
+                case "lr_slash": case "slash_anycol_new":
+                    var slash = Row(1, 1, 0);
+                    slash[4] = "_"; // use the active slash colour
+                    return slash;
+                case "slash_anycol": return Row(1, 1, 0);
+                case "sc_firework": return Row(.25, 80, 0);
+                case "sc_firework_color": return Row(16777215, 16777215, 0);
+                case "set_slash_col": case "lr_slash_col": return Row(16777215, 16777215, 0);
+                case "cam3d": case "fx_invert": case "fx_film": case "enable_hue":
+                    return Row(current, toggle, 0);
+                case "freeze": return current == 0 ? Row(1, 0) : Row(0, 0, 0);
+                case "changeskin": return Row(current, (Math.Truncate(current) + 1) % 4, 0);
+                case "pra": case "notealp": case "uialpha": case "df_whitebg":
+                    return Row(current, toggle);
+                case "velocity": case "scrollspeed":
+                    return Row(current, current == 0 ? (key == "velocity" ? 1.5 : 3) : current * 1.5);
+                case "noterot": case "fieldrot": return Row(current, current + 90);
+            }
+            double target = key switch
+            {
+                "fx_glow" => .5,
+                "uhnoise" => .08,
+                "przm" or "camzoom" => 1.1,
+                "prx" or "camx" => 30,
+                "pry" or "camy" => -10,
+                "prrz" or "camrotz" => 12,
+                "wave" => 5,
+                _ => 1
+            };
+            return Row(current, current == target ? (initial == target ? 0 : initial) : target);
+        }
+
+        enum AddMode { Auto, Previous, Recommended }
+        void NewClip(string name, double beat, int? target = null, AddMode mode = AddMode.Auto)
+        {
+            if (!CommitInspector()) return;
+            int proxy = target ?? (ProxyNames.Contains(name,StringComparer.OrdinalIgnoreCase) ? 0 : -1);
+            var key = (name.ToLowerInvariant(), proxy);
+            string[] template = null;
+            if (mode == AddMode.Previous)
+            {
+                var track = Gimmicks.Tracks.FirstOrDefault(t => t.Proxy == proxy &&
+                    t.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                template = track?.Events.FindLast(c => c.Beat <= beat)?.Fields;
+                if (template == null) { Report("当前拍之前没有可复制的片段"); return; }
+            }
+            else if (mode == AddMode.Auto) templates.TryGetValue(key, out template);
+            if (template == null)
+            {
+                Run(() => InsertClip(RecommendedClip(LiveTimeline(Gimmicks.Text), name, beat, proxy)));
+                return;
+            }
+            // Copy parameters only. A loop's range belongs to its original position.
+            var fields = (string[])template.Clone();
+            fields[0] = ChartDocument.Number(beat);
+            fields[5] = name;
+            InsertClip(fields);
+        }
+
+        void TrackAddMenu()
+        {
+            var track = addTrack;
+            var e = Event.current;
+            float x = (layout.Width - 400) / 2, y = (layout.Height - 168) / 2;
+            ui.PanelRect(ui.At(0,0,layout.Width,layout.Height),new Color(0,0,0,.6f));
+            ui.PanelRect(ui.At(x,y,400,168),ModernUi.PanelRaised,ModernUi.Line);
+            Label($"{track.Name}   ·   拍 {addBeat:0.###}",x+12,y+6,330,28,16,ModernUi.Cyan);
+            if (Tool(x+352,y+6,36,"×") || (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
+                || (e.type == EventType.MouseDown && !ui.At(x,y,400,168).Contains(e.mousePosition)))
+            {
+                addTrack = null;
+                if (e.type != EventType.Used) e.Use();
+                return;
+            }
+            if (Tool(x+12,y+40,376,"按推荐参数添加"))
+            {
+                addTrack = null;
+                NewClip(track.Name,addBeat,track.Proxy,AddMode.Recommended);
+            }
+            if (Tool(x+12,y+72,376,"复制前一片段参数添加    Shift + 加号"))
+            {
+                addTrack = null;
+                NewClip(track.Name,addBeat,track.Proxy,AddMode.Previous);
+            }
+            bool same = picked.Count == 1 && selectedClip?.Proxy == track.Proxy &&
+                track.Name.Equals(selectedClip.Name,StringComparison.OrdinalIgnoreCase);
+            if (Tool(x+12,y+110,184,"记住所选参数",false,same) && CommitInspector())
+            {
+                Remember(selectedClip);
+                addTrack = null;
+            }
+            if (Tool(x+204,y+110,184,"清除记忆"))
+            {
+                templates.Remove((track.Name.ToLowerInvariant(),track.Proxy));
+                addTrack = null;
+            }
         }
 
         void DeleteClip()
         {
             if (selectedClip == null) return;
             int count = picked.Count;
+            if (picked.Any(Locked)) { Report("选区含锁定轨道"); return; }
             Gimmicks.Edit(picked,null);
             Report($"已删除 {count} 个片段 · Ctrl+Z 撤销");
             SelectClip(null);
@@ -138,13 +258,14 @@ namespace InfinityCreating.View
         void GmkHistory(bool forward)
         {
             if (forward ? !Gimmicks.CanRedo : !Gimmicks.CanUndo) return;
-            Gimmicks.History(forward);
+            try { Gimmicks.History(forward); }
+            catch (InvalidOperationException ex) { Report(ex.Message); return; }
             Report(forward ? "已重做" : "已撤销");
             SelectClip(null);
             mergeTyping = false;
         }
 
-        void GmkKeys(Action save, Action audio)
+        void GmkKeys(Action save, Action audio, Action<double> seek)
         {
             var e = Event.current;
             if (e.type != EventType.KeyDown) return;
@@ -152,7 +273,7 @@ namespace InfinityCreating.View
             if (e.control && e.keyCode == KeyCode.S) { if (CommitInspector()) save(); mergeTyping = false; }
             else if (e.keyCode == KeyCode.Escape)
             {
-                framing = false;
+                framing = duplicateDrag = false;
                 draggedTrack = null;
                 if (pendingFields || moving != null || !string.IsNullOrEmpty(GUI.GetNameOfFocusedControl()))
                     SelectMany(picked);
@@ -164,10 +285,15 @@ namespace InfinityCreating.View
             else if (e.control && e.keyCode == KeyCode.Y) GmkHistory(true);
             else if (e.keyCode == KeyCode.Space) audio();
             else if (sourceMode) return;
+            else if (e.keyCode == KeyCode.M && !e.control && !e.alt) CycleSnap(e.shift ? -1 : 1);
+            else if (e.keyCode == KeyCode.LeftBracket || e.keyCode == KeyCode.RightBracket)
+                JumpEvent(seek,e.keyCode == KeyCode.LeftBracket ? -1 : 1);
+            else if (e.control && e.keyCode == KeyCode.D && selectedClip != null && CommitInspector())
+                DuplicatePicked();
             else if (e.control && e.keyCode == KeyCode.A && CommitInspector())
             {
                 display.Refresh(Gimmicks);
-                SelectMany(display.Rows.Where(r=>r.Track!=null).SelectMany(r=>r.Track.Events));
+                SelectMany(display.Rows.Where(r=>r.Track!=null).SelectMany(r=>r.Track.Events).Where(c=>!Locked(c)));
             }
             else if (e.keyCode == KeyCode.Delete) DeleteClip();
             else if (e.control && e.keyCode == KeyCode.V) PastePicked();
@@ -188,13 +314,35 @@ namespace InfinityCreating.View
             float rulerHeight = 36 + layout.PlotHeight;
             var ruler = ui.At(GridX, GridY-rulerHeight, GridW, rulerHeight);
             float px = beatWidth * ui.Scale;
-            double mouseBeat = leftBeat + (e.mousePosition.x - grid.x) / px;
             double span = GridW / beatWidth;
             if (!Playing) manualPan = false;
-            if (Playing && !manualPan && (CursorBeat < leftBeat || CursorBeat >= leftBeat + span)) CenterGimmicks();
+            if (Playing && prefs.follow != 0 && (!manualPan || prefs.follow == 3) && GUI.enabled &&
+                !scrubbing && !framing && moving == null && draggedTrack == null && splitter == 0 &&
+                GUIUtility.hotControl == 0)
+            {
+                if (prefs.follow >= 2) leftBeat = CursorBeat - span * .30;
+                else if (CursorBeat < leftBeat || CursorBeat >= leftBeat + span) CenterGimmicks();
+            }
+            // Repaint can carry a different pointer (lost focus, another window). Only
+            // actual drag input may start edge scrolling or change the snap override.
+            if (e.type == EventType.MouseDrag && (moving != null || framing))
+            {
+                dragPointer = e.mousePosition;
+                dragFree = duplicateDrag ? e.control : e.alt;
+            }
+            bool scroll = false;
+            if (e.type == EventType.Repaint && GUI.enabled && (dragStarted && moving != null || framing && frameMoved))
+            {
+                double shift = Magnet.Scroll(dragPointer.x-grid.x,grid.width,ui.Scale,Time.unscaledDeltaTime)/px;
+                if (shift != 0) { PanGimmicks(shift); scroll = true; }
+            }
+            if (framing) frameStart.x = grid.x+(float)(frameBeat-leftBeat)*px;
+            double mouseBeat = leftBeat + ((scroll ? dragPointer.x : e.mousePosition.x) - grid.x) / px;
             display.Refresh(Gimmicks);
             var tracks = display.Rows;
-            UpdateFrame(grid,seek,mouseBeat);
+            // Layout and other GUI events may intervene between the last repaint and release.
+            // Hit-test the final rectangle on MouseUp using the exact clip geometry below.
+            bool finishFrame = UpdateFrame(grid,scroll);
             if (!framing && moving == null && GUI.enabled && e.type == EventType.ScrollWheel && ui.At(0,GridY-rulerHeight,layout.TrackWidth,layout.Height-GridY+rulerHeight-30).Contains(e.mousePosition))
             {
                 if (e.alt)
@@ -227,21 +375,29 @@ namespace InfinityCreating.View
                 GUI.FocusControl(null);
                 e.Use();
             }
-            if (moving != null && (e.type == EventType.MouseDrag || e.rawType == EventType.MouseUp))
+            if (moving != null && (e.type == EventType.MouseDrag || scroll || e.rawType == EventType.MouseUp))
             {
-                if (e.type == EventType.MouseDrag)
-                    delta = Math.Round((mouseBeat - dragAnchor) * (e.alt ? 10000 : Divisions[division])) /
-                        (e.alt ? 10000 : Divisions[division]);
+                bool release = e.rawType == EventType.MouseUp;
+                if (!release)
+                {
+                    dragStarted = true;
+                    UpdateDrag(mouseBeat,dragFree);
+                }
                 else
                 {
                     moving = null;
+                    eventEdges = null;
+                    guide = default;
                     if (delta != 0)
                     {
-                        Run(()=>ApplyBatch(DragFields,false));
+                        if (duplicateDrag) DuplicatePicked(delta);
+                        else Run(()=>ApplyBatch(DragFields,false));
                         display.Refresh(Gimmicks);
                     }
+                    duplicateDrag = false;
+                    delta = 0;
                 }
-                e.Use();
+                if (!scroll && e.type != EventType.Used) e.Use();
             }
 
             if (Tool(3,GridY-32,54,"分组",display.Grouped))
@@ -260,6 +416,8 @@ namespace InfinityCreating.View
             if (Tool(60,GridY-32,57,order)) { display.CycleOrder(); trackRow=0; }
             if (Tool(121,GridY-32,25,"−")) ChangeRows(-4);
             if (Tool(149,GridY-32,25,"+")) ChangeRows(4);
+            if (Tool(178,GridY-32,74,"全启用",display.Filtering,display.Filtering))
+                display.ResetMix();
             DrawPlots(span);
             if (e.type == EventType.Repaint) NoteStrip(span);
             DrawReferences(span);
@@ -290,30 +448,56 @@ namespace InfinityCreating.View
                 bool current = selectedClip != null && selectedClip.Name.Equals(track.Name, StringComparison.OrdinalIgnoreCase)
                     && selectedClip.Proxy == track.Proxy;
                 ui.PanelRect(ui.At(0,y+1,GridX-1,RowH-1),current ? ModernUi.PanelRaised : ModernUi.Panel);
-                Label("≡  "+track.Name, 7, y, track.Proxy < 0 ? GridX-12 : GridX-62, RowH, 15,
+                Label("≡  "+track.Name, 7, y, track.Proxy < 0 ? GridX-116 : GridX-154, RowH, 15,
                     current ? ModernUi.Cyan : ModernUi.Text);
-                if (track.Proxy >= 0) Label("P " + track.Proxy,GridX-56,y,54,RowH,13,ModernUi.TextDim);
+                if (track.Proxy >= 0) Label("P " + track.Proxy,GridX-146,y,39,RowH,13,ModernUi.TextDim);
+                if (TrackControls(track,y)) return;
+                bool locked = Gimmicks.Locked(track.Name,track.Proxy);
+                bool dim = locked || (display.Filtering && !display.Audible(track.Name,track.Proxy));
+                var plus = ui.At(GridX-28,y+(RowH-24)/2,25,24);
+                if (!locked && GUI.enabled && e.type == EventType.MouseDown && e.button == 1 && plus.Contains(e.mousePosition))
+                {
+                    addTrack = track;
+                    addBeat = Quantize(CursorBeat);
+                    GUI.FocusControl(null);
+                    e.Use();
+                }
+                if (ui.Button(plus,"+",false,false,!locked,17))
+                {
+                    NewClip(track.Name,Quantize(CursorBeat),track.Proxy,e.shift ? AddMode.Previous : AddMode.Auto);
+                    return;
+                }
                 TrackHandle(track,y);
                 if (ui.At(GridX,y,GridW,RowH).Contains(e.mousePosition)) under = track;
-                for (int j = track.FirstVisible(leftBeat-16/beatWidth-(moving==null ? 0 : Math.Max(0,delta))); j < track.Events.Count; j++)
+                if (!finishFrame && e.type != EventType.Repaint && e.type != EventType.MouseDown) continue;
+                for (int j = track.FirstVisible((finishFrame ? Math.Min(leftBeat,frameBeat) : leftBeat)-16/beatWidth-(moving==null ? 0 : Math.Max(0,delta))); j < track.Events.Count; j++)
                 {
                     var c = track.Events[j];
-                    if (c.Beat >= leftBeat + span + (moving==null ? 0 : Math.Max(0,-delta))) break;
+                    if (c.Beat >= (finishFrame ? Math.Max(leftBeat+span,frameBeat+16/beatWidth) :
+                        leftBeat+span+(moving==null ? 0 : Math.Max(0,-delta)))) break;
                     double start = c.Beat, end = c.Last;
                     if (moving != null && picked.Contains(c))
                     {
+                        if (duplicateDrag && e.type == EventType.Repaint)
+                        {
+                            float ox = Math.Max(GridX,GridX+(float)(start-leftBeat)*beatWidth);
+                            float endX = Math.Min(GridX+GridW,GridX+(float)(Math.Max(start+16/beatWidth,end)-leftBeat)*beatWidth);
+                            if (endX > ox) ui.PanelRect(ui.At(ox,y+3,endX-ox,RowH-6),ModernUi.PanelRaised,ModernUi.Line);
+                        }
                         if (!resizeClip) start += delta;
                         end += resizeClip ? Math.Max(-c.Duration,delta) : delta;
                     }
                     float x = GridX + (float)(start-leftBeat)*beatWidth;
                     float right = Math.Max(x + 16, GridX + (float)(end-leftBeat)*beatWidth);
                     float l = Math.Max(GridX,x), r = Math.Min(GridX+GridW,right);
+                    if (finishFrame && frameMoved && !locked &&
+                        frameRect.Overlaps(ui.At(x,y+3,right-x,RowH-6))) framed.Add(c);
                     if (r <= l) continue;
                     Rect boxRect = ui.At(l,y+3,r-l,RowH-6);
-                    bool intersect = framing && frameMoved && frameRect.Overlaps(boxRect);
-                    if (intersect) framed.Add(c);
+                    bool intersect = !locked && framing && frameMoved && frameRect.Overlaps(boxRect);
+                    if (finishFrame) continue;
                     bool active = intersect || (picked.Contains(c) && (!framing || additive || !frameMoved));
-                    var accent = active ? ModernUi.Magenta : ModernUi.Cyan;
+                    var accent = active ? ModernUi.Magenta : dim ? ModernUi.TextDim : ModernUi.Cyan;
                     ui.PanelRect(boxRect, active ? new Color(.30f,.10f,.21f) : new Color(.09f,.21f,.29f), accent);
                     if (right <= GridX+GridW && r-l >= 7) ui.PanelRect(ui.At(r-6,y+6,4,RowH-12),accent);
                     if (r-l > 45)
@@ -326,11 +510,19 @@ namespace InfinityCreating.View
                     }
                 }
             }
+            if (GUI.enabled && e.type == EventType.MouseDown && e.button == 1 && under != null && grid.Contains(e.mousePosition))
+            {
+                OpenTrackMenu(under,hit,Quantize(mouseBeat));
+                return;
+            }
             if (e.rawType == EventType.MouseUp) draggedTrack = null;
+            if (finishFrame) FinishFrame(seek,mouseBeat);
             if (framing && frameMoved)
-                ui.PanelRect(frameRect,new Color(.25f,.7f,1,.14f),ModernUi.Cyan);
+                ui.PanelRect(Rect.MinMaxRect(Math.Max(grid.x,frameRect.xMin),frameRect.yMin,
+                    Math.Min(grid.xMax,frameRect.xMax),frameRect.yMax),new Color(.25f,.7f,1,.14f),ModernUi.Cyan);
             if (CursorBeat >= leftBeat && CursorBeat < leftBeat+span)
                 ui.PanelRect(ui.At(GridX+(float)(CursorBeat-leftBeat)*beatWidth,GridY-rulerHeight,2,GmkRows*RowH+rulerHeight),ModernUi.Magenta);
+            DrawGuide(rulerHeight);
             if (GUI.enabled && grid.Contains(e.mousePosition) && e.type == EventType.MouseDown && e.button == 0)
             {
                 bool add = e.clickCount >= 2;
@@ -339,6 +531,7 @@ namespace InfinityCreating.View
                 if (pendingFields) { CommitInspector(); return; }
                 if (hit != null)
                 {
+                    if (Locked(hit)) { Report("轨道已锁定 · 右键可解锁"); return; }
                     if (extend)
                     {
                         if (!picked.Remove(hit)) picked.Add(hit);
@@ -347,7 +540,10 @@ namespace InfinityCreating.View
                     }
                     if (!picked.Contains(hit) || add) SelectClip(hit);
                     moving = hit;
-                    resizeClip = grip;
+                    dragStarted = false;
+                    eventEdges = null;
+                    duplicateDrag = e.alt;
+                    resizeClip = grip && !duplicateDrag;
                     dragAnchor = mouseBeat;
                     delta = 0;
                     refreshLive = true;
@@ -356,6 +552,7 @@ namespace InfinityCreating.View
                 else if (add && under != null) NewClip(under.Name, Quantize(mouseBeat), under.Proxy);
                 else
                 {
+                    frameBeat = mouseBeat;
                     frameStart = e.mousePosition;
                     framing = true;
                     additive = extend;
@@ -399,8 +596,12 @@ namespace InfinityCreating.View
             GUI.EndScrollView();
             if (page != next)
             {
-                d.Change(d.Text.Remove(start,end-start).Insert(start,next),mergeTyping);
-                mergeTyping = true;
+                try
+                {
+                    d.Change(d.Text.Remove(start,end-start).Insert(start,next),mergeTyping);
+                    mergeTyping = true;
+                }
+                catch (InvalidOperationException ex) { Report(ex.Message); GUI.FocusControl(null); }
             }
         }
     }

@@ -43,7 +43,7 @@ namespace InfinityCreating.Play
             session.Build(chart, bpm);
             NoteCount = session.NoteCount;
             frames.Add(new Frame(session, double.NegativeInfinity, default));
-            var times = new List<double>();
+            var schedule = new HashSet<double>();
             void Schedule(LaneNote note)
             {
                 bool mine = note.Kind == NoteKind.MineKey || note.Kind == NoteKind.MineBumper ||
@@ -56,27 +56,30 @@ namespace InfinityCreating.Play
                     // Avoid landing a fraction of an ulp before the dodge window.
                     if (due - note.Ms < window) due += 1e-7;
                 }
-                times.Add(due);
+                schedule.Add(due);
                 if (note.Kind != NoteKind.Hold) return;
                 for (int piece = 1; piece <= note.Parts; piece++)
-                    times.Add(note.Ms + piece * note.MsPerBeat);
-                times.Add(note.End);
+                    schedule.Add(note.Ms + piece * note.MsPerBeat);
+                schedule.Add(note.End);
             }
             foreach (var lane in session.Lanes)
                 foreach (var note in lane) Schedule(note);
             foreach (var note in session.WideNotes) Schedule(note);
+            var times = new List<double>(schedule);
             times.Sort();
             foreach (double ms in times)
             {
                 if (!double.IsFinite(ms)) continue;
-                // A lane can consume only one regular note per Update. Drain stacks
-                // at the same timestamp, including notes queued behind a mine.
-                do
+                // Update consumes the entire due stack. Keep only the last identical
+                // visual hit in each stack, with the final cumulative score.
+                session.Update(ms, null, null);
+                var hits = session.JudgementsThisUpdate;
+                for (int i = 0; i < hits.Count; i++)
                 {
-                    session.Update(ms, null, null);
-                    foreach (var hit in session.JudgementsThisUpdate)
-                        frames.Add(new Frame(session, ms, hit));
-                } while (session.JudgementsThisUpdate.Count != 0);
+                    var hit = hits[i];
+                    if (i + 1 < hits.Count && hit.SameEffect(hits[i + 1])) continue;
+                    frames.Add(new Frame(session, ms, hit));
+                }
             }
         }
 

@@ -42,6 +42,12 @@ namespace InfinityCreating.App
         /// <summary>1..20, the original's op_note_speed; scroll = speed / 5 + 1.</summary>
         public int NoteSpeed { get; set; } = 1;
 
+        // ICE vertical time scale, independent of gameplay speed and GMK timeline zoom.
+        public const float MinEditorZoom = .3f, MaxEditorZoom = 8f;
+        public float EditorNoteZoom { get; set; } = 1f;
+        public static float ClampEditorZoom(float value) =>
+            float.IsFinite(value) && value > 0 ? Math.Clamp(value, MinEditorZoom, MaxEditorZoom) : 1f;
+
         /// <summary>Music volume as a percentage, matching the original's 0..100 audio setting.</summary>
         public int MusicVolume { get; set; } = 100;
 
@@ -117,6 +123,7 @@ namespace InfinityCreating.App
 
         public void Clamp()
         {
+            EditorNoteZoom = ClampEditorZoom(EditorNoteZoom);
             if (NoteSpeed < 1) NoteSpeed = 1;
             if (NoteSpeed > 20) NoteSpeed = 20;
             if (TimingOffsetMs < -300) TimingOffsetMs = -300;
@@ -181,6 +188,7 @@ namespace InfinityCreating.App
                 VisualOffsetMs = VisualOffsetMs,
                 GimmickOffsetMs = GimmickOffsetMs,
                 NoteSpeed = NoteSpeed,
+                EditorNoteZoom = EditorNoteZoom,
                 MusicVolume = MusicVolume,
                 HitSoundVolume = HitSoundVolume,
                 EditorPreviewOffsetMs = EditorPreviewOffsetMs,

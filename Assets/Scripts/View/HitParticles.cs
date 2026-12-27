@@ -71,6 +71,9 @@ namespace InfinityCreating.View
         }
 
         readonly Transform root;
+        int freeParticle, freeFixed;
+        internal bool Full => freeParticle >= pool.Count || (sparks == null && dust == null);
+        internal bool FixedFull => freeFixed >= 128 || dust == null || dust.Length == 0;
         readonly List<Particle> pool = new List<Particle>();
         readonly List<FixedParticle> fixedPool = new List<FixedParticle>();
         readonly Sprite[] sparks;    // sp_noteparticle 0..4
@@ -307,6 +310,7 @@ namespace InfinityCreating.View
         // ----------------------------------------------------------------- update
         public void Update(double nowMs)
         {
+            freeParticle = freeFixed = 0;
             foreach (var p in pool)
             {
                 if (!p.Alive) continue;
@@ -402,6 +406,7 @@ namespace InfinityCreating.View
         /// <summary>Drops every live particle (song switch, restart, or any clock jump backwards).</summary>
         public void Clear()
         {
+            freeParticle = freeFixed = 0;
             foreach (var p in pool)
             {
                 if (!p.Alive) continue;
@@ -414,13 +419,16 @@ namespace InfinityCreating.View
 
         Particle Take()
         {
-            foreach (var p in pool) if (!p.Alive) return p;
-            return null;
+            // Only Update and Clear retire particles. Search each slot at most once
+            // between updates, even when thousands of simultaneous hits exhaust the pool.
+            while (freeParticle < pool.Count && pool[freeParticle].Alive) freeParticle++;
+            return freeParticle < pool.Count ? pool[freeParticle] : null;
         }
 
         FixedParticle TakeFixed()
         {
-            foreach (var p in fixedPool) if (!p.Alive) return p;
+            while (freeFixed < fixedPool.Count && fixedPool[freeFixed].Alive) freeFixed++;
+            if (freeFixed < fixedPool.Count) return fixedPool[freeFixed];
             if (fixedPool.Count >= 128) return null;
             var created = new FixedParticle();
             fixedPool.Add(created);

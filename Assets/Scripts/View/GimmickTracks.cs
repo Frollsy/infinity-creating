@@ -57,6 +57,34 @@ namespace InfinityCreating.View
         }
 
         static (string,int) Key(Track t) => (t.Name.ToLowerInvariant(),t.Proxy);
+        readonly HashSet<(string,int)> muted = new(), solo = new();
+        public int MixRevision { get; private set; }
+        public bool Filtering => muted.Count + solo.Count > 0;
+        public bool Muted(Track track) => muted.Contains(Key(track));
+        public bool Solo(Track track) => solo.Contains(Key(track));
+        public bool Audible(string name, int proxy)
+        {
+            var key = (name.ToLowerInvariant(),proxy);
+            return !muted.Contains(key) && (solo.Count == 0 || solo.Contains(key));
+        }
+        public void Mix(Track track, bool isolate)
+        {
+            var key = Key(track);
+            var set = isolate ? solo : muted;
+            if (!set.Remove(key))
+            {
+                (isolate ? muted : solo).Remove(key);
+                set.Add(key);
+            }
+            MixRevision++;
+        }
+        public void ResetMix()
+        {
+            muted.Clear();
+            solo.Clear();
+            MixRevision++;
+        }
+
         List<Track> ordered;
         public void Move(Track from, Track to)
         {
@@ -76,6 +104,12 @@ namespace InfinityCreating.View
             document = doc;
             revision = doc.Revision;
             Rows.Clear();
+            if (Filtering)
+            {
+                var keys = new HashSet<(string,int)>(doc.Tracks.Select(Key));
+                if (muted.RemoveWhere(k=>!keys.Contains(k)) + solo.RemoveWhere(k=>!keys.Contains(k)) > 0)
+                    MixRevision++;
+            }
             IEnumerable<Track> tracks = doc.Tracks;
             if (Sorting == Order.Name)
                 tracks = tracks.OrderBy(t=>t.Name,StringComparer.OrdinalIgnoreCase).ThenBy(t=>t.Proxy);

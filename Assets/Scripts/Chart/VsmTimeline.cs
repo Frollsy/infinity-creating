@@ -90,9 +90,10 @@ namespace InfinityCreating
             return FromSource(path, File.ReadAllText(path), chart, initialBpm, noteSpeed);
         }
 
-        public static VsmTimeline FromSource(string path, string source, VscChart chart, double initialBpm, double noteSpeed)
+        public static VsmTimeline FromSource(string path, string source, VscChart chart, double initialBpm, double noteSpeed,
+            Func<string,int,bool> includeTrack = null)
         {
-            var timeline = Parse(source, chart, initialBpm, noteSpeed);
+            var timeline = Parse(source, chart, initialBpm, noteSpeed, includeTrack);
             timeline.Path = path;
             string vsvPath = System.IO.Path.ChangeExtension(path, ".vsv");
             if (File.Exists(vsvPath))
@@ -103,7 +104,8 @@ namespace InfinityCreating
             return timeline;
         }
 
-        public static VsmTimeline Parse(string text, VscChart chart, double initialBpm, double noteSpeed = 1.0)
+        public static VsmTimeline Parse(string text, VscChart chart, double initialBpm, double noteSpeed = 1.0,
+            Func<string,int,bool> includeTrack = null)
         {
             var timeline = new VsmTimeline();
             timeline.scrollSpeedDefault = noteSpeed / 5.0 + 1.0;
@@ -207,6 +209,8 @@ namespace InfinityCreating
                     continue;
                 }
 
+                // Keep source-order seeds stable when ICE mutes a track, including expanded loops.
+                if (includeTrack != null && !includeTrack(mod,proxy)) { order += count; continue; }
                 string normalizedEase = ModEasing.Normalize(parts[2]);
                 if (normalizedEase == null)
                 {

@@ -11,6 +11,9 @@ namespace InfinityCreating.View
         {
             public float upper = .47f, side = 390, rows = 36;
             public int scale;
+            public int quality;
+            public SnapMode snap;
+            public int follow = 1; // off, page, continuous, always
             public bool inspector = true, preview = true, waveform = true, curve, notes = true;
         }
 
@@ -30,6 +33,9 @@ namespace InfinityCreating.View
             {
                 if (File.Exists(workspacePath))
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(workspacePath), prefs);
+                if ((uint)prefs.snap >= SnapNames.Length) prefs.snap = SnapMode.Grid;
+                prefs.quality = Mathf.Clamp(prefs.quality,0,2);
+                prefs.follow = Mathf.Clamp(prefs.follow,0,3);
                 prefs.scale = Mathf.Clamp(prefs.scale, 0, Scales.Length-1);
                 if (!float.IsFinite(prefs.upper + prefs.side + prefs.rows)) prefs = new WorkspacePrefs();
             }
@@ -99,9 +105,12 @@ namespace InfinityCreating.View
             var e = Event.current;
             if (saveLayoutAt > 0 && (Time.unscaledTime >= saveLayoutAt || e.type == EventType.MouseDown)) SaveWorkspace();
             HandleNumericDrag();
-            if (!palette && !sourceMode && e.type == EventType.KeyDown && splitter == 0 && moving == null && !framing && draggedTrack == null && !scrubbing)
+            if (!palette && !gotoOpen && addTrack == null && contextTrack == null && !sourceMode && e.type == EventType.KeyDown && splitter == 0 && moving == null && !framing && draggedTrack == null && !scrubbing)
             {
-                if (e.keyCode == KeyCode.F2) { ToggleFocus(GimmickFocus.Timeline); e.Use(); }
+                if (e.control && e.keyCode == KeyCode.G) { OpenGoto(); e.Use(); }
+                else if (e.keyCode == KeyCode.F && !e.control && !e.alt && string.IsNullOrEmpty(GUI.GetNameOfFocusedControl()))
+                { CycleFollow(); e.Use(); }
+                else if (e.keyCode == KeyCode.F2) { ToggleFocus(GimmickFocus.Timeline); e.Use(); }
                 else if (e.keyCode == KeyCode.F3) { ToggleInspector(); e.Use(); }
                 else if (e.keyCode == KeyCode.F4) { TogglePreview(); e.Use(); }
                 else if (e.control && e.keyCode == KeyCode.Space)
@@ -119,7 +128,7 @@ namespace InfinityCreating.View
             }
 
             // Keep the same control IDs while the modal search owns input.
-            bool modal = palette;
+            bool modal = palette || gotoOpen || addTrack != null || contextTrack != null;
             bool enabled = GUI.enabled;
             if (modal) GUI.enabled = false;
             ui.PanelRect(ui.At(0,0,w,h),ModernUi.Background);
@@ -167,7 +176,13 @@ namespace InfinityCreating.View
             {
                 DrawSplitters();
                 if (layout.Preview.height > 0) DrawPreview();
-                if (layout.Inspector.width > 0) DrawGmkInspector(layout.Inspector);
+                if (layout.Inspector.width > 0)
+                {
+                    bool editable = GUI.enabled;
+                    if (selectedClip != null && Locked(selectedClip)) GUI.enabled = false;
+                    DrawGmkInspector(layout.Inspector,seek);
+                    GUI.enabled = editable;
+                }
                 DrawTransport(audio,seek);
                 if (layout.Rows > 0) DrawGmkGrid(seek);
             }
@@ -176,17 +191,30 @@ namespace InfinityCreating.View
             string origin = Gimmicks.Shared ? "共享 → " : Gimmicks.Source == null ? "新建 " : "";
             Label(origin+Path.GetFileName(Gimmicks.Target)+(EditorDirty ? " *" : ""),10,h-30,210,30,14,
                 EditorDirty ? ModernUi.Magenta : ModernUi.Text);
-            Label($"{Cursor:F1} ms    拍 {CursorBeat:F3}",224,h-30,254,30,14,ModernUi.Cyan);
+            if (sourceMode) Label($"{Cursor:F1} ms    拍 {CursorBeat:F3}",224,h-30,254,30,14,ModernUi.Cyan);
+            else
+            {
+                if (Tool(222,h-29,206,$"{Cursor/1000:0.000}s  ·  拍 {CursorBeat:0.###}")) OpenGoto();
+                if (Tool(432,h-29,88,"跳转 Ctrl+G")) OpenGoto();
+                string state = prefs.follow switch { 0 => "关闭", 1 => "翻页", 2 => "跟随", _ => "锁定" };
+                if (manualPan && prefs.follow is 1 or 2) state = "已暂停";
+                if (Tool(524,h-29,98,state+"  F",prefs.follow >= 2)) CycleFollow();
+                if (Tool(626,h-29,112,"磁吸 "+SnapNames[(int)prefs.snap]+"  M",prefs.snap is not (SnapMode.Grid or SnapMode.Off)))
+                    CycleSnap(Event.current.shift ? -1 : 1);
+            }
             string stats = $"{Gimmicks.Tracks.Count} 轨  ·  {Gimmicks.Lines.Count} 行  ·  {Gimmicks.Unparsed} 仅源码";
             bool compact = w <= 1500 && !sourceMode;
             string status = (picked.Count>1 ? $"已选 {picked.Count}   " : "") + (notice ?? (pendingFields ? "属性待应用 · Enter 确认 / Esc 放弃" :
-                compact ? stats : "Shift 滚轮平移  ·  Ctrl 缩放  ·  Alt 调行高  ·  Ctrl+空格 放大面板"));
-            Label(status,480,h-30,w-712,30,14,ModernUi.TextDim);
+                compact ? stats : "M 静音 · S 独奏 · L 锁定 · [ ] 跳转 · Alt 拖动复制"));
+            Label(status,sourceMode ? 630 : 744,h-30,w-(sourceMode ? 862 : 976),30,14,ModernUi.TextDim);
             if (!compact) Label(stats,w-225,h-30,221,30,14,
                 Gimmicks.Unparsed > 0 ? ModernUi.Magenta : ModernUi.TextDim);
             GUI.enabled = enabled;
             if (palette) DrawPalette();
-            else GmkKeys(save,audio);
+            else if (gotoOpen) DrawGoto(seek);
+            else if (addTrack != null) TrackAddMenu();
+            else if (contextTrack != null) DrawTrackMenu(seek);
+            else GmkKeys(save,audio,seek);
         }
 
         void DrawSplitters()

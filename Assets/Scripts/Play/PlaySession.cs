@@ -65,6 +65,7 @@ namespace InfinityCreating.Play
     sealed class HoldRuntime
     {
         public LaneNote Note;
+        public int Lane;
         public int Piece = 1;   // the game starts pieces at 1 (obj_pressed_holds_Create: piece:1)
         public bool Held;
     }
@@ -91,6 +92,11 @@ namespace InfinityCreating.Play
             /// covered column, so effects need this mask to centre themselves on the bar.
             /// </summary>
             public readonly int Covered;
+
+            public bool SameEffect(in JudgedHit other) =>
+                Lane == other.Lane && GroupId == other.GroupId && Kind == other.Kind &&
+                Covered == other.Covered && Judge == other.Judge && TimedPress == other.TimedPress &&
+                Particles == other.Particles && Dust == other.Dust && Indicator == other.Indicator;
 
             public JudgedHit(Judge judge, int lane, HitKind kind, int comboAfter,
                 bool indicator, bool particles, bool dust, double noteMs, int groupId = 0,
@@ -495,12 +501,8 @@ namespace InfinityCreating.Play
                 var list = Lanes[lane];
                 AutoMiss(lane, list, nowMs, held);
 
-                // First pass only advances auto-misses and decides which lanes may consume this
-                // frame's key press. This mirrors obj_note_rendering_Step_0.
-                MarkBlockedLanes(lane);
-
-                if (Autoplay && next[lane] < list.Count)
-                    AutoplayPress(lane, list[next[lane]], nowMs, held);
+                // Only manual inputs compete for physical key presses.
+                if (!Autoplay) MarkBlockedLanes(lane);
             }
 
             // Second pass: one physical key can map to adjacent bumper and key lanes, so an
@@ -708,7 +710,13 @@ namespace InfinityCreating.Play
                 }
 
                 // Autoplay hits ordinary notes at their timestamp, regardless of the miss window.
-                if (Autoplay) break;
+                if (Autoplay)
+                {
+                    if (passed < 0) break;
+                    AutoplayPress(lane, n);
+                    next[lane]++;
+                    continue;
+                }
 
                 double window = n.Kind == NoteKind.Hold ? JudgeWindow(3) : JudgeWindow(4);
                 if (passed <= window) break;
@@ -723,7 +731,7 @@ namespace InfinityCreating.Play
                     JudgeNow(Judge.Miss, false, lane, HitKind.HoldHead,
                         indicator: false, particles: false, dust: false, noteMs: n.Ms,
                         groupId: n.GroupId);
-                    holds.Add(new HoldRuntime { Note = n, Held = false });
+                    holds.Add(new HoldRuntime { Lane = lane, Note = n, Held = false });
                 }
                 next[lane]++;
             }
@@ -770,7 +778,7 @@ namespace InfinityCreating.Play
                     {
                         JudgeNow(Judge.Acrit, early, lane, HitKind.HoldHead, noteMs: n.Ms,
                             groupId: n.GroupId);
-                        holds.Add(new HoldRuntime { Note = n, Held = true });
+                        holds.Add(new HoldRuntime { Lane = lane, Note = n, Held = true });
                         next[lane]++;
                         MarkPressConsumed(lane);
                     }
@@ -804,28 +812,16 @@ namespace InfinityCreating.Play
                 pressSpentKeys |= 1 << k1;
         }
 
-        void AutoplayPress(int lane, LaneNote n, double now, bool held)
+        void AutoplayPress(int lane, LaneNote n)
         {
-            if (n.Ms - now > 0) return;
-            switch (n.Kind)
+            if (n.Kind == NoteKind.Hold)
             {
-                case NoteKind.Hold:
-                    JudgeNow(Judge.Acrit, false, lane, HitKind.HoldHead, noteMs: n.Ms,
-                        groupId: n.GroupId);
-                    holds.Add(new HoldRuntime { Note = n, Held = true });
-                    next[lane]++;
-                    break;
-                default:
-                    // Mines are handled by AutoMiss.
-                    if (n.Kind == NoteKind.Chip || n.Kind == NoteKind.BumperChip || n.Kind == NoteKind.BumperWide)
-                    {
-                        JudgeNow(Judge.Acrit, false, lane,
-                            lane >= 4 ? HitKind.Wide : HitKind.Chip, noteMs: n.Ms,
-                            groupId: n.GroupId, timedPress: n.Kind != NoteKind.BumperWide);
-                        next[lane]++;
-                    }
-                    break;
+                JudgeNow(Judge.Acrit, false, lane, HitKind.HoldHead, noteMs: n.Ms, groupId: n.GroupId);
+                holds.Add(new HoldRuntime { Lane = lane, Note = n, Held = true });
             }
+            else
+                JudgeNow(Judge.Acrit, false, lane, lane >= 4 ? HitKind.Wide : HitKind.Chip,
+                    noteMs: n.Ms, groupId: n.GroupId, timedPress: n.Kind != NoteKind.BumperWide);
         }
 
         void UpdateHolds(double now, bool[] keyHeld)
@@ -837,7 +833,7 @@ namespace InfinityCreating.Play
             {
                 var h = holds[i];
                 var note = h.Note;
-                int lane = FindLaneOf(note);
+                int lane = h.Lane;
                 bool pressed = Autoplay || (lane >= 4 ? BumperHeld(lane - 4, keyHeld) : keyHeld[lane]);
 
                 if (pressed)
@@ -876,13 +872,6 @@ namespace InfinityCreating.Play
                 bool keep = note.End - now > 0 || h.Piece <= note.Parts;
                 if (!keep || note.End - now < -JudgeWindow(4) * 2) holds.RemoveAt(i);
             }
-        }
-
-        int FindLaneOf(LaneNote note)
-        {
-            for (int lane = 0; lane < 7; lane++)
-                if (Lanes[lane].Contains(note)) return lane;
-            return 0;
         }
 
         /// <summary>
@@ -996,6 +985,7 @@ namespace InfinityCreating.Play
         public IReadOnlyList<LaneNote> VisualWideLaneNotes => VisualWideNotes;
 
         /// <summary>Rendering must hide a wide bar as soon as its cursor consumed it.</summary>
+        public int NextWideIndex => nextWide;
         public bool IsWideNotePending(int index)
             => index >= nextWide && index < WideNotes.Count;
     }

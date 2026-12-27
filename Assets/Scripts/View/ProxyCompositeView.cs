@@ -24,10 +24,19 @@ namespace InfinityCreating.View
         /// </summary>
         public int ResolutionScale { get; private set; } = Play.GimmickResolution.DefaultScale;
 
-        int CaptureWidthPx => CaptureWidth * ResolutionScale;
-        int CaptureHeightPx => CaptureHeight * ResolutionScale;
-        int CompositionWidthPx => CompositionWidth * ResolutionScale;
-        int CompositionHeightPx => CompositionHeight * ResolutionScale;
+        // ICE previews already have a 16:9 target. Keep proxy masks at native resolution.
+        int previewWidth;
+        public void SetPreviewWidth(int width)
+        {
+            if (previewWidth == width) return;
+            Dispose();
+            previewWidth = width;
+        }
+
+        int CaptureWidthPx => previewWidth > 0 ? previewWidth : CaptureWidth * ResolutionScale;
+        int CaptureHeightPx => previewWidth > 0 ? previewWidth * 9 / 16 : CaptureHeight * ResolutionScale;
+        int CompositionWidthPx => CaptureWidthPx;
+        int CompositionHeightPx => CaptureHeightPx;
 
         /// <summary>
         /// Applies a new multiplier. The size-dependent surfaces are released and rebuilt lazily on
@@ -289,6 +298,9 @@ namespace InfinityCreating.View
                       if (postProcess.EdgeEnabled) ApplyRoomFilter(1);       // FX_edge: -2000
                       if (postProcess.TwirlAngle != 0f) ApplyRoomFilter(3);  // FX_twirl: -2200
                 }
+                // The editor camera clears to opaque black. A plain full-screen copy is redundant.
+                if (previewWidth > 0 && FullSurfaceOnly && compositionSource == capture)
+                    return DrawFinalComposition(capture);
                 Graphics.SetRenderTarget(composition);
                 GL.Clear(true, true,
                     Composition.BlackBackground ? Color.black : new Color(0f, 0f, 0f, 0f));
@@ -304,7 +316,7 @@ namespace InfinityCreating.View
                 // is captured and recursively post-processed on the following frame.
                 Graphics.SetRenderTarget(null);
             }
-            return DrawFinalComposition();
+            return DrawFinalComposition(composition);
         }
 
         void ApplyRoomFilter(int pass)
@@ -422,11 +434,11 @@ namespace InfinityCreating.View
             DrawProxy(proxy, scale, originX, waveBeat, outerMatrix, alphaScale);
         }
 
-        RenderTexture DrawFinalComposition()
+        RenderTexture DrawFinalComposition(RenderTexture input)
         {
             GUI.matrix = Matrix4x4.identity;
             GUI.color = Color.white;
-            RenderTexture finalTexture = composition;
+            RenderTexture finalTexture = input;
             if (PostProcessEnabled && postProcess.HasMainEffect)
             {
                 EnsurePostProcessMaterial();
@@ -434,7 +446,7 @@ namespace InfinityCreating.View
                 if (postProcessMaterial != null)
                 {
                     ConfigurePostProcessMaterial();
-                    Graphics.Blit(composition, postProcessed, postProcessMaterial);
+                    Graphics.Blit(input, postProcessed, postProcessMaterial);
                     finalTexture = postProcessed;
                 }
             }
@@ -937,7 +949,7 @@ namespace InfinityCreating.View
 
         void ConfigurePostProcessMaterial()
         {
-            if (skin != null)
+            if (skin != null && postProcess.UsesNoise)
                 postProcessMaterial.SetTexture("_NoiseTex", skin.ProxyPostProcessNoise());
             postProcessMaterial.SetFloat("_RamMode",
                 postProcess.Kind == ProxyPostProcessKind.RamMain ? 1f : 0f);

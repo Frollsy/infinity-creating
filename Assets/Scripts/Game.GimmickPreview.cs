@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using InfinityCreating.View;
 using UnityEngine;
 
@@ -8,6 +9,8 @@ namespace InfinityCreating
     {
         GameObject previewStage;
         GameplayCamera previewCamera;
+        Camera previewFlat, maskedCamera;
+        int savedPreviewMask;
         PlayfieldView previewField;
         GimmickImageView previewImages;
         VspCatalog previewCatalog;
@@ -15,6 +18,7 @@ namespace InfinityCreating
         VsmTimeline previewTimeline;
         readonly Play.NoteMotionSnapshot previewMotion = new Play.NoteMotionSnapshot();
         string previewSource;
+        int previewMix;
         double previewMs = double.NaN;
 
         bool previewTrapezoid, previewSkinChange, previewDistortEnabled, previewJacketGlow;
@@ -27,6 +31,7 @@ namespace InfinityCreating
 
         // Keep one lazy set of renderer pools across F2/F4 toggles, separate from gameplay.
         GameObject previewDecor;
+        Transform previewLayers;
         HudSpriteView previewHud;
         TextLayer previewText;
         GimmickCheckerLayer previewChecker;
@@ -42,8 +47,9 @@ namespace InfinityCreating
         {
             previewDecor = new GameObject("GMK Preview Effects");
             previewDecor.SetActive(false);
-            var parent = previewDecor.transform;
-            parent.SetParent(transform, false);
+            previewDecor.transform.SetParent(transform, false);
+            var parent = previewLayers = new GameObject("Preview Layers").transform;
+            parent.SetParent(previewDecor.transform, false);
             previewHud = new HudSpriteView(parent, skin, ContentRoot);
             previewText = new TextLayer(parent, ContentRoot);
             previewChecker = new GimmickCheckerLayer(parent, skin);
@@ -97,19 +103,15 @@ namespace InfinityCreating
                 Array.Fill(previewRelease, double.NegativeInfinity);
             }
             int last = previewRun.At(ms);
-            double sampledAt = double.NaN;
-            for (int i = previewRun.At(from) + 1; i <= last; i++)
+            int first = previewRun.At(from) + 1;
+            // Beams depend on the order of press/release transitions. Particle pools
+            // can instead be filled newest first, so a rewind never spends all slots
+            // on already faded effects from the beginning of the replay window.
+            for (int i = first; i <= last; i++)
             {
                 var frame = previewRun[i];
                 var hit = frame.Hit;
                 double t = frame.Ms;
-                if (sampledAt != t)
-                {
-                    Play.NoteMotionSampler.SampleInto(previewHitMotion, previewTimeline, t,
-                        settings.NoteSpeed, null, previewChart);
-                    sampledAt = t;
-                }
-                EmitFieldHit(previewField, previewHitMotion, hit, t);
                 if (hit.Lane >= 0 && hit.Lane < 4 && hit.Kind != Play.HitKind.HoldTick)
                 {
                     int lane = hit.Lane;
@@ -118,8 +120,27 @@ namespace InfinityCreating
                     previewBeams.SetPressed(lane, true, t);
                     previewRelease[lane] = t + 80;
                 }
-                if (hit.Judge == Play.Judge.Miss || Play.ModRead.At(null, previewTimeline, "hide_combo", t, 0) != 0)
-                    continue;
+            }
+            double sampledAt = double.NaN;
+            for (int i = last; i >= first; i--)
+            {
+                bool fieldFull = previewSparks.Full && previewBoxes.Full;
+                if (fieldFull && previewSparks.FixedFull) break;
+                var frame = previewRun[i];
+                var hit = frame.Hit;
+                double t = frame.Ms;
+                if (!fieldFull)
+                {
+                    if (sampledAt != t)
+                    {
+                        Play.NoteMotionSampler.SampleInto(previewHitMotion, previewTimeline, t,
+                            settings.NoteSpeed, null, previewChart);
+                        sampledAt = t;
+                    }
+                    EmitFieldHit(previewField, previewHitMotion, hit, t);
+                }
+                if (previewSparks.FixedFull || hit.Judge == Play.Judge.Miss ||
+                    Play.ModRead.At(null, previewTimeline, "hide_combo", t, 0) != 0) continue;
                 string raw = HudView.ComboDisplayText(settings.ComboDisplay, hit.ComboAfter,
                     frame.Score, frame.GameScore, frame.MinusScore, frame.Accuracy, frame.XAccuracy);
                 float width = HudView.ComboDustOffsetForText(raw);
@@ -135,8 +156,13 @@ namespace InfinityCreating
         }
 
         // Map the same fixed HUD and combo dust used by gameplay into the editor rectangle.
+        GimmickNativeOverlayView previewOverlay;
+
         void DrawPreviewScore(Rect area)
         {
+            if (previewTimeline == null || !double.IsFinite(previewMs)) return;
+            if (string.Equals(previewTimeline.ObjectName,"obj_custom_gimmick",StringComparison.OrdinalIgnoreCase))
+                previewOverlay.DrawScreenCover(previewTimeline,previewMs,previewTimeline.BeatAtTime(previewMs),area);
             var matrix = GUI.matrix;
             var color = GUI.color;
             try
@@ -145,11 +171,13 @@ namespace InfinityCreating
                 GUI.matrix = matrix * Matrix4x4.TRS(
                     new Vector3(area.center.x - Screen.width * scale / 2, area.y, 0),
                     Quaternion.identity, new Vector3(scale, scale, 1));
+                previewDf.DrawFixed(previewTimeline,previewMs);
                 if (previewHud.HasArt) hud.DrawFixed(previewScore);
                 else hud.Draw(previewScore);
                 previewSparks.DrawFixedComboDust();
             }
             finally { GUI.matrix = matrix; GUI.color = color; }
+            previewOverlay.DrawEndBlip(previewTimeline,previewMs,area);
         }
 
         readonly Play.JudgementFeedback previewFeedback = new Play.JudgementFeedback();
@@ -165,7 +193,8 @@ namespace InfinityCreating
             int judge = index == 0 ? -1 : (int)frame.Hit.Judge;
             // Rebuild only the visible history so reverse scrubbing cannot leave future hits.
             previewFeedback.Clear();
-            int first = previewRun.At(ms - Play.JudgementFeedback.LifetimeMs) + 1;
+            int first = settings.JudgementStyle == (int)Play.JudgementStyle.Graph
+                ? previewRun.At(ms - Play.JudgementFeedback.LifetimeMs) + 1 : Math.Max(1, index);
             for (int i = first; i <= index; i++)
             {
                 var sample = previewRun[i];
@@ -200,7 +229,9 @@ namespace InfinityCreating
         void RenderPreviewBackground(Camera output, ProxyCompositeView composite, double ms)
         {
             // Only ambient dust goes into the blur pass. Keep the source layer intact.
-            previewDecor.GetComponentsInChildren(false, previewRenderers);
+            // Only these layers create new renderers without inheriting the preview layer.
+            // Playfield and images inherit it, and hit effects use a fixed pool.
+            previewLayers.GetComponentsInChildren(false, previewRenderers);
             foreach (var r in previewRenderers)
                 if (r.gameObject.layer != ParticleGlowView.SourceLayer && r.gameObject.layer != previewStage.layer)
                     r.gameObject.layer = previewStage.layer;
@@ -230,10 +261,11 @@ namespace InfinityCreating
             chartEditor.PreviewComposite.SetResolutionScale(1);
             const int layer = 30;
             previewStage = new GameObject("GMK Preview") { layer = layer };
-            previewStage.SetActive(false);
             previewDecor.layer = layer;
             previewStage.transform.SetParent(previewDecor.transform, false);
             var flat = new GameObject("Preview Camera").AddComponent<Camera>();
+            previewFlat = flat;
+            flat.enabled = false;
             flat.transform.SetParent(previewStage.transform, false);
             flat.cullingMask = (1 << layer) | (1 << ParticleGlowView.SourceLayer);
             flat.orthographic = true;
@@ -250,13 +282,49 @@ namespace InfinityCreating
                 previewSparks = new HitParticles(previewHits, sparkFrames, dustFrames);
                 previewBoxes = new HitBoxLayer(previewHits);
                 previewBeams = new PressIndicatorLayer(previewHits, skin);
+                previewHits.GetComponentsInChildren(true, previewRenderers);
+                foreach (var r in previewRenderers) r.gameObject.layer = layer;
+                previewRenderers.Clear();
             }
             previewHits.SetParent(previewCamera.Stage, false);
             previewField = new PlayfieldView { HitFx = previewSparks, HitBoxes = previewBoxes };
+            previewOverlay = new GimmickNativeOverlayView(skin);
             chartEditor.PreviewOverlay = DrawPreviewScore;
             previewField.Init(previewCamera.Stage, skin);
             previewImages = new GimmickImageView(previewStage.transform, skin);
-            chartEditor.PreviewTexture = new RenderTexture(768, 432, 24) { name = "GMK Preview" };
+        }
+
+        void ResizePreview()
+        {
+            int width = chartEditor.PreviewWidth;
+            if (chartEditor.PreviewTexture != null)
+            {
+                chartEditor.PreviewTexture.Release();
+                Destroy(chartEditor.PreviewTexture);
+            }
+            chartEditor.PreviewTexture = new RenderTexture(width, width * 9 / 16, 24) { name = "GMK Preview" };
+        }
+
+        // ChartDocument replaces Chart on every edit. Workers only read the captured
+        // snapshot and never access Unity objects, including after a difficulty switch.
+        VscChart preparingChart;
+        Task<(Play.PlaySession field, Play.EditorAutoplay run)> preparingNotes;
+
+        bool PreparePreviewNotes(VscChart chart, double bpm)
+        {
+            if (preparingChart != chart)
+            {
+                // Coalesce rapid edits instead of starting a worker for each revision.
+                if (preparingNotes != null && !preparingNotes.IsCompleted) return false;
+                preparingChart = chart;
+                preparingNotes = Task.Run(() =>
+                {
+                    var field = new Play.PlaySession();
+                    field.Build(chart, bpm);
+                    return (field, new Play.EditorAutoplay(chart, bpm));
+                });
+            }
+            return preparingNotes.IsCompleted;
         }
 
         void TickGimmickPreview()
@@ -264,25 +332,37 @@ namespace InfinityCreating
             if (app.State != App.AppState.ChartEditor || !chartEditor.ShowPreview)
             {
                 if (previewStage != null) DisposeGimmickPreview();
+                if (chartEditor.Document?.Chart != preparingChart && preparingNotes?.IsCompleted == true)
+                {
+                    preparingNotes = null;
+                    preparingChart = null;
+                }
                 return;
             }
 
             var doc = chartEditor.Document;
             string source = chartEditor.LiveSource();
             double ms = chartEditor.Cursor;
-            bool rebuild = previewChart != doc.Chart || !ReferenceEquals(source, previewSource);
+            bool rebuild = previewChart != doc.Chart || !ReferenceEquals(source, previewSource)
+                || previewMix != chartEditor.MixRevision;
             var previous = chartEditor.PreviewComposite;
-            if (!rebuild && ms == previewMs &&
+            bool resize = chartEditor.PreviewTexture == null || chartEditor.PreviewTexture.width != chartEditor.PreviewWidth;
+            if (!resize && !rebuild && ms == previewMs &&
                 (previous.Active ? previous.CaptureTexture : chartEditor.PreviewTexture).IsCreated()) return;
             try
             {
+                if (previewChart != doc.Chart && !PreparePreviewNotes(doc.Chart, doc.InitialBpm))
+                {
+                    chartEditor.PreviewStatus = "正在准备音符预览…";
+                    return;
+                }
                 if (previewStage == null) InitGimmickPreview();
+                if (resize) ResizePreview();
                 if (previewChart != doc.Chart)
                 {
-                    var session = new Play.PlaySession();
-                    session.Build(doc.Chart, doc.InitialBpm);
-                    previewField.SetPreviewChart(session);
-                    previewRun = new Play.EditorAutoplay(doc.Chart, doc.InitialBpm);
+                    var data = preparingNotes.GetAwaiter().GetResult();
+                    previewField.SetPreviewChart(data.field);
+                    previewRun = data.run;
                     previewCatalog = VspCatalog.LoadForChart(doc.Path);
                     previewImages.SetCatalog(previewCatalog);
                     previewText.SetCatalog(TextCatalog.Load(doc.Path, chartEditor.Difficulty));
@@ -298,7 +378,8 @@ namespace InfinityCreating
                 }
                 if (rebuild)
                 {
-                    previewTimeline = chartEditor.LiveTimeline(source);
+                    previewTimeline = chartEditor.PreviewTimeline(source);
+                    previewMix = chartEditor.MixRevision;
                     previewParticles.ConfigureJacket(previewJackets, previewTimeline, previewStart);
                     previewBurst.SetChart(previewTimeline);
                     previewBurst.ConfigureJacket(previewJackets, previewTimeline);
@@ -307,12 +388,21 @@ namespace InfinityCreating
                     previewSource = source;
                 }
 
-                previewDecor.SetActive(true);
-                previewStage.SetActive(true);
+                // Keep the renderer hierarchy registered between captures. Only the
+                // manually rendered camera should see the two preview layers.
+                if (maskedCamera != cam)
+                {
+                    RestorePreviewMask();
+                    maskedCamera = cam;
+                    savedPreviewMask = cam.cullingMask;
+                    cam.cullingMask &= ~previewFlat.cullingMask;
+                }
+                if (!previewDecor.activeSelf) previewDecor.SetActive(true);
                 var state = Play.CameraGimmick.Sample(previewTimeline, null, ms);
                 var output = previewCamera.Apply(state);
                 var composite = chartEditor.PreviewComposite;
                 bool custom = string.Equals(previewTimeline.ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase);
+                composite.SetPreviewWidth(previewTimeline.HasProxyEvents ? 0 : chartEditor.PreviewTexture.width);
                 bool active = composite.BeginFrame(previewTimeline, ms, custom, true, previewTrapezoid);
                 Play.NoteMotionSampler.SampleInto(previewMotion, previewTimeline, ms, settings.NoteSpeed, null, doc.Chart);
                 RenderPreviewDecor(ms);
@@ -363,13 +453,21 @@ namespace InfinityCreating
             {
                 // The perspective camera lives outside Stage. Disable it before the main pass.
                 previewCamera?.Apply(default);
-                previewStage?.SetActive(false);
-                previewDecor?.SetActive(false);
+                if (previewFlat != null) previewFlat.enabled = false;
             }
+        }
+
+        void RestorePreviewMask()
+        {
+            if (maskedCamera != null) maskedCamera.cullingMask = savedPreviewMask;
+            maskedCamera = null;
         }
 
         void DisposeGimmickPreview()
         {
+            if (previewDecor != null) previewDecor.SetActive(false);
+            RestorePreviewMask();
+            previewFlat = null;
             chartEditor.PreviewComposite?.Dispose();
             chartEditor.PreviewComposite = null;
             previewText?.SetCatalog(null);

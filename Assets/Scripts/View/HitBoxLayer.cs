@@ -35,6 +35,8 @@ namespace InfinityCreating.View
 
         readonly Transform root;
         readonly List<Box> pool = new List<Box>();
+        int freeBox;
+        internal bool Full => freeBox >= pool.Count;
         readonly Sprite pixel;
         bool visible = true;
 
@@ -102,6 +104,7 @@ namespace InfinityCreating.View
 
         public void Update(double nowMs)
         {
+            freeBox = 0;
             foreach (var b in pool)
             {
                 if (!b.Alive) continue;
@@ -174,6 +177,7 @@ namespace InfinityCreating.View
         /// <summary>Drops every live indicator (song switch / restart / backwards clock jump).</summary>
         public void Clear()
         {
+            freeBox = 0;
             foreach (var b in pool)
             {
                 if (!b.Alive) continue;
@@ -184,8 +188,8 @@ namespace InfinityCreating.View
 
         Box Take()
         {
-            foreach (var b in pool) if (!b.Alive) return b;
-            return null;
+            while (freeBox < pool.Count && pool[freeBox].Alive) freeBox++;
+            return freeBox < pool.Count ? pool[freeBox++] : null;
         }
 
         /// <summary>GameMaker colour (0xBBGGRR) -> Unity Color.</summary>

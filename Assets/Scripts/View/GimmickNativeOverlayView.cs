@@ -55,18 +55,23 @@ namespace InfinityCreating.View
 
             if (string.Equals(timeline.ObjectName, "obj_custom_gimmick",
                     StringComparison.OrdinalIgnoreCase))
-                DrawScreenCover(timeline, timeMs, beat, store);
+            {
+                float width = Screen.height * (320f / 180f);
+                DrawScreenCover(timeline, timeMs, beat,
+                    new Rect((Screen.width-width)*.5f, 0, width, Screen.height), store);
+            }
         }
 
-        public void DrawEndBlip(VsmTimeline timeline, double timeMs)
+        public void DrawEndBlip(VsmTimeline timeline, double timeMs, Rect? destination = null)
         {
             if (!Play.GimmickEndBlip.TrySample(timeline, timeMs, out float heightScale,
                     scriptEndBlipSpawnMs, scriptEndBlipDestroyMs))
                 return;
 
             float grid = Mathf.Min(Screen.width / 320f, Screen.height / 180f);
-            var canvas = new Rect((Screen.width - 320f * grid) * 0.5f,
+            var canvas = destination ?? new Rect((Screen.width - 320f * grid) * 0.5f,
                 (Screen.height - 180f * grid) * 0.5f, 320f * grid, 180f * grid);
+            grid = canvas.height / 180f;
             Color oldColor = GUI.color;
             Matrix4x4 oldMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.identity;
@@ -87,15 +92,13 @@ namespace InfinityCreating.View
             }
         }
 
-        void DrawScreenCover(VsmTimeline timeline, double timeMs, double beat,
-            Play.ModValueStore store)
+        public void DrawScreenCover(VsmTimeline timeline, double timeMs, double beat,
+            Rect fullScreen, Play.ModValueStore store = null)
         {
             var state = Play.GimmickScreenCover.Sample(timeline, timeMs, beat, store);
             if (!state.HasVisibleEffect) return;
 
-            float grid = Screen.height / 180f;
-            float originX = (Screen.width - 320f * grid) * 0.5f;
-            var fullScreen = new Rect(originX, 0f, 320f * grid, 180f * grid);
+            float grid = fullScreen.height / 180f;
             Color oldColor = GUI.color;
             Matrix4x4 oldMatrix = GUI.matrix;
             try
@@ -115,8 +118,8 @@ namespace InfinityCreating.View
                     {
                         int frame = (state.StaticFrame + i) % 4;
                         DrawCoverTexture(skin.StaticNoiseFrame(frame),
-                            new Rect(originX + StaticTileX[i] * grid,
-                                StaticTileY[i] * grid,
+                            new Rect(fullScreen.x + StaticTileX[i] * grid,
+                                fullScreen.y + StaticTileY[i] * grid,
                                 tileWidth, tileHeight),
                             state.Static, Color.white);
                     }

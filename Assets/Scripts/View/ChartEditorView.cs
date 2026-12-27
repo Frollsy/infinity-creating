@@ -11,8 +11,6 @@ namespace InfinityCreating.View
     {
         public static readonly string[] Difficulties = { "OPENING", "MIDDLE", "FINALE", "ENCORE", "SHATTER", "BACKSTAGE" };
         static readonly int[] Divisions = { 1, 2, 3, 4, 6, 8, 12, 16 };
-        const float MinZoom = .3f;
-        const float MaxZoom = 8f;
         readonly ModernUi ui = new ModernUi();
         readonly HashSet<int> selection = new HashSet<int>();
         VscEvent[] clipboard = Array.Empty<VscEvent>(), dragging = Array.Empty<VscEvent>();
@@ -23,6 +21,17 @@ namespace InfinityCreating.View
         bool box, paste, help;
         int width = 1, kind, division = 3, tab = 1, group, bpmIndex;
         float zoom = 1;
+        public float NoteZoom
+        {
+            get => zoom;
+            set
+            {
+                float next = App.AppSettings.ClampEditorZoom(value);
+                if (next == zoom) return;
+                zoom = next;
+                tuningChanged = true;
+            }
+        }
         string bpm = "120", time = "0", speed = "1", density = "", localDensity = "240";
         bool fake;
         string notice;
@@ -52,21 +61,22 @@ namespace InfinityCreating.View
         public string SongId = "", Title = "", Artist = "", MusicPath = "", JacketPath = "", FirstBpm = "120";
         public int NewDifficulty;
 
-        bool audioTuningChanged;
+        bool tuningChanged;
 
-        /// <summary>Seeds both preview controls from the saved settings when a document opens.</summary>
-        public void ApplyAudioTuning(int hitSoundVolume, double previewOffsetMs)
+        /// <summary>Seeds the note view and preview controls from the saved settings when a document opens.</summary>
+        public void ApplyEditorTuning(int hitSoundVolume, double previewOffsetMs, float noteZoom)
         {
+            zoom = App.AppSettings.ClampEditorZoom(noteZoom);
             HitSoundVolume = Mathf.Clamp(hitSoundVolume, 0, 100);
             PreviewOffsetMs = App.PreviewLatency.Clamp(previewOffsetMs);
-            audioTuningChanged = false;
+            tuningChanged = false;
         }
 
-        /// <summary>True once per slider move so the owner can persist the tuning.</summary>
-        public bool ConsumeAudioTuningChange()
+        /// <summary>True once per slider or zoom change so the owner can persist the tuning.</summary>
+        public bool ConsumeEditorTuningChange()
         {
-            if (!audioTuningChanged) return false;
-            audioTuningChanged = false;
+            if (!tuningChanged) return false;
+            tuningChanged = false;
             return true;
         }
 
@@ -189,20 +199,22 @@ namespace InfinityCreating.View
             if (Button(309, 585, 77, 42, "−")) StepDivision(-1);
             if (Button(398, 585, 80, 42, "+")) StepDivision(1);
             Label($"流速  {zoom:F2}×", 68, 647, 221, 39, 22);
-            zoom = GUI.HorizontalSlider(ui.At(240, 665, 238, 22), zoom, MinZoom, MaxZoom);
-            Label($"{selection.Count} 选中  /  {Document.Chart.Events.Count(e => ChartDocument.IsNote(e.Type))} 音符",
+            NoteZoom = GUI.HorizontalSlider(ui.At(240, 665, 238, 22), zoom,
+                App.AppSettings.MinEditorZoom, App.AppSettings.MaxEditorZoom);
+            IndexNotes();
+            Label($"{selection.Count} 选中  /  {noteCount} 音符",
                 68, 690, 243, 32, 20, ModernUi.TextDim);
             if (Button(315, 688, 163, 38, HitSoundEnabled ? "打击音 · 开" : "打击音 · 关", HitSoundEnabled))
                 HitSoundEnabled = !HitSoundEnabled;
             Label($"音量  {HitSoundVolume}", 68, 728, 158, 26, 17, ModernUi.TextDim);
             int volume = Mathf.RoundToInt(GUI.HorizontalSlider(ui.At(230, 732, 248, 20), HitSoundVolume, 0, 100));
-            if (volume != HitSoundVolume) { HitSoundVolume = volume; audioTuningChanged = true; }
+            if (volume != HitSoundVolume) { HitSoundVolume = volume; tuningChanged = true; }
             Label($"音画延迟  {PreviewOffsetMs:F0} ms", 68, 756, 158, 26, 17, ModernUi.TextDim);
             float offset = GUI.HorizontalSlider(ui.At(230, 760, 248, 20), (float)PreviewOffsetMs, 0, 250);
             if (Math.Abs(offset - PreviewOffsetMs) >= .5)
             {
                 PreviewOffsetMs = Math.Round(offset);
-                audioTuningChanged = true;
+                tuningChanged = true;
             }
             Label(group == 0 ? "当前组 · 主时间线" : $"当前组 · {group}", 68, 812, 410, 26, 18, ModernUi.TextDim);
             if (hold.HasValue) Label("Hold 头已固定 · 点击放置尾部", 68, 784, 410, 26, 18, ModernUi.Cyan);
@@ -259,7 +271,7 @@ namespace InfinityCreating.View
             if (Button(1330, 575, 493, 47, "定位到第一个音符")) Seek(seek, first);
         }
 
-        VscEvent[] Tempo => Document.Chart.Events.Where(e => e.Type == 3).OrderBy(e => e.Ms).ToArray();
+        VscEvent[] Tempo { get { IndexNotes(); return tempo; } }
 
         void ReadBpm()
         {

@@ -9,10 +9,14 @@ namespace InfinityCreating.View
     public sealed partial class ChartEditorView
     {
         VscChart renderedChart;
-        VscEvent[] renderedNotes = Array.Empty<VscEvent>();
+        VscEvent[] renderedNotes, tempo;
+        double[] latestEnd;
+        int noteCount;
+        double chartEnd;
+        readonly List<VscEvent> visibleNotes = new List<VscEvent>();
+        double visibleStart = double.NaN, visibleEnd;
+        double MaxTime { get { IndexNotes(); return Math.Max(AudioLength, chartEnd); } }
 
-        double MaxTime => Math.Max(10000, Math.Max(AudioLength,
-            Document.Chart.Events.Select(e => Math.Max(e.Ms, e.End) + 5000).DefaultIfEmpty().Max()));
         Rect TrackPanel => ui.At(541, 156, 741, 784);
         float Hit => TrackPanel.yMax - (float)NoteFieldLayout.JudgeY * Unit(TrackPanel);
         float Factor => .24f * zoom * ui.Scale;
@@ -36,15 +40,74 @@ namespace InfinityCreating.View
             return span == 2 ? NoteFieldLayout.KeyLaneCount + note.Lane : note.Lane;
         }
 
-        VscEvent[] RenderedNotes()
+        // Only the drawing index collapses exact stacks. Source lines stay intact for
+        // counting, box selection and edits. The topmost line wins single clicks.
+        internal static IEnumerable<VscEvent> VisualNotes(VscChart chart)
         {
-            if (ReferenceEquals(renderedChart, Document.Chart)) return renderedNotes;
+            var seen = new HashSet<(double, double, int, int, int)>();
+            for (int i = chart.Events.Count - 1; i >= 0; i--)
+            {
+                var n = chart.Events[i];
+                if (ChartDocument.IsNote(n.Type) && seen.Add((n.Ms, n.End, n.Lane, n.Type, n.GroupId)))
+                    yield return n;
+            }
+        }
+
+        void IndexNotes()
+        {
+            if (renderedChart == Document.Chart) return;
+            var events = Document.Chart.Events;
+            noteCount = 0;
+            chartEnd = 10000;
+            foreach (var n in events)
+            {
+                if (ChartDocument.IsNote(n.Type)) noteCount++;
+                chartEnd = Math.Max(chartEnd, Math.Max(n.Ms, n.End) + 5000);
+            }
+            tempo = events.Where(n => n.Type == 3).OrderBy(n => n.Ms).ToArray();
+            renderedNotes = VisualNotes(Document.Chart).Reverse().OrderBy(n => n.Ms).ToArray();
+            latestEnd = new double[renderedNotes.Length];
+            double last = double.NegativeInfinity;
+            for (int i = 0; i < renderedNotes.Length; i++)
+            {
+                var n = renderedNotes[i];
+                latestEnd[i] = last = Math.Max(last, n.Type == 2 ? n.End : n.Ms);
+            }
+            visibleStart = double.NaN;
             renderedChart = Document.Chart;
-            // Match gameplay's stable depth: key lanes first, later notes in a lane in front,
-            // then the three Bumper lanes. Source order breaks ties at the same timestamp.
-            renderedNotes = renderedChart.Events.Where(note => ChartDocument.IsNote(note.Type))
-                .OrderBy(DrawLane).ThenBy(note => note.Ms).ThenBy(note => note.SourceLine).ToArray();
-            return renderedNotes;
+        }
+
+        static int CompareDepth(VscEvent a, VscEvent b)
+        {
+            int layer = DrawLane(a).CompareTo(DrawLane(b));
+            if (layer != 0) return layer;
+            int time = a.Ms.CompareTo(b.Ms);
+            return time != 0 ? time : a.SourceLine.CompareTo(b.SourceLine);
+        }
+
+        List<VscEvent> RenderedNotes(Rect field)
+        {
+            IndexNotes();
+            float pad = Unit(field) * (float)NoteFieldLayout.NoteHeight * .5f;
+            double start = TimeAt(field.yMax + pad), end = TimeAt(field.y - pad);
+            if (start == visibleStart && end == visibleEnd) return visibleNotes;
+            visibleStart = start;
+            visibleEnd = end;
+            visibleNotes.Clear();
+            int lo = 0, hi = latestEnd.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (latestEnd[mid] < start) lo = mid + 1;
+                else hi = mid;
+            }
+            for (int i = lo; i < renderedNotes.Length && renderedNotes[i].Ms <= end; i++)
+            {
+                var n = renderedNotes[i];
+                if (n.Ms >= start || n.Type == 2 && n.End >= start) visibleNotes.Add(n);
+            }
+            visibleNotes.Sort(CompareDepth);
+            return visibleNotes;
         }
 
         void DrawField(Action<double> seek)
@@ -81,7 +144,7 @@ namespace InfinityCreating.View
             if (Event.current.type == EventType.Repaint)
             {
                 Grid(field, holdOverlay == null);
-                var notes = RenderedNotes();
+                var notes = RenderedNotes(field);
                 foreach (var note in notes) DrawNote(field, unit, note);
                 if (selection.Count > 0)
                     foreach (var note in notes)
@@ -99,12 +162,30 @@ namespace InfinityCreating.View
             if (Event.current.type == EventType.ScrollWheel && panel.Contains(Event.current.mousePosition))
             {
                 var ev = Event.current;
-                if (ev.control) zoom = Mathf.Clamp(zoom * Mathf.Pow(1.12f, -ev.delta.y), MinZoom, MaxZoom);
+                if (ev.control) NoteZoom = zoom * Mathf.Pow(1.12f, -ev.delta.y);
                 else if (ev.alt) StepDivision(ev.delta.y > 0 ? -1 : 1);
                 else Seek(seek, Cursor - ev.delta.y * 150 / zoom);
                 ev.Use();
             }
             Pointer(field, seek);
+        }
+
+        // Unlimited-Void's default bar levels, indexed by subdivision of a measure.
+        static readonly int[] BarDivisions = { 1, 4, 8, 16, 32, 48, 64 };
+        static readonly Color32[] BarColors =
+        {
+            new Color32(255,255,255,255), new Color32(122,251,255,255),
+            new Color32(139,255,102,255), new Color32(74,93,255,255),
+            new Color32(246,78,255,255), new Color32(255,240,78,255), new Color32(78,234,255,255)
+        };
+
+        public static Color32 GridColor(long tick, int snap)
+        {
+            int meter = snap * 4;
+            long offset = tick % meter;
+            for (int i = 0; i < BarDivisions.Length; i++)
+                if (BarDivisions[i] > meter || offset * BarDivisions[i] % meter == 0) return BarColors[i];
+            return BarColors[BarColors.Length - 1];
         }
 
         void Grid(Rect field, bool fallbackJudge)
@@ -118,24 +199,34 @@ namespace InfinityCreating.View
             {
                 double beat = (double)tick / snap;
                 float y = Y(Document.Timing.TimeAtBeat(beat));
-                if (Math.Abs(y - Hit) < ui.Px(2)) continue;
                 bool measure = tick % (snap * 4) == 0;
                 bool whole = tick % snap == 0;
                 if (measure)
                 {
-                    float thickness = Mathf.Max(2f, ui.Px(3));
-                    ui.PanelRect(new Rect(field.x, y - thickness / 2, field.width, thickness), ModernUi.Cyan);
-                    ui.PanelRect(new Rect(field.x - ui.Px(63), y - thickness / 2, ui.Px(21), thickness), ModernUi.Cyan);
+                    // Keep the measure number and end marks visible even under a note or at the cursor.
+                    Color gold = new Color32(255, 211, 84, 255);
+                    float thickness = Mathf.Max(2f, Mathf.Round(ui.Px(4)));
+                    float edge = Mathf.Max(1f, Mathf.Round(ui.Px(1)));
+                    float top = Mathf.Round(y - thickness * .5f);
+                    if (Math.Abs(y - Hit) > thickness * .5f + edge + Unit(field))
+                    {
+                        ui.PanelRect(new Rect(field.x, top - edge, field.width, thickness + 2 * edge),
+                            new Color32(31, 21, 7, 255));
+                        ui.PanelRect(new Rect(field.x, top, field.width, thickness), GridColor(tick, snap));
+                    }
+                    ui.PanelRect(new Rect(field.x - ui.Px(63), top, ui.Px(55), thickness), gold);
+                    ui.PanelRect(new Rect(field.xMax + ui.Px(8), top, ui.Px(25), thickness), gold);
                     ui.Label($"小节 {beat / 4 + 1:0}", new Rect(field.x - ui.Px(151), y - ui.Px(15),
-                        ui.Px(81), ui.Px(30)), 18, ModernUi.Cyan, true, TextAnchor.MiddleRight);
+                        ui.Px(81), ui.Px(30)), 18, gold, true, TextAnchor.MiddleRight);
                 }
-                else
+                else if (Math.Abs(y - Hit) >= ui.Px(2))
                 {
-                    ui.PanelRect(new Rect(field.x, y, field.width, whole ? 1.2f : 1f),
-                        new Color(.75f, .86f, 1f, whole ? .4f : .17f));
+                    float width = Mathf.Max(1, Mathf.Round(ui.Px(whole ? 2.5f : 1.5f)));
+                    ui.PanelRect(new Rect(field.x, Mathf.Round(y - width / 2), field.width, width),
+                        GridColor(tick, snap));
                 }
             }
-            foreach (var point in Document.Chart.Events)
+            foreach (var point in Tempo)
             {
                 if (point.Type != 3) continue;
                 float y = Y(point.Ms);
@@ -326,9 +417,9 @@ namespace InfinityCreating.View
 
         VscEvent? Pick(Rect field, Vector2 point)
         {
-            var notes = RenderedNotes();
+            var notes = RenderedNotes(field);
             float halfHeight = Unit(field) * (float)NoteFieldLayout.NoteHeight * .5f;
-            for (int i = notes.Length - 1; i >= 0; i--)
+            for (int i = notes.Count - 1; i >= 0; i--)
             {
                 var note = notes[i];
                 if (note.GroupId != group) continue;

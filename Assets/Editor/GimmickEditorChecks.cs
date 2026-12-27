@@ -126,6 +126,21 @@ namespace InfinityCreating.EditorTools
             notes.Events.Add(new VscEvent { Type=1, Lane=2, Ms=2000 });
             var index = new View.NoteStripIndex(notes, VsmTimeline.Empty(notes,120));
             var items = index.Items;
+            View.Magnet snap = default;
+            snap.Search(3.04,index.Edges,.08,View.SnapMode.Note);
+            Check(snap.Target==3 && Math.Abs(snap.Correction+.04)<1e-9,"snap long tail");
+            snap.Search(3.04,new[]{3.03,3.2},.08,View.SnapMode.Event);
+            Check(snap.Target==3.03 && snap.Source==View.SnapMode.Event,"nearest across sources");
+            snap = default;
+            snap.Search(-1.1,index.Edges,.08,View.SnapMode.Note);
+            Check(snap.Source==View.SnapMode.Grid,"reject beyond threshold");
+            snap.Search(-.96,index.Edges,.08,View.SnapMode.Note);
+            Check(snap.Target==-1,"negative head");
+            snap.Consider(-.96,-.95,.08);
+            Check(snap.Source==View.SnapMode.Marker,"nearest marker");
+            Check(View.Magnet.Scroll(500,1000,1,.016f)==0 && View.Magnet.Scroll(2,1000,1,.016f)<0 &&
+                View.Magnet.Scroll(999,1000,1,.016f)>View.Magnet.Scroll(980,1000,1,.016f),"edge scrolling");
+            Debug.Log("GE2.8 snap targets and edge scrolling passed");
             Check(items.Length==5 && items[0].Head==-1 && items[0].Tail==3 && items[1].Head==.5, "note timing");
             Check(index.First(3)==0 && index.First(3.1)==2 && index.First(7)==5, "hold viewport");
             Check(items[2].Row==1 && items[2].Rows==3 && items[3].Rows==2 && items[4].Rows==4, "bumper lanes");
@@ -193,8 +208,218 @@ namespace InfinityCreating.EditorTools
                 At(0).Score==0 && At(700).Combo==4 && At(2000).Combo==7,"preview score seek");
         }
 
+        static void CheckTrackTools(GimmickDocument doc)
+        {
+            var chart = new VscChart();
+            chart.Groups.Add(new VscGroup { Id=3 });
+            string[] names = View.ChartEditorView.GimmickCatalog(chart,new[]{"mine_custom"});
+            foreach (var (query, target) in new[] { ("sc firework","sc_firework"),("烟花","sc_firework"),
+                ("FXinvert","fx_invert"),("prtrX","prtrX"),("bg distort amount","BG_ditortAmount"),
+                ("xoffsetind3group3","xoffsetind3group3"),("mine custom","mine_custom"),("scrollspeed","scrollspeed") })
+                Check(View.ChartEditorView.SearchGimmicks(names,query).Contains(target),"catalog "+query);
+            doc.Change("!obj:obj_custom_gimmick\n(1:3:1),0,linear,0,1,wflash,-1\n" +
+                "1,0,linear,0,1,prx,0\n1,0,linear,0,2,prx,1\n2,0,linear,1,80,sc_firework,-1\n");
+            var display = new View.GimmickTracks();
+            display.Refresh(doc);
+            var flash = doc.Tracks[0];
+            var first = doc.Tracks[1];
+            var second = doc.Tracks[2];
+            string original = doc.Text;
+            VsmTimeline Filter() => VsmTimeline.Parse(doc.Text,chart,120,1,display.Audible);
+            var all = Filter();
+            display.Mix(flash,false);
+            Check(Filter().Events.Count == 3 && Filter().Events.Single(e=>e.Name=="sc_firework").Order ==
+                all.Events.Single(e=>e.Name=="sc_firework").Order,
+                "mute expanded loop without shifting callback seeds");
+            display.Mix(first,true);
+            Check(Filter().Events.Single().Proxy == 0,"isolated proxy");
+            display.Mix(second,true);
+            Check(Filter().Events.Count == 2 && doc.Text == original,"multi solo");
+            display.ResetMix();
+            Check(Filter().Events.Count == 6 && !display.Filtering,"restore preview");
+            doc.Lock("PRX",0,true);
+            void Reject(Action edit)
+            {
+                bool blocked = false;
+                try { edit(); } catch (InvalidOperationException) { blocked = true; }
+                Check(blocked && doc.Text == original && !doc.CanRedo && doc.Tracks[1] == first,"atomic lock");
+            }
+            Reject(()=>doc.Delete(first.Events[0]));
+            Reject(()=>doc.Change(doc.Text.Replace("1,prx,0","4,prx,0")));
+            Reject(()=>doc.History(false));
+            Reject(()=>doc.Put(null,first.Events[0].At(2)));
+            doc.Delete(second.Events[0]);
+            doc.History(false);
+            Check(doc.Text == original,"unrelated edits remain undoable");
+            doc.UnlockAll();
+            doc.History(false);
+            var texture = View.SkinProvider.CreateDisplacementNoise();
+            try
+            {
+                var pixels = texture.GetPixels32();
+                double change = 0, energy = 0;
+                for (int i=0;i<pixels.Length;i++)
+                {
+                    var p = pixels[i];
+                    Check(p.r == p.g && p.g == p.b, "grayscale displacement");
+                    change += Math.Abs(p.r-pixels[(i+1)%pixels.Length].r);
+                    energy += (p.r-126)*(p.r-126);
+                }
+                double rms = Math.Sqrt(energy/pixels.Length);
+                Check(rms > 25 && rms < 45 && change/pixels.Length < 6,"coherent displacement");
+                Debug.Log($"GE2.7 track tools passed, noise rms={rms:F2} neighbor={change/pixels.Length:F2}");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(texture); }
+        }
+
+        static void CheckEditorNoteZoom()
+        {
+            var settings = new App.AppSettings();
+            JsonUtility.FromJson<App.SaveData>("{\"noteSpeed\":12}").WriteSettings(settings);
+            Check(settings.EditorNoteZoom == 1 && settings.NoteSpeed == 12, "older save zoom");
+            var editor = new View.ChartEditorView();
+            editor.ApplyEditorTuning(60, 25, settings.EditorNoteZoom);
+            Check(!editor.ConsumeEditorTuningChange(), "opening does not dirty zoom");
+            editor.NoteZoom = 2.375f;
+            Check(editor.ConsumeEditorTuningChange() && !editor.ConsumeEditorTuningChange(), "zoom dirty once");
+            settings.EditorNoteZoom = editor.NoteZoom;
+            var save = new App.SaveData();
+            save.ReadSettings(settings.Clone());
+            var restored = new App.AppSettings();
+            JsonUtility.FromJson<App.SaveData>(JsonUtility.ToJson(save)).WriteSettings(restored);
+            restored.Clamp();
+            var reopened = new View.ChartEditorView();
+            reopened.ApplyEditorTuning(60, 25, restored.EditorNoteZoom);
+            Check(reopened.NoteZoom == 2.375f && restored.NoteSpeed == 12, "persistent independent zoom");
+            reopened.NoteZoom = .01f;
+            Check(reopened.NoteZoom == .3f, "minimum zoom");
+            reopened.NoteZoom = 12;
+            Check(reopened.NoteZoom == 8, "maximum zoom");
+            reopened.NoteZoom = float.NaN;
+            Check(reopened.NoteZoom == 1, "invalid zoom");
+            Debug.Log("Note editor zoom checks passed");
+        }
+
+        static void CheckDenseChart()
+        {
+            var chart = new VscChart();
+            for (int i = 0; i < 4096; i++)
+                chart.Events.Add(new VscEvent { Ms = 100, Lane = 0, Type = 0, SourceLine = i + 1 });
+            chart.Events.Add(new VscEvent { Ms = 101, Lane = 0, Type = 0 });
+            chart.Events.Add(new VscEvent { Ms = 105, Lane = 0, Type = 6 });
+            var session = new Play.PlaySession { Autoplay = true };
+            session.Build(chart, 120);
+            session.Update(104, null, null);
+            Check(session.Acrit == 4097 && session.JudgementsThisUpdate.Count == 4097, "drain same lane");
+            session.Update(140, null, null);
+            Check(session.Acrit == 4098 && session.IsComplete(), "mine after stack");
+            var strip = new View.NoteStripIndex(chart,VsmTimeline.Empty(chart,120));
+            Check(strip.Items.Length == 3 && chart.Events.Count == 4098, "stack display only");
+            var manual = new Play.PlaySession();
+            manual.Build(chart, 120);
+            bool[] keys = { true, false, false, false };
+            manual.Update(100, keys, keys);
+            Check(manual.Acrit == 1, "single physical press");
+            Check(View.ChartEditorView.GridColor(4,4).g == 251 &&
+                View.ChartEditorView.GridColor(2,4).r == 139 &&
+                View.ChartEditorView.GridColor(1,4).b == 255, "grid palette");
+        }
+
+        static void CheckRendererGrowth()
+        {
+            var root = new GameObject("Dense chart render check");
+            var field = new View.PlayfieldView();
+            try
+            {
+                field.Init(root.transform, null);
+                var chart = new VscChart();
+                for (int i = 0; i < 640; i++)
+                    chart.Events.Add(new VscEvent { Ms = 10 + i * .1, Lane = i % 4, Type = 0 });
+                var session = new Play.PlaySession { Autoplay = true };
+                session.Build(chart, 180);
+                field.SetChart(session);
+                int Visible(double ms)
+                {
+                    field.Render(ms);
+                    field.EndFrame();
+                    return root.GetComponentsInChildren<SpriteRenderer>().Count(r =>
+                        r.name.StartsWith("n", StringComparison.Ordinal) && int.TryParse(r.name.Substring(1), out _));
+                }
+                int count = Visible(0);
+                Check(count == 640, "renderer growth " + count);
+                session.Update(100, null, null);
+                Check(Visible(100) == 0, "clear consumed renderers");
+                field.SetPreviewChart(session);
+                Check(Visible(0) == 640 && Visible(100) == 0 && Visible(0) == 640, "preview rewind");
+                Debug.Log("Dense renderer checks passed: 640 distinct simultaneous notes");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        public static void RunDensePlayback()
+        {
+            CheckRendererGrowth();
+            Run();
+            string file = Path.Combine("Build","Charts","d0fucked","Encore.vsc");
+            if (!File.Exists(file)) throw new FileNotFoundException(file);
+            var chart = VscParser.ParseFile(file);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var session = new Play.PlaySession { Autoplay = true };
+            session.Build(chart, 180);
+            long build = timer.ElapsedMilliseconds;
+            var preview = new Play.EditorAutoplay(chart, 180);
+            long history = timer.ElapsedMilliseconds - build;
+            var strip = new View.NoteStripIndex(chart,VsmTimeline.Empty(chart,180));
+            long stripTime = timer.ElapsedMilliseconds - build - history;
+            int peak = 0;
+            for (int ms = 0; ms <= 191000; ms += 50)
+            {
+                session.Update(ms, null, null);
+                peak = Math.Max(peak,session.JudgementsThisUpdate.Count);
+                Check(session.Acrit == preview[preview.At(ms)].Acrit, "preview desync at " + ms);
+            }
+            Debug.Log($"Dense test events={chart.Events.Count} count={session.NoteCount} acrit={session.Acrit} peak={peak} strip={strip.Items.Length} build={build}ms history={history}ms stripTime={stripTime}ms total={timer.ElapsedMilliseconds}ms");
+            Check(session.IsComplete() && session.Acrit == session.NoteCount && session.Miss == 0, "stress score");
+        }
+
+        static void CheckAuthoringAndFireworks()
+        {
+            var chart = new VscChart();
+            var timeline = VsmTimeline.FromSource("test.vsm",
+                "!obj:obj_custom_gimmick\n0,4,linear,0,1,fx_glow,-1\n" +
+                "0,0,linear,0,1,fx_invert,-1\n0,0,linear,10,80,sc_firework,-1\n" +
+                "1,0,linear,0,40,sc_firework,-1\n1,0,linear,123,456,sc_firework_color,-1\n" +
+                "1,0,linear,_,999,sc_firework_color,-1\n2,0,linear,321,_,sc_firework_color,-1",
+                chart,120,1);
+            var index = new Play.FireworkGimmick.Index(timeline);
+            Check(index.Count == 2 && index.FirstCandidate(4000) == 0 &&
+                index.FirstCandidate(7100) == 2 && index.FirstCandidate(0) == 0, "out-of-order expiries and seek");
+            foreach (double ms in new double[] { 500, 4000, -1, 0, 499, 1000, 501 })
+            {
+                var reference = Play.FireworkGimmick.ColorsAt(timeline,ms);
+                var actual = index.At(ms);
+                Check(actual.StarRgb == reference.StarRgb && actual.BurstRgb == reference.BurstRgb,
+                    "indexed firework colors");
+            }
+            string[] New(string name) => View.ChartEditorView.RecommendedClip(timeline,name,1,-1);
+            Check(New("fx_glow")[3] == "0.25" && New("fx_glow")[4] == "0.5", "sample insertion point");
+            Check(New("fx_invert")[1] == "0" && New("fx_invert")[4] == "0", "invert toggle");
+            Check(New("sc_firework")[3] == "0.25" && New("sc_firework")[4] == "80", "callback defaults");
+            Check(New("lr_slash")[4] == "_", "inherit slash color");
+            foreach (var (text, expected) in new[] { ("465.625",232812.5),("156s",156000d),
+                ("2:36.500",156500d),("+16",10000d),("-4",0d),("@128",254000d) })
+                Check(View.ChartEditorView.TryGoto(text,timeline,2000,out double ms) &&
+                    Math.Abs(ms-expected)<.001, "goto " + text);
+            foreach (string text in new[] { "", "@0", "1:60", "NaN", "1e308s", "1:2:3" })
+                Check(!View.ChartEditorView.TryGoto(text,timeline,2000,out _), "reject " + text);
+            Debug.Log("GE2.5 / GE2.6 firework index, authoring and navigation checks passed");
+        }
+
         public static void Run()
         {
+            CheckAuthoringAndFireworks();
+            CheckDenseChart();
+            CheckEditorNoteZoom();
             CheckPreviewJudgements();
             CheckNoteStrip();
             foreach (var (width,height) in new[] { (854,480), (1280,720), (1920,1080), (3440,1440), (3840,2160) })
@@ -235,6 +460,7 @@ namespace InfinityCreating.EditorTools
                 GimmickDocument Open() => new GimmickDocument(path, root);
                 var d = Open();
                 Check(!d.Dirty && !File.Exists(d.Target), "new");
+                CheckTrackTools(d);
                 string global = Path.Combine(dir, "global.vsm");
                 string source = "\uFEFF!obj:obj_custom_gimmick\r\n# note\n  (1:5:2), 1,linear,_, 30 ,camrotx,-1 // test\r\n" +
                     "opaque\nmpf\n1,2,callback";

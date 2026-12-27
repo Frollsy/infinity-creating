@@ -15,7 +15,7 @@ namespace InfinityCreating.View
             return style;
         }
 
-        void DrawGmkInspector(Rect panel)
+        void DrawGmkInspector(Rect panel, Action<double> seek)
         {
             ui.PanelRect(Area(panel),ModernUi.Panel,ModernUi.Line);
             if (picked.Count > 1) { DrawBatchInspector(panel); return; }
@@ -27,18 +27,10 @@ namespace InfinityCreating.View
                 Label("点击时间轴片段查看属性",x,y+40,w,30,17);
                 Label("拖空白框选，Ctrl 点选，拖右端调时长",x,y+76,w,26,15,ModernUi.TextDim);
                 Label("双击空白添加，双击轨道名全选该轨",x,y+104,w,26,15,ModernUi.TextDim);
-                Label("Alt 暂停吸附，Shift + 滚轮平移",x,y+132,w,26,15,ModernUi.TextDim);
-                Label("拖轨道名排序，点组名折叠",x,y+160,w,26,15,ModernUi.TextDim);
+                Label("Alt 拖片段复制 · [ ] 跳转 · 右键菜单",x,y+132,w,26,15,ModernUi.TextDim);
+                Label("轨道 + 添加，Shift 复用前一条，右键选模板",x,y+160,w,26,15,ModernUi.TextDim);
                 if (Tool(x,y+206,w,"+  搜索参数    Tab")) OpenPalette();
                 return;
-            }
-            void Adjacent(int direction)
-            {
-                if (!CommitInspector()) return;
-                var row = Gimmicks.Tracks.First(t => t.Events.Contains(selectedClip));
-                int next = (row.Events.IndexOf(selectedClip)+direction+row.Events.Count)%row.Events.Count;
-                SelectClip(row.Events[next]);
-                leftBeat = selectedClip.Beat-1;
             }
             if (selectedClip.Count>1 && Tool(x+w-168,y,86,"拆循环",false,!pendingFields))
             {
@@ -49,8 +41,8 @@ namespace InfinityCreating.View
                 });
                 return;
             }
-            if (Tool(x+w-76,y,35,"‹")) Adjacent(-1);
-            if (Tool(x+w-35,y,35,"›")) Adjacent(1);
+            if (Tool(x+w-76,y,35,"‹")) JumpEvent(seek,-1);
+            if (Tool(x+w-35,y,35,"›")) JumpEvent(seek,1);
             var style = CompactField();
             void InputField(int i,string title,float left,float top,float width,float caption)
             {
@@ -109,8 +101,53 @@ namespace InfinityCreating.View
             ["cam3d"]="启用透视相机", ["camx"]="相机水平移动", ["camy"]="相机垂直移动", ["camz"]="相机深度移动",
             ["camrotx"]="相机 X 轴旋转", ["camroty"]="相机 Y 轴旋转", ["camrotz"]="相机 Z 轴旋转",
             ["camzoom"]="相机缩放", ["camfov"]="相机视野角度", ["fieldrot"]="轨道旋转",
-            ["fx_invert"]="画面反色", ["velocity"]="音符速度", ["fx_glow"]="发光"
+            ["fx_invert"]="画面反色", ["velocity"]="音符速度", ["fx_glow"]="发光 辉光", ["wflash"]="白闪 闪白", ["static"]="雪花屏 噪点",
+            ["cover1"]="全屏遮盖 黑屏", ["cover2"]="轨道外遮盖", ["cover3"]="轨道内遮盖",
+            ["uhnoise"]="水平噪声 故障 glitch", ["glitchamp"]="故障强度",
+            ["sc_firework"]="烟花", ["sc_firework_color"]="烟花颜色",
+            ["pburstleft"]="左侧粒子喷射", ["pburstright"]="右侧粒子喷射", ["pburstspeed"]="粒子速度",
+            ["lr_slash"]="左右斩击", ["slash_anycol"]="横向斩击", ["slash_anycol_new"]="多重斩击",
+            ["BG_ditortAmount"]="背景扭曲强度", ["BG_ditortScale"]="背景扭曲缩放",
+            ["ditortedBG_alp"]="扭曲背景透明度", ["ditortedBG_col_rgb"]="扭曲背景颜色",
+            ["scrollspeed"]="流速", ["notealp"]="音符透明度", ["uialpha"]="界面透明度",
+            ["sg_endblip"]="闭幕", ["fx_particleglow"]="粒子发光", ["hide_combo"]="隐藏连击"
         };
+        // Callback-only names and dynamic families are not listed by the runtime default table.
+        static readonly string[] ExtraNames = ("playspeed jumpto_beat jumpto_s enable_hue fx_colorise_col_alpha " +
+            "fx_colorise_col_rgb fx_colorise_intensity fx_hue_hue fx_hue_saturation sg_endblip_destroy " +
+            "lr_sides_blue lr_sides_red lr_sides_rev_blue lr_sides_rev_red sides recolor scorealph " +
+            "apocalypse_sidething astellion_sidething unraveling_sidething df_sideline2 chorus_greenleft_overlay " +
+            "BG_blurRadius ditortedBG_col textX textY").Split(' ');
+        static readonly string[] LaneFamilies = ("scrollind notealpind boost_timeind xoffsetind yoffsetind " +
+            "yoffsetindb xoffsetindb boost_distanceind fieldrotind").Split(' ');
+        VscChart catalogChart;
+        string[] catalog;
+        static string SearchKey(string name) => new string(name.Where(char.IsLetterOrDigit).ToArray())
+            .ToLowerInvariant().Replace("distort","ditort");
+
+        public static string[] GimmickCatalog(VscChart chart,IEnumerable<string> existing)
+        {
+            var names = ModDefaults.Names.Concat(ProxyNames).Concat(Descriptions.Keys).Concat(ExtraNames)
+                .Concat(LaneFamilies.SelectMany(f=>Enumerable.Range(0,10).Select(i=>f+i)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var grouped = chart.Groups.Where(g=>g.Id > 0).SelectMany(g=>
+                names.Where(GroupModSuffix.IsSupportedBase).Select(n=>n+"group"+g.Id));
+            return names.Concat(grouped).Concat(existing).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        public static string[] SearchGimmicks(IEnumerable<string> names,string query)
+        {
+            string key = SearchKey(query);
+            return names.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(n=>(name:n,key:SearchKey(n)))
+                .Where(item=>item.key.Contains(key) ||
+                    Descriptions.TryGetValue(item.name,out string hint) && SearchKey(hint).Contains(key))
+                .OrderByDescending(item=>item.name.Equals(query,StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(item=>item.key==key).ThenByDescending(item=>item.key.StartsWith(key,StringComparison.Ordinal))
+                .Select(item=>item.name).ToArray();
+        }
+
         int choice;
         readonly List<string> recent = new List<string>();
 
@@ -173,19 +210,18 @@ namespace InfinityCreating.View
             GUI.SetNextControlName("GMK.Search");
             searchGmk = GUI.TextField(input,searchGmk,CompactField());
             if (focusSearch) { GUI.FocusControl("GMK.Search"); focusSearch = false; }
-            if (lastSearch != searchGmk || libraryVersion != Gimmicks.Revision)
+            if (catalogChart != Document.Chart || libraryVersion != Gimmicks.Revision)
             {
-                string query = searchGmk.Trim();
+                catalogChart = Document.Chart;
                 libraryVersion = Gimmicks.Revision;
+                catalog = GimmickCatalog(catalogChart,Gimmicks.Tracks.Select(t=>t.Name));
+                lastSearch = null;
+            }
+            if (lastSearch != searchGmk)
+            {
                 lastSearch = searchGmk;
                 choice = libraryRow = 0;
-                matchesGmk = recent.Concat(ModDefaults.Names.Concat(ProxyNames)
-                    .Concat(Gimmicks.Tracks.Select(t=>t.Name)).OrderBy(n=>n,StringComparer.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Where(n=>n.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0 ||
-                        Descriptions.TryGetValue(n,out string d) && d.Contains(query))
-                    .OrderByDescending(n=>n.Equals(query,StringComparison.OrdinalIgnoreCase))
-                    .ThenByDescending(n=>n.StartsWith(query,StringComparison.OrdinalIgnoreCase)).ToArray();
+                matchesGmk = SearchGimmicks(recent.Concat(catalog),searchGmk.Trim());
             }
             if (e.type == EventType.ScrollWheel)
             {

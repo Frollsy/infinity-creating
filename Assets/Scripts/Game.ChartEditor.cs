@@ -51,6 +51,7 @@ namespace InfinityCreating
 
         void OpenEditorDocument(SongEntry song, string difficulty)
         {
+            SyncEditorTuning(flush: true);
             var doc = new ChartDocument(ChartLibrary.DifficultyPath(song, difficulty), App.AppController.InitialBpm(song), EditorStorage);
             StopEditorAudio(true);
             chartEditor.Open(song, difficulty, doc);
@@ -61,7 +62,7 @@ namespace InfinityCreating
             }
             catch (Exception error) { chartEditor.Report("VSM 无法编辑：" + error.Message); }
             lastVsmDraft = chartEditor.Gimmicks?.Text;
-            chartEditor.ApplyAudioTuning(settings.HitSoundVolume, ResolveEditorPreviewOffset());
+            chartEditor.ApplyEditorTuning(settings.HitSoundVolume, ResolveEditorPreviewOffset(), settings.EditorNoteZoom);
             lastDraftText = doc.Text;
             draftFailure = null;
             editorAudioLoad = StartCoroutine(LoadEditorAudio(song.AudioPath));
@@ -91,16 +92,17 @@ namespace InfinityCreating
         }
 
         /// <summary>Copies slider moves into the settings and saves them once the user stops dragging.</summary>
-        void SyncEditorAudioTuning()
+        void SyncEditorTuning(bool flush = false)
         {
-            if (chartEditor.ConsumeAudioTuningChange())
+            if (chartEditor.ConsumeEditorTuningChange())
             {
+                settings.EditorNoteZoom = chartEditor.NoteZoom;
                 settings.HitSoundVolume = chartEditor.HitSoundVolume;
                 settings.EditorPreviewOffsetMs = App.PreviewLatency.Clamp(chartEditor.PreviewOffsetMs);
                 editorTuningDirty = true;
                 editorTuningSaveAt = Time.unscaledTime + .8f;
             }
-            if (!editorTuningDirty || Time.unscaledTime < editorTuningSaveAt) return;
+            if (!editorTuningDirty || (!flush && Time.unscaledTime < editorTuningSaveAt)) return;
             editorTuningDirty = false;
             SaveSettings();
         }
@@ -196,7 +198,7 @@ namespace InfinityCreating
         void TickEditor()
         {
             if (app.State != App.AppState.ChartEditor) return;
-            SyncEditorAudioTuning();
+            SyncEditorTuning();
             chartEditor.PlotSpeed = settings.NoteSpeed;
             if (chartEditor.NeedsWaveform && editorAudioLoad == null)
                 chartEditor.Waveform = track.ReadWaveform(chartEditor.Waveform);
@@ -252,11 +254,7 @@ namespace InfinityCreating
         {
             if (!TryWriteEditorDraft()) return;
             StopEditorAudio(true);
-            if (editorTuningDirty)
-            {
-                editorTuningDirty = false;
-                SaveSettings();
-            }
+            SyncEditorTuning(flush: true);
             chartEditor.Open(null, null, null);
             if (editorReturn == App.AppState.SongSelect) OpenSongSelect(false);
             else app.OpenMainMenu();
@@ -287,6 +285,7 @@ namespace InfinityCreating
 
         void TestEditorChart(bool fromCursor, bool auto)
         {
+            SyncEditorTuning(flush: true);
             if (!TryWriteEditorDraft()) return;
             StopEditorAudio(true);
             var doc = chartEditor.Document;

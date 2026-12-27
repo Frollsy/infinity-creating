@@ -105,7 +105,7 @@ namespace InfinityCreating.View
         readonly List<Color> laneFallbackColors = new List<Color>();
         SpriteRenderer drivenLine;
         readonly List<SpriteRenderer> pool = new List<SpriteRenderer>();
-        int used;
+        int used, previousUsed;
 
         sealed class RenderNote
         {
@@ -323,8 +323,19 @@ namespace InfinityCreating.View
             for (int lane = 0; lane < 7; lane++)
             {
                 int index = 0;
+                // Draw identical stacks once, retaining the last pending index.
+                // Holds have individual tracked states and must remain independent.
+                var stack = new Dictionary<(Play.NoteKind, int), RenderNote>();
+                double at = double.NaN;
                 foreach (var n in session.LaneNotes(lane))
                 {
+                    if (at != n.Ms) { stack.Clear(); at = n.Ms; }
+                    if (n.Kind != Play.NoteKind.Hold && stack.TryGetValue((n.Kind, n.GroupId), out var existing))
+                    {
+                        existing.IndexInLane = index++;
+                        existing.Source = n;
+                        continue;
+                    }
                     notes.Add(new RenderNote
                     {
                         Ms = n.Ms,
@@ -335,6 +346,7 @@ namespace InfinityCreating.View
                         GroupId = n.GroupId,
                         Source = n,
                     });
+                    if (n.Kind != Play.NoteKind.Hold) stack[(n.Kind, n.GroupId)] = notes[notes.Count - 1];
                 }
             }
             notes.Sort((a, b) => a.Ms.CompareTo(b.Ms));
@@ -421,6 +433,7 @@ namespace InfinityCreating.View
             if (motion == null) motion = Play.NoteMotionSampler.Legacy(
                 nowMs, NoteSpeed, YOffset, Driven, BeatsPerSecond, Wave);
             if (root == null) return;
+            previousUsed = used;
             used = 0;
             if (previewEnds != null) SeekPreview(nowMs);
             else AdvanceVisibleWindow();
@@ -608,14 +621,31 @@ namespace InfinityCreating.View
                 judged: false);
         }
 
+        readonly HashSet<(Play.NoteKind, int, int)> wideStack = new HashSet<(Play.NoteKind, int, int)>();
+
         void DrawWideNotes(Play.NoteMotionSnapshot motion, double futureDistance,
             double scrollTimeMs, IReadOnlyList<Play.LaneNote> list, bool judged, double nowMs = 0)
         {
             if (list == null || list.Count == 0) return;
-            for (int i = 0; i < list.Count; i++)
+            int start = judged ? session.NextWideIndex : 0;
+            if (!judged || previewEnds != null)
             {
-                if (judged && (previewEnds != null ? list[i].Ms < nowMs : !session.IsWideNotePending(i))) continue;
+                double cutoff = judged ? nowMs : scrollTimeMs - VisualFadeMs;
+                int hi = list.Count;
+                start = 0;
+                while (start < hi)
+                {
+                    int mid = (start + hi) / 2;
+                    if (list[mid].Ms < cutoff) start = mid + 1;
+                    else hi = mid;
+                }
+            }
+            double at = double.NaN;
+            for (int i = start; i < list.Count; i++)
+            {
                 var n = list[i];
+                if (at != n.Ms) { at = n.Ms; wideStack.Clear(); }
+                if (!wideStack.Add((n.Kind, n.GroupId, n.Covered))) continue;
                 if (n.Ms > motion.DrawUntilMs) break;
                 double distance = n.Ms - scrollTimeMs;
                 // The wide channel can scroll faster than the lanes, so the bar has its own horizon.
@@ -1119,7 +1149,6 @@ namespace InfinityCreating.View
 
         SpriteRenderer Take()
         {
-            if (CameraView == null && used >= PoolSize) return null;
             if (used >= pool.Count) AddNoteRenderer();
             var sr = pool[used++];
             if (skinBlendMaterial != null && sr.sharedMaterial == skinBlendMaterial)
@@ -1127,7 +1156,7 @@ namespace InfinityCreating.View
                 sr.sharedMaterial = defaultNoteMaterial;
                 sr.SetPropertyBlock(null);
             }
-            sr.gameObject.SetActive(true);
+            if (!sr.gameObject.activeSelf) sr.gameObject.SetActive(true);
             sr.transform.localRotation = Quaternion.identity;
             return sr;
         }
@@ -1138,7 +1167,7 @@ namespace InfinityCreating.View
         /// <summary>Hides sprites that were not used this frame.</summary>
         public void EndFrame()
         {
-            for (int i = used; i < pool.Count; i++)
+            for (int i = used; i < previousUsed; i++)
                 if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false);
         }
     }

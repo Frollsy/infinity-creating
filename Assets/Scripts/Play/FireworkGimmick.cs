@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace InfinityCreating.Play
 {
@@ -92,12 +93,73 @@ namespace InfinityCreating.Play
                 VsmEvent e = timeline.Events[i];
                 if (e.StartMs > timeMs) break;
                 if (e.Proxy != -1 || !IsColorEvent(e.Name)) continue;
-                if (e.From != VsmTimeline.OriginalFrom && double.IsFinite(e.From))
-                    star = ToRgb(e.From);
-                if (e.To != VsmTimeline.OriginalFrom && double.IsFinite(e.To))
-                    burst = ToRgb(e.To);
+                ApplyColor(e, ref star, ref burst);
             }
             return new FireworkColors(star, burst);
+        }
+
+        static void ApplyColor(VsmEvent e, ref int star, ref int burst)
+        {
+            if (e.From != VsmTimeline.OriginalFrom && double.IsFinite(e.From))
+                star = ToRgb(e.From);
+            if (e.To != VsmTimeline.OriginalFrom && double.IsFinite(e.To))
+                burst = ToRgb(e.To);
+        }
+
+        // Events are sorted by start, but a long flight can outlive many later launches.
+        // Prefix maxima keep backwards seeks correct without replaying unrelated callbacks.
+        public sealed class Index
+        {
+            readonly List<FireworkPlan> plans = new();
+            readonly List<double> ends = new();
+            readonly List<(double ms, FireworkColors colors)> colors = new();
+            public int Count => plans.Count;
+            public FireworkPlan this[int i] => plans[i];
+
+            public Index(VsmTimeline timeline)
+            {
+                int star = DefaultColor, burst = DefaultColor;
+                double end = double.NegativeInfinity;
+                foreach (var e in timeline.Events)
+                {
+                    if (e.Proxy != -1) continue;
+                    if (IsColorEvent(e.Name))
+                    {
+                        ApplyColor(e, ref star, ref burst);
+                        colors.Add((e.StartMs, new FireworkColors(star, burst)));
+                    }
+                    else if (TryCreate(e, timeline, out var plan))
+                    {
+                        plans.Add(plan);
+                        end = Math.Max(end, plan.BurstMs + FragmentLifetimeMs);
+                        ends.Add(end);
+                    }
+                }
+            }
+
+            public int FirstCandidate(double ms)
+            {
+                int lo = 0, hi = ends.Count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) / 2;
+                    if (ends[mid] <= ms) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo;
+            }
+
+            public FireworkColors At(double ms)
+            {
+                int lo = 0, hi = colors.Count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) / 2;
+                    if (colors[mid].ms <= ms) lo = mid + 1;
+                    else hi = mid;
+                }
+                return lo == 0 ? new FireworkColors(DefaultColor, DefaultColor) : colors[lo - 1].colors;
+            }
         }
 
         /// <summary>

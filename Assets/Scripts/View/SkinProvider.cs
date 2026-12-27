@@ -802,7 +802,7 @@ namespace InfinityCreating.View
             if (LoadExternalArt)
                 proxyPostProcessNoise = InfoTexture("Play/sp_noise2_0");
             if (proxyPostProcessNoise == null)
-                proxyPostProcessNoise = CreateProxyNoiseFallback();
+                proxyPostProcessNoise = CreateDisplacementNoise();
             proxyPostProcessNoise.wrapMode = TextureWrapMode.Repeat;
             proxyPostProcessNoise.filterMode = FilterMode.Point;
             return proxyPostProcessNoise;
@@ -828,6 +828,58 @@ namespace InfinityCreating.View
             underwaterNoise.wrapMode = TextureWrapMode.Repeat;
             underwaterNoise.filterMode = FilterMode.Bilinear;
             return underwaterNoise;
+        }
+
+        // uhnoise reads a vertical slice through a slowly changing grayscale field.
+        // Independent RGB texels produce scanline tearing instead of coherent horizontal bands.
+        public static Texture2D CreateDisplacementNoise()
+        {
+            const int size = 512;
+            uint seed = 0x6D2B79F5;
+            var field = new float[size * size];
+            void Octave(int cells, float weight)
+            {
+                var lattice = new float[cells * cells];
+                for (int i = 0; i < lattice.Length; i++)
+                {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    lattice[i] = (seed & 65535) / 32767.5f - 1f;
+                }
+                var axis = new (int a,int b,float weight)[size];
+                for (int i = 0; i < size; i++)
+                {
+                    float f = i * cells / (float)size;
+                    axis[i] = ((int)f, ((int)f + 1) % cells, Mathf.SmoothStep(0,1,f-(int)f));
+                }
+                for (int y = 0; y < size; y++)
+                {
+                    var (row,next,v) = axis[y];
+                    for (int x = 0; x < size; x++)
+                    {
+                        var (a,b,u) = axis[x];
+                        float top = Mathf.LerpUnclamped(lattice[row*cells+a],lattice[row*cells+b],u);
+                        float bottom = Mathf.LerpUnclamped(lattice[next*cells+a],lattice[next*cells+b],u);
+                        field[y*size+x] += weight * Mathf.LerpUnclamped(top,bottom,v);
+                    }
+                }
+            }
+            Octave(15, 74);
+            Octave(30, 27);
+            Octave(60, 12);
+            Octave(120, 6);
+            var pixels = new Color32[field.Length];
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                byte n = (byte)Mathf.Clamp(Mathf.RoundToInt(126 + field[i]),0,255);
+                pixels[i] = new Color32(n,n,n,255);
+            }
+            var texture = new Texture2D(size,size,TextureFormat.RGBA32,false,true)
+                { name = "ICE Displacement Noise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
+            texture.SetPixels32(pixels);
+            texture.Apply(false,false);
+            return texture;
         }
 
         static Texture2D CreateProxyNoiseFallback(int size = 128)

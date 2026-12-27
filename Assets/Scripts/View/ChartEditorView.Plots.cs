@@ -15,6 +15,11 @@ namespace InfinityCreating.View
         VscChart sampledChart;
         string sampledSource;
         double sampledSpeed;
+        public int MixRevision => display.MixRevision;
+        public VsmTimeline PreviewTimeline(string source) => !display.Filtering ? LiveTimeline(source)
+            : VsmTimeline.FromSource(Gimmicks.Target,source.TrimStart('\uFEFF'),Document.Chart,
+                Document.InitialBpm,PlotSpeed,display.Audible);
+
         public VsmTimeline LiveTimeline(string source)
         {
             if (sampledChart != Document.Chart || !ReferenceEquals(sampledSource,source) || sampledSpeed != PlotSpeed)
@@ -118,6 +123,8 @@ namespace InfinityCreating.View
             sampled = plotTiming = null;
             sampledChart = null;
             sampledSource = null;
+            noteBitmap.Clear();
+            referenceBitmap.Clear();
             stripChart = null;
             stripIndex = null;
             Waveform = null;

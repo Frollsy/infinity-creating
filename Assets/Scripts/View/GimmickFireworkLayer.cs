@@ -15,6 +15,9 @@ namespace InfinityCreating.View
         const int Height = 180;
         const int PixelCount = Width * Height;
 
+        VsmTimeline indexedTimeline;
+        FireworkGimmick.Index index;
+
         sealed class DrawItem
         {
             public FireworkPlan Plan;
@@ -44,7 +47,9 @@ namespace InfinityCreating.View
         readonly Texture2D outputTexture;
         readonly Sprite outputSprite;
         readonly Texture2D starTexture;
-        readonly Texture2D[] fragmentTextures = new Texture2D[4];
+        // At 1:1 scale the coverage of each unrotated fragment is a translated sprite.
+        readonly (int x, int y, Color32 pixel)[][] stamps = new (int, int, Color32)[4][];
+        readonly Vector2Int[] fragmentSizes = new Vector2Int[4];
         readonly Color32[] starPixels;
         readonly Color32[][] fragmentPixels = new Color32[4][];
         readonly byte[] maskRed = new byte[PixelCount];
@@ -90,12 +95,22 @@ namespace InfinityCreating.View
 
             starTexture = skin != null ? skin.FireworkStar() : null;
             starPixels = starTexture != null ? starTexture.GetPixels32() : null;
-            for (int i = 0; i < fragmentTextures.Length; i++)
+            for (int i = 0; i < fragmentPixels.Length; i++)
             {
-                fragmentTextures[i] = skin != null ? skin.FireworkParticle(i) : null;
-                fragmentPixels[i] = fragmentTextures[i] != null
-                    ? fragmentTextures[i].GetPixels32()
-                    : null;
+                var texture = skin != null ? skin.FireworkParticle(i) : null;
+                if (texture == null) continue;
+                fragmentPixels[i] = texture.GetPixels32();
+                fragmentSizes[i] = new Vector2Int(texture.width, texture.height);
+                int side = (int)FireworkGimmick.FragmentArtSize;
+                if (texture.width != side || texture.height != side) continue;
+                var stamp = new List<(int, int, Color32)>();
+                for (int y = 0; y < side; y++)
+                for (int x = 0; x < side; x++)
+                {
+                    var pixel = fragmentPixels[i][(side - 1 - y) * side + x];
+                    if (pixel.a > 1) stamp.Add((x - side/2, y - side/2, pixel));
+                }
+                stamps[i] = stamp.ToArray();
             }
             root.gameObject.SetActive(false);
         }
@@ -182,13 +197,16 @@ namespace InfinityCreating.View
 
             visible.Clear();
             int itemCount = 0;
-            for (int i = 0; i < timeline.Events.Count; i++)
+            if (!ReferenceEquals(indexedTimeline, timeline))
             {
-                VsmEvent e = timeline.Events[i];
-                if (e.StartMs > timeMs) break;
-                if (!FireworkGimmick.TryCreate(e, timeline, out FireworkPlan plan)) continue;
-                if (timeMs < plan.LaunchMs ||
-                    timeMs >= plan.BurstMs + FireworkGimmick.FragmentLifetimeMs)
+                index = new FireworkGimmick.Index(timeline);
+                indexedTimeline = timeline;
+            }
+            for (int i = index.FirstCandidate(timeMs); i < index.Count && itemCount < 64; i++)
+            {
+                var plan = index[i];
+                if (plan.LaunchMs > timeMs) break;
+                if (timeMs >= plan.BurstMs + FireworkGimmick.FragmentLifetimeMs)
                     continue;
                 DrawItem item;
                 if (itemCount < itemPool.Count)
@@ -245,7 +263,7 @@ namespace InfinityCreating.View
                 visible.RemoveRange(64, visible.Count - 64);
             visible.Sort(CompareDrawOrder);
 
-            FireworkColors currentColors = FireworkGimmick.ColorsAt(timeline, timeMs);
+            FireworkColors currentColors = index.At(timeMs);
             groupByColor.Clear();
             int groupCount = 0;
             for (int i = 0; i < visible.Count; i++)
@@ -254,7 +272,7 @@ namespace InfinityCreating.View
                 int rgb = item.HasColor
                     ? (item.Burst ? item.BurstRgb : item.StarRgb)
                     : item.Burst
-                        ? FireworkGimmick.ColorsAt(timeline, item.Plan.BurstMs).BurstRgb
+                        ? index.At(item.Plan.BurstMs).BurstRgb
                         : currentColors.StarRgb;
                 if (!groupByColor.TryGetValue(rgb, out ColorGroup group))
                 {
@@ -275,6 +293,25 @@ namespace InfinityCreating.View
                 group.Items.Add(item);
             }
 
+            if (groupCount == 1)
+            {
+                // No inter-group alpha compositing needed for a single tint.
+                DrawGroup(groupPool[0], timeMs);
+                Color32 tint = SlashGimmick.Color(groupPool[0].Rgb, false);
+                OpaquePixelCount = 0;
+                for (int i = 0; i < PixelCount; i++)
+                {
+                    byte alpha = maskGreen[i];
+                    if (alpha == 0) { outputPixels[i] = default; continue; }
+                    int red = maskRed[i];
+                    outputPixels[i] = new Color32((byte)((tint.r * red + 127) / 255),
+                        (byte)((tint.g * red + 127) / 255), (byte)((tint.b * red + 127) / 255), alpha);
+                    OpaquePixelCount++;
+                }
+                Upload(groupCount);
+                return;
+            }
+
             Array.Clear(accumRed, 0, PixelCount);
             Array.Clear(accumGreen, 0, PixelCount);
             Array.Clear(accumBlue, 0, PixelCount);
@@ -283,10 +320,7 @@ namespace InfinityCreating.View
             for (int g = 0; g < groupCount; g++)
             {
                 ColorGroup group = groupPool[g];
-                Array.Clear(maskRed, 0, PixelCount);
-                Array.Clear(maskGreen, 0, PixelCount);
-                for (int i = 0; i < group.Items.Count; i++)
-                    DrawToMask(group.Items[i], timeMs);
+                DrawGroup(group,timeMs);
                 CompositeMask(group.Rgb);
             }
 
@@ -308,6 +342,19 @@ namespace InfinityCreating.View
                 OpaquePixelCount++;
             }
 
+            Upload(groupCount);
+        }
+
+        void DrawGroup(ColorGroup group, double timeMs)
+        {
+            Array.Clear(maskRed, 0, PixelCount);
+            Array.Clear(maskGreen, 0, PixelCount);
+            for (int i = 0; i < group.Items.Count; i++)
+                DrawToMask(group.Items[i], timeMs);
+        }
+
+        void Upload(int groupCount)
+        {
             outputTexture.SetPixels32(outputPixels);
             outputTexture.Apply(false, false);
             VisibleCount = visible.Count;
@@ -344,10 +391,26 @@ namespace InfinityCreating.View
                         out float x, out float y, out int frame, out float alpha) ||
                     alpha <= 1f / 255f)
                     continue;
-                Color32[] pixels = fragmentPixels[Mathf.Clamp(frame, 0, 3)];
-                Texture2D texture = fragmentTextures[Mathf.Clamp(frame, 0, 3)];
-                if (pixels == null || texture == null) continue;
-                Rasterize(pixels, texture.width, texture.height, x, y,
+                var pixels = fragmentPixels[frame];
+                if (pixels == null) continue;
+                var stamp = stamps[frame];
+                if (stamp != null)
+                {
+                    int cx = (int)Math.Floor(x), cy = (int)Math.Floor(y);
+                    // Near texel boundaries preserve the reference float rounding.
+                    if (x-cx > .00001f && x-cx < .99999f && y-cy > .00001f && y-cy < .99999f)
+                    {
+                        foreach (var p in stamp)
+                        {
+                            int px = cx + p.x, py = cy + p.y;
+                            if ((uint)px < Width && (uint)py < Height)
+                                BlendPixel(p.pixel, (Height - 1 - py) * Width + px, alpha);
+                        }
+                        continue;
+                    }
+                }
+                var size = fragmentSizes[frame];
+                Rasterize(pixels, size.x, size.y, x, y,
                     FireworkGimmick.FragmentArtSize, FireworkGimmick.FragmentArtSize,
                     0f, alpha);
             }
@@ -360,6 +423,30 @@ namespace InfinityCreating.View
             if (source == null || sourceWidth <= 0 || sourceHeight <= 0 ||
                 drawWidth <= 0f || drawHeight <= 0f || alphaScale <= 0f)
                 return;
+
+            if (angleDegrees == 0f)
+            {
+                // Fragments never rotate. Sample only the covered rectangle, one row at a time.
+                int x0 = Math.Max(0, (int)Math.Floor(centerX - drawWidth * .5f));
+                int x1 = Math.Min(Width, (int)Math.Ceiling(centerX + drawWidth * .5f));
+                if (x0 >= x1) return;
+                int y0 = Math.Max(0, (int)Math.Floor(centerY - drawHeight * .5f));
+                int y1 = Math.Min(Height, (int)Math.Ceiling(centerY + drawHeight * .5f));
+                for (int y = y0; y < y1; y++)
+                {
+                    float v = (y + .5f - centerY) / drawHeight + .5f;
+                    if (v < 0 || v >= 1) continue;
+                    int row = (sourceHeight - 1 - Math.Min(sourceHeight - 1, (int)(v * sourceHeight))) * sourceWidth;
+                    for (int x = x0; x < x1; x++)
+                    {
+                        float u = (x + .5f - centerX) / drawWidth + .5f;
+                        if (u < 0 || u >= 1) continue;
+                        BlendPixel(source[row + Math.Min(sourceWidth - 1, (int)(u * sourceWidth))],
+                            (Height - 1 - y) * Width + x, alphaScale);
+                    }
+                }
+                return;
+            }
 
             double radians = -angleDegrees * Math.PI / 180.0;
             float cos = (float)Math.Cos(radians);
@@ -386,21 +473,25 @@ namespace InfinityCreating.View
                     int rowDown = Mathf.Min(sourceHeight - 1,
                         Mathf.FloorToInt(v * sourceHeight));
                     Color32 colour = source[(sourceHeight - 1 - rowDown) * sourceWidth + sx];
-                    float sourceAlpha = colour.a / 255f * alphaScale;
-                    if (sourceAlpha <= 1f / 255f) continue;
-
-                    int index = (Height - 1 - py) * Width + px;
-                    float destinationRed = maskRed[index] / 255f;
-                    float destinationGreen = maskGreen[index] / 255f;
-                    float sourceRed = colour.r / 255f;
-                    maskRed[index] = Byte(
-                        (1f - destinationRed) * sourceRed
-                        + (1f - sourceRed) * destinationRed);
-                    maskGreen[index] = Byte(
-                        (1f - destinationGreen) * sourceAlpha
-                        + (1f - sourceAlpha) * destinationGreen);
+                    BlendPixel(colour, (Height - 1 - py) * Width + px, alphaScale);
                 }
             }
+        }
+
+        void BlendPixel(Color32 colour, int index, float alphaScale)
+        {
+            float sourceAlpha = colour.a / 255f * alphaScale;
+            if (sourceAlpha <= 1f / 255f) return;
+
+            float destinationRed = maskRed[index] / 255f;
+            float destinationGreen = maskGreen[index] / 255f;
+            float sourceRed = colour.r / 255f;
+            maskRed[index] = Byte(
+                (1f - destinationRed) * sourceRed
+                + (1f - sourceRed) * destinationRed);
+            maskGreen[index] = Byte(
+                (1f - destinationGreen) * sourceAlpha
+                + (1f - sourceAlpha) * destinationGreen);
         }
 
         void CompositeMask(int rgb)

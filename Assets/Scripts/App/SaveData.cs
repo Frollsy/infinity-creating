@@ -14,6 +14,7 @@ namespace InfinityCreating.App
         public float visualOffsetMs;
         public float gimmickOffsetMs;
         public int noteSpeed = 1;
+        public float editorNoteZoom = 1f;
         public int musicVolume = 100;
         /// <summary>Editor hit-sample gain; new in 1.4.2, missing in older saves = 100.</summary>
         public int hitSoundVolume = 100;
@@ -46,6 +47,7 @@ namespace InfinityCreating.App
             visualOffsetMs = (float)settings.VisualOffsetMs;
             gimmickOffsetMs = (float)settings.GimmickOffsetMs;
             noteSpeed = settings.NoteSpeed;
+            editorNoteZoom = settings.EditorNoteZoom;
             musicVolume = settings.MusicVolume;
             hitSoundVolume = settings.HitSoundVolume;
             editorPreviewOffsetMs = (float)settings.EditorPreviewOffsetMs;
@@ -74,6 +76,7 @@ namespace InfinityCreating.App
             settings.VisualOffsetMs = visualOffsetMs;
             settings.GimmickOffsetMs = gimmickOffsetMs;
             settings.NoteSpeed = noteSpeed;
+            settings.EditorNoteZoom = AppSettings.ClampEditorZoom(editorNoteZoom);
             settings.MusicVolume = musicVolume;
             settings.HitSoundVolume = hitSoundVolume;
             settings.EditorPreviewOffsetMs = editorPreviewOffsetMs;

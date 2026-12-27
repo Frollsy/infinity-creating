@@ -1174,6 +1174,7 @@ namespace InfinityCreating
 
         void OnApplicationQuit()
         {
+            SyncEditorTuning(flush: true);
             TryWriteEditorDraft();
             Debug.Log("[Infinity/Creating] application quitting");
         }
