@@ -423,6 +423,9 @@ namespace InfinityCreating.View
             return true;
         }
 
+        static readonly string[] GameSamples = { "关闭", "Note 1", "Note 2" };
+        static readonly string[] EditorSamples = { "默认", "Note 1", "Note 2" };
+
         void DrawAudio(SettingsResult result)
         {
             float y = 380;
@@ -434,8 +437,25 @@ namespace InfinityCreating.View
             result.Changed |= changed;
             result.Commit |= commit;
 
-            ui.Label("声音设置会立即应用到当前曲目的播放器。",
-                ui.At(530, 520, 1200, 36), 17f, ModernUi.TextDim);
+            int game = result.Settings.GameplayHitSound;
+            changed = ChoiceRow(1, ref y, "游玩打击音", "击中音符和长条起点时播放", ref game, GameSamples, out commit);
+            if (changed) result.Settings.GameplayHitSound = game;
+            result.Changed |= changed;
+            result.Commit |= commit;
+
+            int editor = result.Settings.EditorHitSample;
+            changed = ChoiceRow(2, ref y, "ICE 打击音", "编辑器试听使用的音色", ref editor, EditorSamples, out commit);
+            if (changed) result.Settings.EditorHitSample = editor;
+            result.Changed |= changed;
+            result.Commit |= commit;
+
+            volume = result.Settings.HitSoundVolume;
+            changed = commit = false;
+            SliderRowRaw(result, 3, ref y, "打击音音量", "游玩和 ICE 共用，独立于音乐音量", ref volume, 0, 100, 1,
+                number => Math.Round(number) + "%", ref changed, ref commit);
+            if (changed) result.Settings.HitSoundVolume = (int)volume;
+            result.Changed |= changed;
+            result.Commit |= commit;
         }
 
         string folderInput = string.Empty;
@@ -854,7 +874,7 @@ namespace InfinityCreating.View
 
             int rowCount = section == SettingsSection.Gameplay ? GameplayRowCount :
                            section == SettingsSection.KeyBindings ? 4 :
-                           section == SettingsSection.Display ? 4 : 1;
+                           section == SettingsSection.Display || section == SettingsSection.Audio ? 4 : 1;
             if (focusNavigation)
             {
                 if (ev.keyCode == KeyCode.UpArrow || ev.keyCode == KeyCode.DownArrow)
@@ -888,7 +908,7 @@ namespace InfinityCreating.View
             {
                 case SettingsSection.Gameplay: return "调整判定、视觉、流速与 HUD 显示内容。";
                 case SettingsSection.KeyBindings: return "支持字母、数字、小键盘及特殊键；bumper 由相邻键组合触发。";
-                case SettingsSection.Audio: return "调整曲目播放音量。";
+                case SettingsSection.Audio: return "切换打击音时会自动试听，游玩和 ICE 可分别选择。";
                 case SettingsSection.Library: return "曲库来源：程序旁 Charts、你添加的文件夹、以及自动检测到的 Steam 库。";
                 default: return "调整窗口显示与分辨率。";
             }

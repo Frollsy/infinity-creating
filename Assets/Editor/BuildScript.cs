@@ -36,6 +36,9 @@ namespace InfinityCreating.EditorTools
             RemoveObsoleteDirectory(Path.Combine(destination, "Legacy"));
             CopyDirectory(Path.Combine(source, "Play"), Path.Combine(destination, "Play"));
             CopyDirectory(Path.Combine(source, "Fonts"), Path.Combine(destination, "Fonts"));
+            foreach (string file in new[] { "Note 1.ogg", "Note 2.ogg" })
+                File.Copy(Path.Combine(Directory.GetCurrentDirectory(), "hitsound", file),
+                    Path.Combine(destination, "Play", file), true);
         }
 
         static void RemoveObsoleteDirectory(string directory)

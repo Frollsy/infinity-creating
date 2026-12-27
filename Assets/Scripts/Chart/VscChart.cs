@@ -20,6 +20,8 @@ namespace InfinityCreating
         public double End;     // type 2: hold end time (ms); else 0
         public double Bpm;     // type 3: new BPM; else 0
         public int GroupId;    // 0 = the main timeline, otherwise a timinggroup block
+        public int Note2Band; // 1..8 for n2v1 chips, zero for standard chart events
+        public float Note2Gain;
         public int SourceLine; // 1-based line in the source text
     }
 
@@ -179,7 +181,19 @@ namespace InfinityCreating
                     SourceLine = ln + 1,
                 };
 
-                if (type == 2)
+                if (type == 0 && extraRaw.StartsWith("n2v1:", StringComparison.Ordinal))
+                {
+                    string[] fields = extraRaw.Split(':');
+                    if (fields.Length == 3 && int.TryParse(fields[1], out int band)
+                        && band >= 0 && band < 8 && TryParseDouble(fields[2], out double gain)
+                        && Math.Abs(gain) <= 8 && ms >= 0 && ms < 86400000)
+                    {
+                        ev.Note2Band = band + 1;
+                        ev.Note2Gain = (float)gain;
+                    }
+                    else chart.Warnings.Add("line " + (ln + 1) + ": invalid n2v1 chip");
+                }
+                else if (type == 2)
                 {
                     if (extraRaw.Length > 0)
                     {

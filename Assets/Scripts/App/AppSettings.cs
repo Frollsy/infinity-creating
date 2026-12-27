@@ -51,8 +51,12 @@ namespace InfinityCreating.App
         /// <summary>Music volume as a percentage, matching the original's 0..100 audio setting.</summary>
         public int MusicVolume { get; set; } = 100;
 
+        // Zero keeps the old behaviour: silent gameplay and the default ICE sample.
+        public int GameplayHitSound { get; set; }
+        public int EditorHitSample { get; set; }
+
         /// <summary>
-        /// Chart editor hit-sample gain, in percent. Deliberately independent of
+        /// Shared hit-sample gain, in percent. Deliberately independent of
         /// <see cref="MusicVolume"/>: the click has to stay audible when the song is turned down for
         /// note placement.
         /// </summary>
@@ -134,6 +138,8 @@ namespace InfinityCreating.App
             if (GimmickOffsetMs > 300) GimmickOffsetMs = 300;
             if (MusicVolume < 0) MusicVolume = 0;
             if (MusicVolume > 100) MusicVolume = 100;
+            if (GameplayHitSound is < 0 or > 2) GameplayHitSound = 0;
+            if (EditorHitSample is < 0 or > 2) EditorHitSample = 0;
             if (HitSoundVolume < 0) HitSoundVolume = 0;
             if (HitSoundVolume > 100) HitSoundVolume = 100;
             EditorPreviewOffsetMs = double.IsFinite(EditorPreviewOffsetMs) && EditorPreviewOffsetMs >= 0
@@ -190,6 +196,8 @@ namespace InfinityCreating.App
                 NoteSpeed = NoteSpeed,
                 EditorNoteZoom = EditorNoteZoom,
                 MusicVolume = MusicVolume,
+                GameplayHitSound = GameplayHitSound,
+                EditorHitSample = EditorHitSample,
                 HitSoundVolume = HitSoundVolume,
                 EditorPreviewOffsetMs = EditorPreviewOffsetMs,
                 BackgroundParticleDensity = BackgroundParticleDensity,

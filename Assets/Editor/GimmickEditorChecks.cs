@@ -272,6 +272,28 @@ namespace InfinityCreating.EditorTools
             finally { UnityEngine.Object.DestroyImmediate(texture); }
         }
 
+        static void CheckHitSamples()
+        {
+            var settings = new App.AppSettings();
+            JsonUtility.FromJson<App.SaveData>("{\"musicVolume\":0}").WriteSettings(settings);
+            Check(settings.GameplayHitSound == 0 && settings.EditorHitSample == 0, "legacy hit samples");
+            settings.GameplayHitSound = 1;
+            settings.EditorHitSample = 2;
+            settings.HitSoundVolume = 68;
+            var save = new App.SaveData();
+            save.ReadSettings(settings.Clone());
+            var restored = new App.AppSettings();
+            JsonUtility.FromJson<App.SaveData>(JsonUtility.ToJson(save)).WriteSettings(restored);
+            restored.Clamp();
+            Check(restored.GameplayHitSound == 1 && restored.EditorHitSample == 2 &&
+                restored.HitSoundVolume == 68 && restored.MusicVolume == 0, "independent hit sample persistence");
+            restored.GameplayHitSound = -1;
+            restored.EditorHitSample = 99;
+            restored.Clamp();
+            Check(restored.GameplayHitSound == 0 && restored.EditorHitSample == 0, "invalid hit samples");
+            Debug.Log("Hit sample settings checks passed");
+        }
+
         static void CheckEditorNoteZoom()
         {
             var settings = new App.AppSettings();
@@ -417,6 +439,7 @@ namespace InfinityCreating.EditorTools
 
         public static void Run()
         {
+            CheckHitSamples();
             CheckAuthoringAndFireworks();
             CheckDenseChart();
             CheckEditorNoteZoom();

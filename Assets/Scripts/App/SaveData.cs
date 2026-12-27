@@ -18,6 +18,8 @@ namespace InfinityCreating.App
         public int musicVolume = 100;
         /// <summary>Editor hit-sample gain; new in 1.4.2, missing in older saves = 100.</summary>
         public int hitSoundVolume = 100;
+        public int gameplayHitSound;
+        public int editorHitSample;
         /// <summary>Editor preview latency in ms; -1 = not seeded yet (see AppSettings).</summary>
         public float editorPreviewOffsetMs = -1f;
         public int backgroundParticleDensity = 1;
@@ -50,6 +52,8 @@ namespace InfinityCreating.App
             editorNoteZoom = settings.EditorNoteZoom;
             musicVolume = settings.MusicVolume;
             hitSoundVolume = settings.HitSoundVolume;
+            gameplayHitSound = settings.GameplayHitSound;
+            editorHitSample = settings.EditorHitSample;
             editorPreviewOffsetMs = (float)settings.EditorPreviewOffsetMs;
             backgroundParticleDensity = settings.BackgroundParticleDensity;
             laneKeys = (string[])settings.LaneKeys.Clone();
@@ -79,6 +83,8 @@ namespace InfinityCreating.App
             settings.EditorNoteZoom = AppSettings.ClampEditorZoom(editorNoteZoom);
             settings.MusicVolume = musicVolume;
             settings.HitSoundVolume = hitSoundVolume;
+            settings.GameplayHitSound = gameplayHitSound;
+            settings.EditorHitSample = editorHitSample;
             settings.EditorPreviewOffsetMs = editorPreviewOffsetMs;
             settings.BackgroundParticleDensity = backgroundParticleDensity;
             settings.LaneKeys = laneKeys == null

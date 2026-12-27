@@ -206,7 +206,9 @@ namespace InfinityCreating
             audioClock = new App.AudioClock(() => AudioSettings.dspTime) { AudioDriven = false };
             track = new Audio.TrackPlayer(gameObject);
             editorHitSound = new Audio.EditorHitSound(gameObject);
-            StartCoroutine(editorHitSound.Load(Path.Combine(ContentRoot, "Play", "editor-hit.wav")));
+            string playFolder = Path.Combine(ContentRoot, "Play");
+            StartCoroutine(editorHitSound.Load(playFolder,
+                Application.isEditor ? Path.Combine(GameRoot, "hitsound") : playFolder));
             preview = new Audio.PreviewPlayer(this);
             calibrationClick = new Audio.CalibrationClick(gameObject);
 
@@ -303,6 +305,7 @@ namespace InfinityCreating
         void ApplySettings()
         {
             settings.Clamp();
+            editorHitSound.SelectEditorSample(settings.EditorHitSample);
             app.ApplyPlaySettings(settings);
             view.NoteSpeed = settings.NoteSpeed;
             track.SetVolume(settings.MusicVolume / 100f);
@@ -724,8 +727,19 @@ namespace InfinityCreating
             if (session == null) return;
 
             double t = app.VisualTimeMs;
-            foreach (var hit in session.JudgementsThisUpdate)
+            var hits = session.JudgementsThisUpdate;
+            // Chords and dense autoplay batches share one attack per update.
+            bool playSound = settings.GameplayHitSound != 0 && settings.HitSoundVolume > 0;
+            for (int i = 0; i < hits.Count; i++)
             {
+                var hit = hits[i];
+                if (playSound && hit.Judge != Play.Judge.Miss &&
+                    hit.Kind is Play.HitKind.Chip or Play.HitKind.Wide or Play.HitKind.HoldHead)
+                {
+                    editorHitSound.PlayImmediate(settings.GameplayHitSound, settings.HitSoundVolume);
+                    playSound = false;
+                }
+                if (session.Autoplay && i + 1 < hits.Count && hit.SameEffect(hits[i + 1])) continue;
                 feedback.Record(hit, app.LastJudgeAt, session.Autoplay ? 0 : session.LastUpdateMs - hit.NoteMs,
                     session.JudgeWindow(0));
                 EmitHitParticles(in hit, t);
@@ -1794,6 +1808,10 @@ namespace InfinityCreating
                 bool displayChanged = !Mathf.Approximately((float)next.ResolutionWidth, settings.ResolutionWidth) ||
                                       !Mathf.Approximately((float)next.ResolutionHeight, settings.ResolutionHeight) ||
                                       next.Fullscreen != settings.Fullscreen;
+                if (next.EditorHitSample != settings.EditorHitSample)
+                    editorHitSound.PlayImmediate(next.EditorHitSample, next.HitSoundVolume);
+                if (next.GameplayHitSound != 0 && next.GameplayHitSound != settings.GameplayHitSound)
+                    editorHitSound.PlayImmediate(next.GameplayHitSound, next.HitSoundVolume);
                 settings = next;
                 ApplySettings();
                 if (displayChanged) ApplyDisplaySettings();
