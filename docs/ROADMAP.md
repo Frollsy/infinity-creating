@@ -110,3 +110,55 @@
 3. **M3 选曲**（让它像个成品）
 4. **M4 保真度**（按兴趣挑：mods 或皮肤）
 5. **M5 打磨**
+
+## 剧情节点与视觉小说移植路线图
+
+评估基于本机的原版 GML 转储、Steam 安装数据和当前 i/c 源码。建议第一版交付一条完整的原创章节流程，用可读的本地剧情包串起流程图、对话、打歌、结算和存档。原版章节兼容单独立项，先验证资源和谱面依赖，再估章节数量与逐场转换的工期。
+
+### 原版运行链
+
+```mermaid
+flowchart LR
+    Input["node.vsd 与剧情元数据"] --> Map["节点图与当前焦点"]
+    Save["进度、标志、已解锁节点、电池"] --> Map
+    Map --> Gate["显示条件、前置节点与解锁确认"]
+    Gate --> VN["剧情脚本 → 协程与演出"]
+    Gate --> Song["歌曲节点 → 难度确认 → 游玩"]
+    Gate --> Room["专用房间与特殊玩法"]
+    VN --> Map
+    Song --> Result["结算与返回路由"]
+    Result --> Map
+```
+
+| 环节 | 从原版核实的行为 |
+| --- | --- |
+| 节点数据 | `load_event_nodes` 读取 20 列 TSV，按章节基点加 30 像素格距生成坐标，解析前置、方向覆盖、镜头偏移、提示和警告。节点编号是数组索引，达成普通或 Alpha 进度门槛时，后续行可以覆盖同 ID 的定义。当前本机主表有 283 行、276 个不同 ID，7 个 ID 各有两种定义，含小数进度门槛。 [节点表](D:/Steam/steamapps/common/vividstasis/node.vsd) · [GML 加载器](E:/vivid_code_all/CodeEntries/gml_GlobalScript_load_event_nodes.gml) |
+| 解锁与进入 | 流程图分别计算显示条件、前置解锁、剧情标志和费用。付费解锁会扣电池并落盘，进入剧情前可显示警告。已解锁、已读和可进入要分开建模。原版读档用 `truecost` 初始化，节点刷新另看运行时 `cost` 与前置条件。直接照一个布尔值做会改变进度。 [流程图初始化](E:/vivid_code_all/CodeEntries/gml_Object_o_eventline_Create_0.gml:43) · [节点刷新](E:/vivid_code_all/CodeEntries/gml_Object_o_eventnode_Other_10.gml) · [确认与扣费](E:/vivid_code_all/CodeEntries/gml_Object_o_eventline_Step_0.gml:219) |
+| 分流与返回 | 类型 0 是普通节点，2 走难度确认并指定通关后返回流程图，3/6 直接进房间。剧情类型通常交给 `load_scene`，类型 8 可能随进度转进专用玩法。退出、失败、通关、重试要分别验证，原版的歌曲启动接口本身就区分这些返回目标。 [歌曲节点确认](E:/vivid_code_all/CodeEntries/gml_Object_o_eventline_Other_11.gml) · [歌曲启动](E:/vivid_code_all/CodeEntries/gml_GlobalScript_start_song.gml) · [节点分流](E:/vivid_code_all/CodeEntries/gml_Object_o_eventline_Step_0.gml:221) |
+| 视觉小说 | `o_cutsceneConductor` 启动剧情脚本返回的协程。脚本同时包含即时命令、等待文本完成或确认、固定延时、条件分支和段落切换。文本框区分文字已显示与玩家已确认，立绘的移动、换表情和淡入淡出可以跨对白继续。章节结尾按脚本决定写入哪些标志、返回流程图还是另进一间房。 [演出控制器](E:/vivid_code_all/CodeEntries/gml_Object_o_cutsceneConductor_Create_0.gml) · [对白等待](E:/vivid_code_all/CodeEntries/gml_GlobalScript_Dialogue_Box_Handling.gml:48) · [立绘操作](E:/vivid_code_all/CodeEntries/gml_GlobalScript_Portrait_Handling.gml) · [段落结束分流](E:/vivid_code_all/CodeEntries/gml_GlobalScript_ss_c1_e1_3.gml:235) |
+
+原版还有一套 `obj_cutsceneHandler` 和 `ExecuteDialogueCommand` 驱动的短文本命令流，可作为文本框和背景指令的参考。正式章节采用的协程覆盖范围更大。安装目录里的 **Custom Episodes Mod** 样例额外提供了 `story.json` 的角色表、逐条命令和外部素材路径，可作为自定义章节格式的候选输入。要承诺整包兼容，需先对照真实剧集的命令和素材清单。 [短文本命令](E:/vivid_code_all/CodeEntries/gml_GlobalScript_ExecuteDialogueCommand.gml) · [外部剧集样例](<D:/Steam/steamapps/common/vividstasis/Custom Episodes/_example/story.json>)
+
+### i/c 接入与阶段验收
+
+- **流程状态**放在纯 C#。节点定义、解锁判定、演出指令解释和进度分别建模。节点以包 ID 加节点 ID 定位，场景用稳定的段落 ID，选曲用显式曲目 ID 和难度。节点返回时恢复流程图焦点。游戏页通过现有谱面入口和结算模型运行，给对局附带一个剧情来源与返回上下文，常规选曲、编辑器试玩和剧情对局各走自己的退出路径。 [当前应用状态机](../Assets/Scripts/App/AppController.cs) · [当前结算返回](../Assets/Scripts/Game.cs:1896)
+- **演出播放**用声明式指令和可测试的等待状态。起步支持对白、旁白、姓名框、背景、立绘显示／移动／换表情、BGM、SE、淡变、延时、跳段和结束。分别记录等待输入、等待毫秒和等待演出完成。素材由 i/c 的资源层按包解析。使用独立设计的 i/c 界面与原创或有使用权的素材。剧情内暂停冻结演出时间，快进按指令推进，交接到打歌时仍用现有 DSP 时钟。 [分层与资源约定](ARCHITECTURE.md:52) · [打歌时钟](../Assets/Scripts/App/AudioClock.cs)
+- **进度与校验**用版本化的本地剧情存档。确认解锁时一次性提交费用与状态，按脚本完成点写剧情进度，退出途中保留进度原值。加载时定位缺失的曲目、难度、段落、前置引用和素材。关键引用缺失时，节点应显示原因并允许返回。初版选用逐场校验的命令清单，保留原 GML 对照位置，便于核查时序和分支。
+
+| 阶段 | 交付与验收 | 单人估算 |
+| --- | --- | --- |
+| 0. 样例与格式 | 定一个原创测试章节，含普通节点、两段对白、一个歌曲节点和一个带标志的分支。记录事件顺序和素材占位。 | 0.5–1 人日 |
+| 1. 视觉小说播放器 | 名字框、逐字显示、第一次确认补全而下一次确认推进、等待、背景和立绘演出、音频、暂停和退出。测试中英文断行、暂停恢复、跳段无残留音效。 | 2–3 人日 |
+| 2. 流程图与进度 | 键鼠导航、节点详情、前置与标志、一次性费用、解锁和回看。验收分支、重复解锁、重启恢复焦点、旧存档默认值和缺少资源后的返回。 | 2–3 人日 |
+| 3. 打歌闭环 | 流程图调用现有 `.icc/.vsc`，难度确认后进入游玩，结算返回同一节点并按规则推进。测正常通关、失败、退出、重试、编辑器试玩以及加载失败。 | 1.5–3 人日 |
+
+**首版合计约 6–10 人日**，按现成 i/c 可读谱面和占位素材测算。演出解释器与节点规则适合用纯 C# 测试，另用一条完整的 Windows 游玩流程验收。首版通过后，再逐项增加全屏文本、高清 CG、演出跳过、内容警告、章节回放和自定义剧集格式兼容。
+
+### 原版章节兼容的风险和决策点
+
+| 项目 | 评估与验证 |
+| --- | --- |
+| 原版谱面 | 当前安装的主表有 56 条歌曲节点定义，涉及 55 个不同曲目键。以安装目录名比对，55 个键均存在对应 `.vsb`，相同目录名均未发现 `.vsc`。工作区、便携曲库和 Steam 自定义曲库按文件夹名及元数据 `chart_id` 粗查也未命中这些键。先用一首验证可用的本地文本谱映射，再单独评估 `.vsb` 读取和格式覆盖。 |
+| 同 ID 节点变体 | 以原表顺序保留候选行，用普通／Alpha 进度选定义。验收阈值前一刻、恰好达到以及存档重载。直接测试小数门槛。 |
+| GML 演出与特殊房间 | 先转一段含分支和跨段演出的典型片段，记录对白确认点、BGM 起停、关键画面和返回位置。专用房间、序章特例、Memory Bank 和混合玩法各自估算。整章工期要等曲目依赖和片段转换跑通后再给。 |
+| 音画、文本与素材 | 原版依赖混合帧数和毫秒计时、布局、字体、立绘、视频及富文本效果。关卡和演出内容采用原创或有使用权的资源。对照测试记录不同帧率下的等待、打字、淡变与音频交接，给旧剧集转换列出支持的指令范围。 |
