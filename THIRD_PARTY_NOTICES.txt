@@ -5,6 +5,10 @@ stray/vivify
   the supplied stray/vivify skin's hit.mp3 file. The original file contains WAV
   data and is used unchanged.
 
+Community hit sounds
+  hitsound/Note 1.ogg and hitsound/Note 2.ogg are community-made hit samples,
+  redistributed unchanged. Release builds copy them to Content/Play/.
+
 Vivid Stasis
   This project reads user-owned custom charts and optionally loads user-supplied,
   locally extracted artwork. No Vivid Stasis artwork is included in this release.

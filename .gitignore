@@ -108,7 +108,5 @@ desktop.ini
 # Public-release hygiene: original-game assets and extraction tooling never ship.
 # Content/ is required at runtime but is supplied by the user's own game copy.
 /Content/
-# Hit samples come from the game's own audio; keep them local like Content/.
-/hitsound/
 /refs/
 /tools/
