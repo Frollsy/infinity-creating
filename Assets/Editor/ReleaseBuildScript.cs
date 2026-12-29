@@ -43,13 +43,14 @@ namespace InfinityCreating.EditorTools
                     File.Delete(pdb);
                 File.Delete(Path.Combine(stage, "InfinityCreating_Data", "StreamingAssets", "oracle.tsv"));
 
+                string playContent = Path.Combine(stage, "Content", "Play");
+                Directory.CreateDirectory(playContent);
                 string hitSample = Path.Combine("Content", "Play", "editor-hit.wav");
                 if (File.Exists(hitSample))
-                {
-                    string playContent = Path.Combine(stage, "Content", "Play");
-                    Directory.CreateDirectory(playContent);
                     File.Copy(hitSample, Path.Combine(playContent, "editor-hit.wav"));
-                }
+                foreach (string hitSoundFile in new[] { "Note 1.ogg", "Note 2.ogg" })
+                    File.Copy(Path.Combine("hitsound", hitSoundFile),
+                        Path.Combine(playContent, hitSoundFile), true);
 
                 string charts = Path.Combine(stage, "Charts");
                 Directory.CreateDirectory(charts);
@@ -61,9 +62,13 @@ namespace InfinityCreating.EditorTools
                     "Use F5 or the in-game Refresh Library button after changing this folder.\n",
                     new UTF8Encoding(false));
                 File.Copy("RELEASE-README.md", Path.Combine(stage, "README.md"));
+                File.Copy("LICENSE", Path.Combine(stage, "LICENSE"));
+                File.Copy("NOTICE.md", Path.Combine(stage, "NOTICE.md"));
                 File.Copy("THIRD_PARTY_NOTICES.txt", Path.Combine(stage, "THIRD_PARTY_NOTICES.txt"));
                 string docs = Path.Combine(stage, "docs");
                 Directory.CreateDirectory(docs);
+                File.Copy("docs/GIMMICK-EDITOR.md", Path.Combine(docs, "GIMMICK-EDITOR.md"));
+                File.Copy("docs/RELEASE-" + Version + ".md", Path.Combine(docs, "RELEASE-" + Version + ".md"));
                 File.Copy("docs/VSC-TIMINGGROUP.md",
                     Path.Combine(docs, "VSC-TIMINGGROUP.md"));
                 File.Copy("docs/VSC-TIMINGGROUP-SPEC.md",
