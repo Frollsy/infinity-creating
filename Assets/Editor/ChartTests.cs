@@ -3076,8 +3076,8 @@ namespace InfinityCreating.EditorTools
             bool compositionOk = View.ProxyCompositeView.CompositionWidth == 1280
                 && View.ProxyCompositeView.CompositionHeight == 720;
             bool noiseOk = fallbackNoise != null
-                && fallbackNoise.width == 128
-                && fallbackNoise.height == 128
+                && fallbackNoise.width == 512
+                && fallbackNoise.height == 512
                 && fallbackNoise.wrapMode == TextureWrapMode.Repeat;
             bool ok = customOk && ramOk && neutralOk && shaderOk && compositionOk && noiseOk;
             sb.AppendLine($"PROXY POST kind={custom.Kind} barrel={custom.Barrel:F2} "
