@@ -33,6 +33,7 @@ namespace InfinityCreating.View
         // Note speed is a player option in the original (1..20); scrollspeed = speed/5 + 1,
         // so the default speed 1 gives 1.2 and 0.12 px/ms (144 px = 1200 ms of lookahead).
         public double NoteSpeed = 1;
+        public double VisualOffsetMs;
         public double YOffset;
         public double Driven;
         public double BeatsPerSecond;
@@ -455,6 +456,8 @@ namespace InfinityCreating.View
                     futureDistance = Math.Max(futureDistance, motion.FutureDistance(lane, groupId, cameraPadding));
                 }
             double scrollTimeMs = motion.ScrollTimeMs;
+            // The list is sorted by timestamp, not by timing-group velocity.
+            futureDistance += Math.Max(0, VisualOffsetMs);
 
             for (int i = firstVisibleNote; i < notes.Count; i++)
             {
@@ -471,6 +474,8 @@ namespace InfinityCreating.View
 
                 double distance = n.Ms - scrollTimeMs;
                 if (distance > futureDistance) break;
+                double lead = motion.CalibrationLeadMs(n.GroupId, VisualOffsetMs);
+                distance -= lead;
                 float y = YOf(distance, n.Lane, n.GroupId, motion);
                 // Position is not a lifetime signal. Negative velocity can legitimately park a
                 // future note below the field before it rises toward the judgement line.
@@ -506,13 +511,14 @@ namespace InfinityCreating.View
 
                     float headGm = (float)(NoteAlignmentOffset + motion.Y(distance, n.Lane, n.GroupId));
                     float tailGm = (float)(NoteAlignmentOffset + 6.0
-                        + motion.Y(n.End - scrollTimeMs, n.Lane, n.GroupId));
+                        + motion.Y(n.End - scrollTimeMs - lead, n.Lane, n.GroupId));
                     float tailAnchorY = 180f - tailGm;
                     bool hasBody = TryGetHoldBodyBounds(
                         headGm, tailGm, activeHold || headConsumed,
                         out float bodyTop, out float bodyBottom);
                     if (hasBody)
                     {
+                        ExtendLegacyBody(ref bodyTop, ref bodyBottom, green, activeHold || headConsumed);
                         hasBody = ClipHoldBodyToJudgeLine(
                             ref bodyTop, ref bodyBottom, judgeLineY);
                     }
@@ -651,7 +657,7 @@ namespace InfinityCreating.View
                 // The wide channel can scroll faster than the lanes, so the bar has its own horizon.
                 if (distance > Math.Max(futureDistance,
                         motion.FutureDistanceWide(Play.WideBumper.First(n.Covered), n.GroupId,
-                            n.Covered, cameraPadding)))
+                            n.Covered, cameraPadding) + Math.Max(0, VisualOffsetMs)))
                 {
                     // A later bar can belong to a slower group or mask.
                     if (CameraView != null) continue;
@@ -659,6 +665,7 @@ namespace InfinityCreating.View
                 }
                 if (!judged && distance < -VisualFadeMs) continue;
 
+                if (judged) distance -= motion.CalibrationLeadMs(n.GroupId, VisualOffsetMs);
                 int anchor = Play.WideBumper.First(n.Covered);
                 float y = (float)(180.0 - (NoteAlignmentOffset
                     + motion.YWide(distance, anchor, n.GroupId, n.Covered)));
@@ -769,6 +776,7 @@ namespace InfinityCreating.View
                     if (TryGetHoldBodyBounds(headGm, tailGm, false,
                             out float bodyTop, out float bodyBottom))
                     {
+                        ExtendLegacyBody(ref bodyTop, ref bodyBottom, green, false);
                         float h = bodyTop - bodyBottom;
                         float mid = (bodyTop + bodyBottom) * 0.5f;
                         RotateAnchor(motion, n.Lane, n.GroupId, x, mid,
@@ -942,6 +950,7 @@ namespace InfinityCreating.View
             extendedGreen = greenLaneOverlay;
             SetHeight(laneOverlayRenderer);
             SetHeight(greenLaneOverlay);
+            SetHeight(legacyUpper);
             foreach (var line in laneFallbackRenderers)
             {
                 var t = line.transform;
@@ -962,6 +971,7 @@ namespace InfinityCreating.View
             float backgroundAlpha = Mathf.Clamp01((float)motion.BackgroundAlpha);
             float holdOverlayAlpha = Mathf.Clamp01((float)motion.HoldOverlayAlpha);
 
+            if (legacyUpper != null) legacyUpper.color = new Color(1,1,1,backgroundAlpha);
             if (laneOverlayRenderer != null)
                 laneOverlayRenderer.color = new Color(1f, 1f, 1f, backgroundAlpha);
             for (int i = 0; i < laneFallbackRenderers.Count; i++)
@@ -1075,7 +1085,28 @@ namespace InfinityCreating.View
         /// <summary>Drops script-side skin state on chart load.</summary>
         public void ResetScriptSkin() => noteSkins.ResetScriptTriggers();
         public void SetSkinFrame(VsmTimeline timeline, double timeMs, bool enabled)
-            => noteSkins.Sample(timeline, timeMs, enabled);
+        {
+            noteSkins.Sample(timeline, timeMs, enabled);
+            if (HitBoxes != null) HitBoxes.LegacyUi = LegacyUi;
+            if (laneOverlayRenderer == null || holdOverlayRenderer == null) return;
+            if (LegacyUi && legacyUpper == null)
+            {
+                legacyUpper = NewChild("Legacy frame").AddComponent<SpriteRenderer>();
+                legacyUpper.sprite = skin.GimmickNoteSprite("sp_lg_frame_upper_0");
+                legacyUpper.sortingOrder = RenderPriority.Track + 1;
+                legacyUpper.transform.localPosition = new Vector3(160,90,0);
+            }
+            if (legacyUpper != null) legacyUpper.enabled = LegacyUi;
+            laneOverlayRenderer.sprite = LegacyUi
+                ? skin.GimmickNoteSprite("sp_laneOverlay_old_0") ?? laneOverlaySprite : laneOverlaySprite;
+            holdOverlayRenderer.sprite = LegacyUi
+                ? skin.GimmickNoteSprite("sp_lg_asset_receptors_0") ?? holdOverlaySprite : holdOverlaySprite;
+            holdOverlayRenderer.transform.localPosition = holdOverlayRenderer.sprite == holdOverlaySprite
+                ? new Vector3(160.5f, holdOverlaySprite.rect.height * .5f, 0) : new Vector3(160,90,0);
+        }
+
+        SpriteRenderer legacyUpper;
+        public bool LegacyUi => noteSkins.LegacyUi;
 
         public void DisposeSkins()
         {
@@ -1087,11 +1118,21 @@ namespace InfinityCreating.View
             }
         }
 
+        void ExtendLegacyBody(ref float top, ref float bottom, float green, bool held)
+        {
+            if (noteSkins.Skin != 4) return;
+            top += 6 * (1 - green);
+            if (!held) bottom -= 7 * (1 - green);
+        }
+
         void DrawSkinned(SkinPart part, int frame, Sprite normal, float green, float x, float y,
             float scaleX, float scaleY, int order, Color tint, float rotation = 0f)
         {
+            // Legacy bodies extend behind both caps. The sub-pixel depth offset can
+            // round away in camera space, so keep opaque bodies in a lower draw order.
+            if (noteSkins.Skin == 4 && part == SkinPart.Body) order--;
             var source = noteSkins.Select(skin, noteSkins.Skin, part, frame, normal);
-            var target = green > 0f ? noteSkins.Select(skin, 4, part, frame, null) : null;
+            var target = green > 0f ? noteSkins.Select(skin, NoteSkinView.Allison, part, frame, null) : null;
             if (target == null)
             {
                 DrawArt(source, x, y, scaleX, scaleY, order, tint, rotation);
@@ -1114,13 +1155,13 @@ namespace InfinityCreating.View
                 skinBlendMaterial = new Material(shader);
             }
 
-            // The original bakes Allison over frame 0 of the normal skin in its own bounds.
-            float width = normal.rect.width;
-            float height = normal.rect.height;
+            // Blend from the selected base, even when the overlay alpha stays constant.
+            float width = source.rect.width;
+            float height = source.rect.height;
             var renderer = DrawArt(whiteSprite, x, y, width * scaleX, height * scaleY, order, tint, rotation);
             if (renderer == null) return;
             renderer.sharedMaterial = skinBlendMaterial;
-            skinProperties.SetTexture("_SourceSkin", normal.texture);
+            skinProperties.SetTexture("_SourceSkin", source.texture);
             skinProperties.SetTexture("_TargetSkin", target.texture);
             skinProperties.SetVector("_TargetScale", new Vector4(width / target.rect.width, height / target.rect.height));
             skinProperties.SetFloat("_SkinMix", green);

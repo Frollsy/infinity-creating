@@ -18,6 +18,7 @@ namespace InfinityCreating
         Audio.EditorHitSound editorHitSound;
         double editorStartMs;
         string lastDraftText, lastVsmDraft;
+        CanvasFiles lastCanvasDraft;
         Exception draftFailure;
         float draftAfter;
         bool editorTuningDirty;
@@ -61,6 +62,7 @@ namespace InfinityCreating
                 chartEditor.OpenGimmicks(new GimmickDocument(doc.Path, EditorStorage));
             }
             catch (Exception error) { chartEditor.Report("VSM 无法编辑：" + error.Message); }
+            lastCanvasDraft = chartEditor.Gimmicks?.Assets;
             lastVsmDraft = chartEditor.Gimmicks?.Text;
             chartEditor.ApplyEditorTuning(settings.HitSoundVolume, ResolveEditorPreviewOffset(), settings.EditorNoteZoom);
             lastDraftText = doc.Text;
@@ -220,7 +222,7 @@ namespace InfinityCreating
                 else QueueEditorHits(AudioSettings.dspTime);
             }
             var doc = chartEditor.Document;
-            if (doc == null || doc.Text == lastDraftText && chartEditor.Gimmicks?.Text == lastVsmDraft || Time.unscaledTime < draftAfter) return;
+            if (doc == null || doc.Text == lastDraftText && chartEditor.Gimmicks?.Text == lastVsmDraft && chartEditor.Gimmicks?.Assets==lastCanvasDraft || Time.unscaledTime < draftAfter) return;
             draftAfter = Time.unscaledTime + 1f;
             TryWriteEditorDraft();
         }
@@ -229,12 +231,13 @@ namespace InfinityCreating
         {
             var doc = chartEditor.Document;
             var gmk = chartEditor.Gimmicks;
-            if (doc == null || doc.Text == lastDraftText && gmk?.Text == lastVsmDraft && draftFailure == null) return true;
+            if (doc == null || doc.Text == lastDraftText && gmk?.Text == lastVsmDraft && gmk?.Assets==lastCanvasDraft && draftFailure == null) return true;
             try
             {
-                if (gmk != null && lastVsmDraft != gmk.Text)
+                if (gmk != null && (lastVsmDraft != gmk.Text || gmk.Assets!=lastCanvasDraft))
                 {
                     gmk.WriteDraft();
+                    lastCanvasDraft=gmk.Assets;
                     lastVsmDraft = gmk.Text;
                 }
                 if (doc.Text != lastDraftText) doc.WriteDraft();
@@ -273,8 +276,9 @@ namespace InfinityCreating
                 doc.Save();
                 if (saveVsm)
                 {
+                    if (gmk.VsmDirty) saved += " " + Path.GetFileName(gmk.Target);
+                    if (gmk.Assets.Dirty) saved += " 画布对象";
                     gmk.Save();
-                    saved += " " + Path.GetFileName(gmk.Target);
                 }
                 lastDraftText = doc.Text;
                 ChartStatsService.ClearCache();

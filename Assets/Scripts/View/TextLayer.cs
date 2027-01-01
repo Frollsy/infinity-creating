@@ -21,12 +21,42 @@ namespace InfinityCreating.View
             public double LayoutLineSeparation;
             public TextHorizontalAlignment LayoutHorizontal;
             public TextVerticalAlignment LayoutVertical;
+            public Rect LocalBounds;
             public bool HasLayout;
             public bool SeenThisFrame;
             public TextMesh FallbackText;
             public Renderer FallbackRenderer;
             public readonly List<SpriteRenderer> Glyphs = new List<SpriteRenderer>();
             public int ActiveGlyphs;
+        }
+
+        internal int CanvasCount { get; private set; }
+        internal TextRenderSnapshot CanvasText(int i, out Rect bounds)
+        {
+            var sample = snapshotBuffer[i];
+            bounds = views[sample.Id].LocalBounds;
+            return sample;
+        }
+
+        internal void DrawCanvasText(int index,ModernUi ui,Vector2 anchor)
+        {
+            var s=snapshotBuffer[index];
+            var view=views[s.Id];
+            if (!view.Root.activeSelf) return;
+            for (int i=0;i<view.ActiveGlyphs;i++)
+            {
+                var g=view.Glyphs[i];
+                var p=g.transform.localPosition;
+                Rect r=g.sprite.rect;
+                ChartEditorView.DrawCanvasSprite(g.sprite,new Rect(anchor.x+p.x,anchor.y-p.y,r.width,r.height),g.color);
+            }
+            if (view.FallbackText!=null)
+            {
+                var dest=view.LocalBounds;
+                dest.position+=anchor;
+                ui.Label(view.FallbackText.text,dest,12/ui.Scale,view.FallbackText.color,
+                    false,Anchor(s.HorizontalAlignment,s.VerticalAlignment));
+            }
         }
 
         readonly Transform container;
@@ -72,6 +102,7 @@ namespace InfinityCreating.View
         public void Render(VsmTimeline timeline, double timeMs,
             Play.ModValueStore store = null)
         {
+            CanvasCount = 0;
             if (timeline == null || catalog.Tracks.Count == 0)
             {
                 HideViews();
@@ -97,6 +128,7 @@ namespace InfinityCreating.View
                 }
                 view.SeenThisFrame = true;
                 UpdateView(view, snapshot);
+                CanvasCount++;
             }
 
             foreach (var pair in views)
@@ -157,6 +189,7 @@ namespace InfinityCreating.View
 
         void Rebuild(TrackView view, in TextRenderSnapshot snapshot)
         {
+            view.LocalBounds = default;
             if (UsesBitmapFont)
             {
                 DestroyFallback(view);
@@ -189,6 +222,8 @@ namespace InfinityCreating.View
                 string line = lines[lineIndex];
                 float width = MeasureBitmap(line);
                 float penX = HorizontalLeft(snapshot.HorizontalAlignment, width);
+                if (width > view.LocalBounds.width)
+                    view.LocalBounds = new Rect(penX,top,width,totalHeight);
                 float topY = top + lineIndex * pitch;
                 for (int i = 0; i < line.Length; i++)
                 {
@@ -266,6 +301,9 @@ namespace InfinityCreating.View
             float correction = desiredHeight / naturalHeight;
             text.characterSize = Mathf.Max(0.0001f, text.characterSize * correction);
 
+            float width = renderer.localBounds.size.x;
+            view.LocalBounds = new Rect(HorizontalLeft(snapshot.HorizontalAlignment,width),
+                VerticalTop(snapshot.VerticalAlignment,desiredHeight),width,desiredHeight);
             view.FallbackText = text;
             view.FallbackRenderer = renderer;
         }

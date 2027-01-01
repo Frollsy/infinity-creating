@@ -128,7 +128,8 @@ namespace InfinityCreating.View
         public Sprite GimmickNoteSprite(string name)
         {
             if (!LoadExternalArt) return null;
-            string path = "Play/NoteSkins/" + name;
+            string path = (name.StartsWith("sp_lg_", StringComparison.Ordinal) || name == "sp_laneOverlay_old_0"
+                ? "Play/Legacy200/" : "Play/NoteSkins/") + name;
             if (spriteCache.TryGetValue(path, out var cached)) return cached;
             var texture = LoadTexture(path);
             var sprite = texture == null ? null : Sprite.Create(texture,
@@ -255,11 +256,12 @@ namespace InfinityCreating.View
         /// <c>o_pressindicator</c>'s beam: 22x144, bottom-centre origin so the lane press tween
         /// scales it upward out of the judgement line. Lanes 0-1 use frame 0, lanes 2-3 frame 1.
         /// </summary>
-        public Sprite PressIndicator(int frame, bool allison = false)
+        public Sprite PressIndicator(int frame, bool allison = false, bool legacy = false)
         {
             if (!LoadExternalArt) return null;
             string path = allison
                 ? "Play/sp_pressindicator_allison_" + Mathf.Clamp(frame, 0, 1)
+                : legacy ? "Play/Legacy200/sp_lg_press_" + Mathf.Clamp(frame, 0, 1)
                 : "Play/sp_pressindicator_" + Mathf.Clamp(frame, 0, 1);
             if (bottomAnchoredCache.TryGetValue(path, out var cached)) return cached;
             var texture = LoadTexture(path);
@@ -1273,6 +1275,7 @@ namespace InfinityCreating.View
         /// The 2024 gameplay HUD frame: one 320x180 overlay that carries the PAUSE box, the score
         /// windows and the corner brackets (cc_Draw_0 draws it at 0,0).
         /// </summary>
+        public Texture2D LegacyArt(string name) => InfoTexture("Play/Legacy200/sp_" + name);
         public Texture2D LegacyJudgement(int frame) => InfoTexture("Play/sp_judgements_" + frame);
         public Texture2D HudOverlay() => InfoTexture("Play/sp_hud_overlay");
 

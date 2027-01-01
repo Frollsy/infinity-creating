@@ -44,7 +44,9 @@ namespace InfinityCreating.View
         public void OpenGimmicks(GimmickDocument document)
         {
             Gimmicks = document;
-            if (document.Dirty) Report("已恢复 VSM 草稿 · 试打将使用当前修改");
+            RestoreCues();
+            if (document.Assets.RecoveryWarning!=null) Report(document.Assets.RecoveryWarning);
+            else if (document.Dirty) Report("已恢复演出草稿 · 试打将使用当前修改");
         }
 
         public SongEntry Song { get; private set; }

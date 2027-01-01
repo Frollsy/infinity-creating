@@ -270,6 +270,128 @@ namespace InfinityCreating.EditorTools
             return timelineOk && retained && reset;
         }
 
+        public static void RunCg3Checks()
+        {
+            RunCg2Checks();
+            var sample = new View.NoteSkinView();
+            var timeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n" +
+                "1,4,linear,0,1,uimode,-1\n2,0,linear,_,4,changeskin,-1\n" +
+                "3,0,linear,0,_,uimode,-1\n4,0,linear,_,0,changeskin,-1\n",new VscChart(),120);
+            void Check(double ms, bool enabled, bool ui, int skin)
+            {
+                sample.Sample(timeline,ms,enabled);
+                if (sample.LegacyUi != ui || sample.Skin != skin)
+                    throw new InvalidOperationException($"CG3 {ms} UI={sample.LegacyUi} skin={sample.Skin}");
+            }
+            Check(499,true,false,0);
+            Check(500,true,true,0);
+            Check(1000,false,true,0);
+            Check(1000,true,true,4);
+            Check(1500,true,false,4);
+            Check(2000,true,false,0);
+            Check(1000,true,true,4);
+            Check(0,true,false,0);
+            Debug.Log("CG3 checks passed");
+        }
+
+        public static void RunCg2Checks()
+        {
+            RunCg1Checks();
+            var shader = Shader.Find("Hidden/InfinityCreating/Crt");
+            if (!shader || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
+                throw new InvalidOperationException("CRT shader");
+            var view = new View.ProxyCompositeView();
+            var timeline = VsmTimeline.Parse("!obj:obj_custom_gimmick\n0,2,linear,0,2,fx_crt,-1\n",new VscChart(),120);
+            try
+            {
+                view.BeginFrame(timeline,499,true,true);
+                if (view.CrtEnabled) throw new InvalidOperationException("CRT early");
+                view.BeginFrame(timeline,500,true,true,false,true);
+                if (!view.CrtEnabled) throw new InvalidOperationException("CRT threshold");
+                view.BeginFrame(timeline,501,true,true,false,true,false);
+                if (view.CrtEnabled) throw new InvalidOperationException("CRT non-base gate");
+                view.PostProcessEnabled = false;
+                view.BeginFrame(timeline,501,true,true);
+                if (view.CrtEnabled) throw new InvalidOperationException("CRT preview gate");
+            }
+            finally { view.Dispose(); }
+            Debug.Log("CG2 checks passed");
+        }
+
+        public static void RunCg1Checks()
+        {
+            void Require(bool ok,string item)
+            {
+                if (!ok) throw new InvalidOperationException("CG1 "+item);
+            }
+            Play.ProxyPostProcessSettings Sample(string body,double ms=0) =>
+                Play.ProxyPostProcessSettings.Sample(VsmTimeline.Parse("!obj:obj_custom_gimmick\n"+body,new VscChart(),120),ms);
+            Require(Math.Abs(Sample("0,2,linear,0,1,fx_inv,-1\n",500).Invert-.5f)<1e-5,"invert tween");
+            Require(Sample("0,0,linear,2,2,fx_inv,-1\n").Invert==2,"unclamped invert");
+            Require(Sample("0,0,linear,1,1,fx_invert,-1\n").Invert==0,"legacy isolation");
+            foreach (var wave in new[]{"sin","cos","tan"})
+            {
+                string row="0,0,linear,1,1,"+wave+"a,-1\n";
+                Require(Sample(row).HasMainEffect && !Sample(row+"0,0,linear,0,0,"+wave+"p,-1\n").HasMainEffect,wave);
+            }
+            var report=new StringBuilder();
+            CheckProxyPostProcess(report);
+            Debug.Log(report.ToString());
+            Require(report.ToString().Contains("proxy post-process checks failed=0"),"postprocess regression");
+            RunScreenInvertChecks();
+            var shader=Shader.Find("InfinityCreating/ProxyPostProcess");
+            Require(shader!=null && shader.isSupported && !UnityEditor.ShaderUtil.ShaderHasError(shader),"shader");
+            var mat=new Material(shader);
+            var src=new Texture2D(64,64,TextureFormat.RGBA32,false,true) { filterMode=FilterMode.Point };
+            var dst=RenderTexture.GetTemporary(64,64,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+            var read=new Texture2D(64,64,TextureFormat.RGBA32,false,true);
+            var old=RenderTexture.active;
+            try
+            {
+                for (int y=0;y<64;y++) for (int x=0;x<64;x++)
+                    src.SetPixel(x,y,new Color(x/63f,y/63f,.25f));
+                src.Apply();
+                Color Pixel()
+                {
+                    Graphics.Blit(src,dst,mat);
+                    RenderTexture.active=dst;
+                    read.ReadPixels(new Rect(0,0,64,64),0,0);
+                    return read.GetPixel(8,8);
+                }
+                var origin=Pixel();
+                mat.SetFloat("_FxInv",.5f);
+                var mid=Pixel();
+                Require(Mathf.Abs(mid.r-.5f)+Mathf.Abs(mid.g-.5f)+Mathf.Abs(mid.b-.5f)<.02f,"half invert");
+                mat.SetFloat("_FxInv",1);
+                var inv=Pixel();
+                Require(Mathf.Abs(inv.r+origin.r-1)<.01f && Mathf.Abs(inv.g+origin.g-1)<.01f,"full invert");
+                mat.SetFloat("_FxInv",0);
+                mat.SetVector("_Move",new Vector4(-1.25f,-1.25f,0,0));
+                var neg=Pixel();
+                mat.SetVector("_Move",new Vector4(.75f,.75f,0,0));
+                var pos=Pixel();
+                Require(neg.r>.8f && neg.g>.8f && (neg-pos).maxColorComponent<.01f &&
+                    (pos-neg).maxColorComponent<.01f,"signed wrap");
+                mat.SetVector("_Move",Vector4.zero);
+                foreach (var wave in new[]{"_Sin","_Cos","_Tan"})
+                {
+                    mat.SetVector(wave,new Vector4(1,1,.18f,0));
+                    var moved=Pixel();
+                    Require(Mathf.Abs(moved.r-origin.r)+Mathf.Abs(moved.g-origin.g)>.01f,wave+" displacement");
+                    mat.SetVector(wave,Vector4.zero);
+                }
+                Debug.Log("CG1 GPU inversion, signed wrap and wave displacement passed");
+            }
+            finally
+            {
+                RenderTexture.active=old;
+                RenderTexture.ReleaseTemporary(dst);
+                UnityEngine.Object.DestroyImmediate(mat);
+                UnityEngine.Object.DestroyImmediate(src);
+                UnityEngine.Object.DestroyImmediate(read);
+            }
+        }
+
         public static void RunProxyPostProcessDiagnostics()
         {
             var shader = Shader.Find("InfinityCreating/ProxyPostProcess");
@@ -6875,6 +6997,25 @@ namespace InfinityCreating.EditorTools
                 Directory.CreateDirectory(Path.GetDirectoryName(path) ?? dir);
                 File.WriteAllText(path, string.Empty);
             }
+        }
+
+        public static void RunVelocityChecks()
+        {
+            foreach (double offset in new[] { -19.0, 0.0, 19.0 })
+            foreach (double velocity in new[] { -10.0, 0, .5, 1, 2, 10, 100 })
+            {
+                var motion = Play.NoteMotionSampler.Legacy(1000-offset,9,0,0,3,0);
+                motion.Velocity = velocity;
+                double d = offset - motion.CalibrationLeadMs(0,offset);
+                double expected = 144 - offset*.1*motion.ScrollSpeed*Math.Clamp(velocity,-1.0,1.0);
+                if (Math.Abs(motion.Y(d,0)-expected)>1e-6 ||
+                    Math.Abs(motion.YWide(d,0,0,3)-expected)>1e-6 || motion.Y(0,0)!=144)
+                    throw new InvalidOperationException("velocity calibration "+velocity);
+                motion.FreezeTimeMs=123;
+                if (motion.CalibrationLeadMs(0,offset)!=0) throw new InvalidOperationException("freeze");
+            }
+            RunJudgementChecks();
+            Debug.Log("Velocity calibration and judgement checks passed");
         }
 
         public static void RunJudgementChecks()

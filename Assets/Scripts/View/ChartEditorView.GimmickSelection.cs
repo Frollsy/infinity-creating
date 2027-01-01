@@ -83,7 +83,9 @@ namespace InfinityCreating.View
             float x = panel.x+10, y = panel.y+6, w = panel.width-20;
             Label($"批量编辑  ·  {picked.Count} 个片段",x,y,w-78,28,16,ModernUi.Cyan);
             if (Tool(x+w-72,y,72,"取消选择")) { SelectClip(null); return; }
-            Label("留空保留原值，偏移按拍数整体平移",x,y+30,w,26,14,ModernUi.TextDim);
+            Label("留空保留原值，偏移按拍",x,y+30,w-128,26,14,ModernUi.TextDim);
+            if (Tool(x+w-124,y+29,58,"颜色")) OpenAdvanced(Advanced.Color);
+            if (Tool(x+w-62,y+29,62,"运算")) OpenAdvanced(Advanced.Math);
             var style = CompactField();
             void FieldAt(int i, string label, int column, int row)
             {

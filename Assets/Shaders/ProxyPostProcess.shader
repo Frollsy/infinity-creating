@@ -65,6 +65,7 @@ Shader "InfinityCreating/ProxyPostProcess"
             float _RedIntensity;
             float4 _RedTint;
             float2 _Move;
+            float _FxInv;
             float3 _Sin;
             float3 _Cos;
             float3 _Tan;
@@ -316,13 +317,13 @@ Shader "InfinityCreating/ProxyPostProcess"
                 screenUv = radius4 <= maximum4 ? spiral4 : point4 + origin4;
                 screenUv += CustomDeform(screenUv);
 
-                if (abs(_Sin.y) > 0.00001)
+                if (_Sin.y != 0.0)
                     screenUv.x += _Sin.x
                         * sin(8.0 * (1.0 - screenUv.y) / _Sin.y + _Sin.z * PI * 2.0) * 0.06;
-                if (abs(_Cos.y) > 0.00001)
+                if (_Cos.y != 0.0)
                     screenUv.y += _Cos.x
                         * cos(8.0 * screenUv.x / _Cos.y + _Cos.z * PI * 2.0) * 0.06;
-                if (abs(_Tan.y) > 0.00001)
+                if (_Tan.y != 0.0)
                     screenUv.x += _Tan.x
                         * tan(8.0 * (1.0 - screenUv.y) / _Tan.y + _Tan.z * PI * 2.0) * 0.06;
 
@@ -330,7 +331,6 @@ Shader "InfinityCreating/ProxyPostProcess"
                     + RandomValue(float2(screenUv.y, _ShaderTime)) * _HorizontalDistortion;
                 screenUv.y += -_VerticalDistortion * 0.5
                     + RandomValue(float2(screenUv.x, _ShaderTime)) * _VerticalDistortion;
-                screenUv += _Move;
 
                 screenUv -= 0.5;
                 screenUv *= 1.0 - _FishEye * 0.5;
@@ -338,6 +338,7 @@ Shader "InfinityCreating/ProxyPostProcess"
                 screenUv *= 1.0 + radius * _FishEye;
                 screenUv += 0.5;
                 screenUv = clamp(screenUv, 1.0 / Resolution, (Resolution - 1.0) / Resolution);
+                screenUv = frac(screenUv + _Move);
 
                 float3 color = 0.0;
                 [unroll]
@@ -366,6 +367,7 @@ Shader "InfinityCreating/ProxyPostProcess"
                 float4 sum = BloomPass(originalUv);
                 float4 aberration = Aberration(screenUv);
                 float4 output = sum * _Bloom * 0.7 + float4(color, 1.0) + aberration;
+                output.rgb = lerp(output.rgb, 1.0 - output.rgb, _FxInv);
                 return output;
             }
 

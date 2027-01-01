@@ -5,8 +5,10 @@ namespace InfinityCreating.App
     public sealed class EditorPreviewSources
     {
         public readonly string VsmPath, Vsm;
+        public readonly CanvasFiles Assets;
         public EditorPreviewSources(GimmickDocument document)
         {
+            Assets=document.Assets;
             VsmPath = document.Target;
             Vsm = document.Text.TrimStart('\uFEFF');
         }

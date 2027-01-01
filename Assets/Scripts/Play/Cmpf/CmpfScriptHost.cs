@@ -28,7 +28,7 @@ namespace InfinityCreating.Play.Cmpf
         static readonly HashSet<string> CallbackGimmicks =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                "recolor", "jumpto_beat", "jumpto_s", "playspeed", "changeskin",
+                "recolor", "jumpto_beat", "jumpto_s", "playspeed", "changeskin", "uimode",
                 "df_sideline2", "angelstar_checker_set",
                 "unraveling_sidething", "astellion_sidething", "apocalypse_sidething",
                 "slash_anycol", "slash_anycol_new", "lr_slash", "plaudite_pburst",

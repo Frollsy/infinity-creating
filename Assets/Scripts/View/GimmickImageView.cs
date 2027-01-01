@@ -18,6 +18,14 @@ namespace InfinityCreating.View
         readonly List<UnityEngine.Object> ownedObjects = new List<UnityEngine.Object>();
         ImageMotionSnapshot[] motionBuffer = Array.Empty<ImageMotionSnapshot>();
         int motionCount;
+        internal int CanvasCount => motionCount;
+        internal ImageMotionSnapshot CanvasImage(int i) => motionBuffer[i];
+        internal Sprite CanvasSprite(int i)
+        {
+            var s=motionBuffer[i];
+            if (!entries.TryGetValue(s.Image,out var entry) || entry.Frames.Length==0) return null;
+            return entry.Frames[Mathf.Clamp(s.FrameIndex,0,entry.Frames.Length-1)];
+        }
         bool visible = true;
         bool backgroundOnly;
         Material shearMaterial;
@@ -184,7 +192,7 @@ namespace InfinityCreating.View
         /// signs are flipped back into Unity's Y-up space; with zero skew this is rotation by
         /// -Rotation, matching the plain transform path.
         /// </summary>
-        static Vector4 ShearMatrix(ImageMotionSnapshot image)
+        internal static Vector4 ShearMatrix(ImageMotionSnapshot image)
         {
             double scaleX = image.Width / Math.Max(1.0, image.FramePixelWidth);
             double scaleY = image.Height / Math.Max(1.0, image.FramePixelHeight);

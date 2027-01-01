@@ -207,6 +207,8 @@ namespace InfinityCreating.App
         public bool SkinChangeEnabled { get; private set; }
         public bool DistortBackgroundEnabled { get; private set; } = true;
         public bool JacketGlowEnabled { get; private set; }
+        public bool PixelizedCustomShader { get; private set; }
+        public bool NonBaseFx { get; private set; } = true;
         public bool NewTrapezoidCalculation { get; private set; }
         public string LastError { get; private set; }
         public AppState SettingsReturnState => settingsReturnState;
@@ -332,9 +334,9 @@ namespace InfinityCreating.App
                 var vsm = IsEditorTest && editorSources?.Vsm != null
                     ? VsmTimeline.FromSource(editorSources.VsmPath, editorSources.Vsm, chart, bpm, NoteSpeed)
                     : VsmTimeline.Load(vsmPath, chart, bpm, NoteSpeed);
-                var vsp = VspCatalog.LoadForChart(chartPath);
+                var vsp = IsEditorTest && editorSources?.Assets!=null ? editorSources.Assets.Images : VspCatalog.LoadForChart(chartPath);
                 vsp.AddTimelineDiagnostics(vsm);
-                var text = TextCatalog.Load(chartPath, diff);
+                var text = IsEditorTest && editorSources?.Assets!=null ? editorSources.Assets.Texts : TextCatalog.Load(chartPath, diff);
                 var cmpScripts = Play.Cmpf.CmpfScriptLibrary.Load(chartPath, diff);
                 CmpfHost.Reset();
                 CmpfScripts.Reset(cmpScripts);
@@ -375,6 +377,8 @@ namespace InfinityCreating.App
                 DistortBackgroundEnabled = distortBackgroundEnabled;
                 JacketGlowEnabled = jacketGlowEnabled;
                 NewTrapezoidCalculation = newTrapezoidCalculation;
+                PixelizedCustomShader = ReadGimmickFlag(chartPath, diff, "PIXELIZED_CUSTOM_SHADER", false);
+                NonBaseFx = ReadGimmickFlag(chartPath, diff, "ENABLE_NON_BASE_FX", true);
                 LastError = null;
 
                 ChartStartMs = preroll;

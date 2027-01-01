@@ -49,6 +49,7 @@ namespace InfinityCreating.Play
         public readonly float RedIntensity;
         public readonly Color RedTint;
         public readonly bool FilmEnabled;
+        public readonly float Invert;
         public readonly float UnderwaterAmount;
         public bool UnderwaterEnabled => UnderwaterAmount != 0f;
         public readonly bool ChromaEnabled;
@@ -70,7 +71,7 @@ namespace InfinityCreating.Play
             bool redEnabled, float redIntensity, Color redTint, bool filmEnabled,
             float underwaterAmount = 0f, bool chromaEnabled = false, float chromaAmount = 0.01f,
             float contrastMix = 0f, bool edgeEnabled = false, bool posterizeEnabled = false,
-            float posterizeLevels = 32f, float twirlAngle = 0f, float zoomIntensity = 0f)
+            float posterizeLevels = 32f, float twirlAngle = 0f, float zoomIntensity = 0f, float invert = 0f)
         {
             Kind = kind;
             Time = time;
@@ -104,6 +105,7 @@ namespace InfinityCreating.Play
             RedIntensity = Mathf.Clamp01(redIntensity);
             RedTint = redTint;
             FilmEnabled = filmEnabled;
+            Invert = invert;
             UnderwaterAmount = float.IsFinite(underwaterAmount) ? underwaterAmount : 0f;
             ChromaEnabled = chromaEnabled;
             ChromaAmount = float.IsFinite(chromaAmount) ? chromaAmount : 0.01f;
@@ -136,7 +138,7 @@ namespace InfinityCreating.Play
             || HasMainEffect;
 
         public bool HasMainEffect => Kind != ProxyPostProcessKind.None
-            && (Mathf.Abs(Gray) > 0.00001f
+            && (Invert != 0f || Mathf.Abs(Gray) > 0.00001f
                 || Mathf.Abs(Barrel) > 0.00001f
                 || Mathf.Abs(HorizontalDistortion) > 0.00001f
                 || Mathf.Abs(VerticalDistortion) > 0.00001f
@@ -259,12 +261,12 @@ namespace InfinityCreating.Play
                 Val("fx_edge", 0.0) >= 1f,
                 Val("fx_posterize_vis", 0.0) >= 1f,
                 Val("fx_posterize", 32.0),
-                Val("fx_twirl", 0.0), Val("fx_zoom", 0.0));
+                Val("fx_twirl", 0.0), Val("fx_zoom", 0.0), Val("fx_inv", 0.0));
         }
 
-                static bool HasDisplacement(Vector3 value)
-            => Mathf.Abs(value.x) > 0.00001f
-               || Mathf.Abs(value.z) > 0.00001f;
+        bool HasDisplacement(Vector3 value) => Kind == ProxyPostProcessKind.CustomMain
+            ? value.x != 0f && value.y != 0f
+            : Mathf.Abs(value.x) > 0.00001f || Mathf.Abs(value.z) > 0.00001f;
 
         bool HasTwist()
         {

@@ -87,9 +87,9 @@ namespace InfinityCreating
 
         public readonly List<TextTrack> Tracks = new List<TextTrack>();
         public readonly List<string> Warnings = new List<string>();
-        public int LoadedFiles { get; private set; }
-        public bool Legacy { get; private set; }
-        public string DirectoryPath { get; private set; }
+        public int LoadedFiles { get; internal set; }
+        public bool Legacy { get; internal set; }
+        public string DirectoryPath { get; internal set; }
 
         public static TextCatalog Empty()
         {

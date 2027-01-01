@@ -61,7 +61,8 @@ namespace InfinityCreating
 
         const string Header = "!obj:obj_custom_gimmick\n";
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
-        readonly List<string> undo = new List<string>(), redo = new List<string>();
+        readonly List<(string text,CanvasFiles files)> undo = new(), redo = new();
+        public CanvasFiles Assets { get; private set; }
         readonly string storage, chartPath;
         string original, newline;
         bool endsInMpf;
@@ -73,7 +74,8 @@ namespace InfinityCreating
         public int Revision { get; private set; }
         public int Unparsed { get; private set; }
         public bool Shared => Source != null && !string.Equals(Source, Target, StringComparison.OrdinalIgnoreCase);
-        public bool Dirty => Text != (original ?? Header);
+        public bool VsmDirty => Text != (original ?? Header);
+        public bool Dirty => VsmDirty || Assets.Dirty;
         public bool CanUndo => undo.Count != 0;
         public bool CanRedo => redo.Count != 0;
         public string DraftPath { get; private set; }
@@ -87,7 +89,9 @@ namespace InfinityCreating
             original = Source == null ? null : Read(Source);
             DraftPath = GetDraftPath();
             Set(File.Exists(DraftPath) ? Read(DraftPath) : original ?? Header);
-            if (Dirty) undo.Add(original ?? Header);
+            var initial=new CanvasFiles(this.chartPath,storage);
+            Assets=initial.Restore();
+            if (Dirty) undo.Add((original ?? Header,initial));
         }
 
         static string Read(string path) => Utf8.GetString(File.ReadAllBytes(path));
@@ -96,7 +100,7 @@ namespace InfinityCreating
 
         static readonly char[] Invalid = { ',', '\r', '\n' };
 
-        static Clip Parse(string[] f)
+        internal static Clip Parse(string[] f)
         {
             if (f.Length != 7 || f.Any(v => string.IsNullOrWhiteSpace(v) ||
                 v.IndexOfAny(Invalid) >= 0 || v.Contains("//")) ||
@@ -307,6 +311,35 @@ namespace InfinityCreating
             return start == text.Length ? Text : text.ToString();
         }
 
+        // Reuse explicit instantaneous keys, but never flatten a tween or a loop.
+        // Compute the mixed replacement + insertion as a single history entry.
+        public Clip[] PutCanvasKeys(string[][] rows)
+        {
+            var replace = new Dictionary<Clip,string[]>();
+            var insert = new List<string[]>();
+            foreach (var row in rows)
+            {
+                var key = Parse(Validate(row));
+                if (key.Duration != 0 || key.Count != 1 || Locked(key.Name,key.Proxy))
+                    throw new InvalidOperationException("无法写入画布关键帧 · " + key.Name);
+                var track = Tracks.FirstOrDefault(t=>t.Proxy==key.Proxy &&
+                    t.Name.Equals(key.Name,StringComparison.OrdinalIgnoreCase));
+                var last = track?.Events.LastOrDefault(c=>c.Beat==key.Beat);
+                if (last == null || last.Duration!=0 || last.Count!=1 ||
+                    track.Events.Any(c=>c.Count>1 && c.Line>last.Line && c.Beat<=key.Beat && c.Last>=key.Beat))
+                    insert.Add(row);
+                else replace.Add(last,row);
+            }
+            if (replace.Count==0) return Append(insert);
+            string next = EditedText(replace.Keys,c=>replace[c]);
+            int start = next.Length;
+            if (insert.Count>0) next += AppendedText(insert,out _).Substring(Text.Length);
+            var lines = new HashSet<int>(replace.Keys.Select(c=>c.Line));
+            Change(next);
+            return Tracks.SelectMany(t=>t.Events).Where(c=>c.Start>=start || lines.Contains(c.Line))
+                .OrderBy(c=>c.Line).ToArray();
+        }
+
         public Clip[] Append(IEnumerable<string[]> rows)
         {
             string next = AppendedText(rows,out int start);
@@ -320,14 +353,44 @@ namespace InfinityCreating
 
         public void Delete(Clip clip) => Edit(new[] { clip }, null);
 
-        public void Change(string value, bool merge = false)
+        public void Change(string value, bool merge = false) => ChangeRevision(value,Assets,merge);
+
+        public void ChangeObjects(CanvasFiles files,string text=null) =>
+            ChangeRevision(text??Text,files??throw new ArgumentNullException(nameof(files)),false);
+
+        public void AddProxy(int count,double beat)
         {
-            if (value == Text) return;
-            string previous = Text;
+            if (count<0 || count>=1024) throw new InvalidOperationException("Proxy 数量超出范围");
+            var row=new[]{ChartDocument.Number(beat),"0","linear","1","1","pra",count.ToString()};
+            Change(ProxyHeader(AppendedText(new[]{row},out _),count+1));
+        }
+
+        static string ProxyHeader(string source,int count) =>
+            System.Text.RegularExpressions.Regex.Replace(source,@"(?im)^([﻿]?[ 	]*!proxies[ 	]*:[ 	]*)[0-9]+",
+                m=>m.Groups[1].Value+count);
+
+        public void RemoveProxy(int index,int count)
+        {
+            if (index<0 || index>=count || Unparsed>0) throw new InvalidOperationException("存在无法解析的事件或无效编号，无法安全重排");
+            var affected=Tracks.Where(t=>t.Proxy>=index).SelectMany(t=>t.Events).ToArray();
+            string source=EditedText(affected,c=>{
+                if (c.Proxy==index) return null;
+                var row=(string[])c.Fields.Clone();
+                row[6]=(c.Proxy-1).ToString();
+                return row;
+            });
+            Change(ProxyHeader(source,count-1));
+        }
+
+        void ChangeRevision(string value,CanvasFiles files,bool merge)
+        {
+            if (value == Text && files==Assets) return;
+            var previous = (Text,Assets);
             bool record = !merge || !Dirty || undo.Count == 0 || redo.Count != 0;
-            Set(value);
+            if (value!=Text) Set(value);
+            Assets=files;
             if (record) undo.Add(previous);
-            while (undo.Count > 1 && (undo.Count > 80 || undo.Sum(s => (long)s.Length) > 16000000))
+            while (undo.Count > 1 && (undo.Count > 80 || undo.Sum(s => (long)s.text.Length+s.files.Bytes) > 16000000))
                 undo.RemoveAt(0);
             redo.Clear();
         }
@@ -336,15 +399,18 @@ namespace InfinityCreating
         {
             var from = forward ? redo : undo;
             if (from.Count == 0) return;
-            string previous = Text;
-            Set(from[from.Count - 1]);
+            var previous = (Text,Assets);
+            var next=from[from.Count-1];
+            if (next.text!=Text) Set(next.text);
+            Assets=next.files;
             (forward ? undo : redo).Add(previous);
             from.RemoveAt(from.Count - 1);
         }
 
         public void WriteDraft()
         {
-            if (Dirty) ChartDocument.WriteAtomic(DraftPath, Text);
+            Assets.WriteDraft();
+            if (VsmDirty) ChartDocument.WriteAtomic(DraftPath, Text);
             else if (File.Exists(DraftPath)) File.Delete(DraftPath);
         }
 
@@ -352,8 +418,10 @@ namespace InfinityCreating
         {
             if (!Dirty) return;
             WriteDraft();
-            if (ChartLibrary.FindGimmickPath(chartPath) != Source || Source != null && Read(Source) != original)
+            if (VsmDirty && (ChartLibrary.FindGimmickPath(chartPath) != Source || Source != null && Read(Source) != original))
                 throw new IOException("磁盘 VSM 已变化，未覆盖。编辑内容已保留在草稿中。");
+            Assets.Save();
+            if (!VsmDirty) return;
             if (Source != null && !Shared)
                 ChartDocument.WriteAtomic(Path.Combine(storage, "backups", ChartDocument.Hash(Target),
                     DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff") + ".vsm"), original);

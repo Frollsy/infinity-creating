@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 
 namespace InfinityCreating.View
@@ -7,9 +8,108 @@ namespace InfinityCreating.View
     public sealed partial class ChartEditorView
     {
         [Serializable]
+        public sealed class CueSheet
+        {
+            public double a, b = -1;
+            public double[] times = Array.Empty<double>();
+
+            static string FileName(string storage, string target) =>
+                Path.Combine(storage,"cues",ChartDocument.Hash(target.ToUpperInvariant())+".json");
+
+            public void Save(string storage, string target) =>
+                ChartDocument.WriteAtomic(FileName(storage,target),JsonUtility.ToJson(this,true));
+
+            public static CueSheet Load(string storage, string target)
+            {
+                string path = FileName(storage,target);
+                var data = new CueSheet();
+                if (!File.Exists(path)) return data;
+                JsonUtility.FromJsonOverwrite(File.ReadAllText(path),data);
+                if (!double.IsFinite(data.a) || data.a < 0) data.a = 0;
+                if (!double.IsFinite(data.b) || data.b < 0) data.b = -1;
+                data.times = (data.times ?? Array.Empty<double>()).Where(t=>double.IsFinite(t) && t>=0)
+                    .Distinct().OrderBy(t=>t).ToArray();
+                return data;
+            }
+        }
+
+        void RestoreCues()
+        {
+            marks.Clear();
+            looping = false;
+            loopA = 0;
+            loopB = double.NaN;
+            if (workspacePath == null) return;
+            try
+            {
+                var data = CueSheet.Load(Path.GetDirectoryName(workspacePath),Gimmicks.Target);
+                marks.AddRange(data.times);
+                loopA = data.a;
+                if (data.b >= 0) loopB = data.b;
+            }
+            catch (Exception ex) { Report("标记读取失败 · " + ex.Message); }
+        }
+
+        void SaveCues()
+        {
+            if (workspacePath == null) return;
+            try
+            {
+                new CueSheet { a=loopA, b=double.IsNaN(loopB) ? -1 : loopB, times=marks.ToArray() }
+                    .Save(Path.GetDirectoryName(workspacePath),Gimmicks.Target);
+            }
+            catch (Exception ex) { Report("标记保存失败 · " + ex.Message); }
+        }
+
+        int sampleFrame = -1, frames;
+        float elapsed, peak;
+        string frameStats;
+
+        void ResetMonitor()
+        {
+            sampleFrame = -1;
+            frames = 0;
+            elapsed = peak = 0;
+            frameStats = "采样中…";
+        }
+
+        void SampleMonitor()
+        {
+            if (Event.current.type != EventType.Repaint || sampleFrame == Time.frameCount) return;
+            if (sampleFrame != Time.frameCount-1)
+            {
+                ResetMonitor();
+                sampleFrame = Time.frameCount;
+                return;
+            }
+            sampleFrame = Time.frameCount;
+            float dt = Time.unscaledDeltaTime;
+            elapsed += dt;
+            peak = Mathf.Max(peak,dt);
+            frames++;
+            if (elapsed < .5f) return;
+            frameStats = $"{frames/elapsed:0} FPS  {1000*elapsed/frames:0.0}ms  峰{peak*1000:0.0}";
+            frames = 0;
+            elapsed = peak = 0;
+        }
+
+        void FitPicked()
+        {
+            if (picked.Count == 0) { Report("先选择要查看的片段"); return; }
+            double start = picked.Min(c=>c.Beat), end = picked.Max(c=>c.Last);
+            beatWidth = Mathf.Clamp((float)(GridW*.86/Math.Max(.01,end-start)),12,260);
+            leftBeat = start + (end-start-GridW/beatWidth)*.5;
+            if (end-start > GridW/beatWidth) { leftBeat = start; Report("已到最小缩放，显示选区起点"); }
+            manualPan = Playing;
+            SaveWorkspace();
+        }
+
+        [Serializable]
         sealed class WorkspacePrefs
         {
             public float upper = .47f, side = 390, rows = 36;
+            public float zoom = 68;
+            public bool monitor;
             public int scale;
             public int quality;
             public SnapMode snap;
@@ -28,6 +128,9 @@ namespace InfinityCreating.View
 
         public void LoadWorkspace(string storage)
         {
+            prefs = new WorkspacePrefs();
+            saveLayoutAt = 0;
+            ResetMonitor();
             workspacePath = Path.Combine(storage, "gmk-layout.json");
             try
             {
@@ -40,6 +143,7 @@ namespace InfinityCreating.View
                 if (!float.IsFinite(prefs.upper + prefs.side + prefs.rows)) prefs = new WorkspacePrefs();
             }
             catch (Exception) { prefs = new WorkspacePrefs(); }
+            beatWidth = float.IsFinite(prefs.zoom) ? Mathf.Clamp(prefs.zoom,12,260) : 68;
         }
 
         void SaveWorkspace()
@@ -48,8 +152,8 @@ namespace InfinityCreating.View
             if (workspacePath == null) return;
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(workspacePath));
-                File.WriteAllText(workspacePath, JsonUtility.ToJson(prefs, true));
+                prefs.zoom = beatWidth;
+                ChartDocument.WriteAtomic(workspacePath, JsonUtility.ToJson(prefs, true));
             }
             catch (Exception ex) { Report("布局保存失败 · " + ex.Message); }
         }
@@ -104,10 +208,15 @@ namespace InfinityCreating.View
             float w = layout.Width, h = layout.Height;
             var e = Event.current;
             if (saveLayoutAt > 0 && (Time.unscaledTime >= saveLayoutAt || e.type == EventType.MouseDown)) SaveWorkspace();
+            HandleCanvasCapture();
             HandleNumericDrag();
-            if (!palette && !gotoOpen && addTrack == null && contextTrack == null && !sourceMode && e.type == EventType.KeyDown && splitter == 0 && moving == null && !framing && draggedTrack == null && !scrubbing)
+            if (advanced==Advanced.Closed && !palette && !gotoOpen && addTrack == null && contextTrack == null && !sourceMode && e.type == EventType.KeyDown && splitter == 0 && moving == null && !framing && draggedTrack == null && !scrubbing)
             {
-                if (e.control && e.keyCode == KeyCode.G) { OpenGoto(); e.Use(); }
+                if (e.keyCode == KeyCode.F8) { prefs.monitor = !prefs.monitor; ResetMonitor(); SaveWorkspace(); e.Use(); }
+                else if (e.keyCode == KeyCode.F6 && layout.Rows > 0) { CenterGimmicks(); e.Use(); }
+                else if (e.keyCode == KeyCode.F7 && layout.Rows > 0) { FitPicked(); e.Use(); }
+                else if (e.control && e.keyCode == KeyCode.P) { OpenAdvanced(Advanced.Presets); e.Use(); }
+                else if (e.control && e.keyCode == KeyCode.G) { OpenGoto(); e.Use(); }
                 else if (e.keyCode == KeyCode.F && !e.control && !e.alt && string.IsNullOrEmpty(GUI.GetNameOfFocusedControl()))
                 { CycleFollow(); e.Use(); }
                 else if (e.keyCode == KeyCode.F2) { ToggleFocus(GimmickFocus.Timeline); e.Use(); }
@@ -128,7 +237,7 @@ namespace InfinityCreating.View
             }
 
             // Keep the same control IDs while the modal search owns input.
-            bool modal = palette || gotoOpen || addTrack != null || contextTrack != null;
+            bool modal = advanced!=Advanced.Closed || palette || gotoOpen || addTrack != null || contextTrack != null;
             bool enabled = GUI.enabled;
             if (modal) GUI.enabled = false;
             ui.PanelRect(ui.At(0,0,w,h),ModernUi.Background);
@@ -179,12 +288,19 @@ namespace InfinityCreating.View
                 if (layout.Inspector.width > 0)
                 {
                     bool editable = GUI.enabled;
-                    if (selectedClip != null && Locked(selectedClip)) GUI.enabled = false;
-                    DrawGmkInspector(layout.Inspector,seek);
+                    if (objectsOpen && ShowPreview && canvasLayer!=CanvasLayer.Off)
+                        DrawObjects(layout.Inspector);
+                    else
+                    {
+                        if (selectedClip != null && Locked(selectedClip)) GUI.enabled = false;
+                        DrawGmkInspector(layout.Inspector,seek);
+                    }
                     GUI.enabled = editable;
                 }
+                float oldZoom = beatWidth;
                 DrawTransport(audio,seek);
                 if (layout.Rows > 0) DrawGmkGrid(seek);
+                if (oldZoom != beatWidth) saveLayoutAt = Time.unscaledTime + .4f;
             }
 
 
@@ -201,16 +317,23 @@ namespace InfinityCreating.View
                 if (Tool(524,h-29,98,state+"  F",prefs.follow >= 2)) CycleFollow();
                 if (Tool(626,h-29,112,"磁吸 "+SnapNames[(int)prefs.snap]+"  M",prefs.snap is not (SnapMode.Grid or SnapMode.Off)))
                     CycleSnap(Event.current.shift ? -1 : 1);
+                if (Tool(742,h-29,112,"预设  Ctrl+P")) OpenAdvanced(Advanced.Presets);
             }
             string stats = $"{Gimmicks.Tracks.Count} 轨  ·  {Gimmicks.Lines.Count} 行  ·  {Gimmicks.Unparsed} 仅源码";
             bool compact = w <= 1500 && !sourceMode;
             string status = (picked.Count>1 ? $"已选 {picked.Count}   " : "") + (notice ?? (pendingFields ? "属性待应用 · Enter 确认 / Esc 放弃" :
-                compact ? stats : "M 静音 · S 独奏 · L 锁定 · [ ] 跳转 · Alt 拖动复制"));
-            Label(status,sourceMode ? 630 : 744,h-30,w-(sourceMode ? 862 : 976),30,14,ModernUi.TextDim);
-            if (!compact) Label(stats,w-225,h-30,221,30,14,
-                Gimmicks.Unparsed > 0 ? ModernUi.Magenta : ModernUi.TextDim);
+                compact ? $"{Gimmicks.Tracks.Count} 轨 · {Gimmicks.Lines.Count} 行" : "M 静音 · S 独奏 · L 锁定 · [ ] 跳转 · Alt 拖动复制"));
+            Label(status,sourceMode ? 630 : 860,h-30,w-(sourceMode ? 862 : compact ? 1080 : 1092),30,14,ModernUi.TextDim);
+            if (prefs.monitor) SampleMonitor();
+            if (Tool(w-218,h-29,212,prefs.monitor ? frameStats : compact ? "性能 F8" : stats,prefs.monitor))
+            {
+                prefs.monitor = !prefs.monitor;
+                ResetMonitor();
+                SaveWorkspace();
+            }
             GUI.enabled = enabled;
-            if (palette) DrawPalette();
+            if (advanced!=Advanced.Closed) DrawAdvanced();
+            else if (palette) DrawPalette();
             else if (gotoOpen) DrawGoto(seek);
             else if (addTrack != null) TrackAddMenu();
             else if (contextTrack != null) DrawTrackMenu(seek);

@@ -455,7 +455,14 @@ namespace InfinityCreating
                     list = new List<VsmEvent>();
                     tracks.Add(e.Name, list);
                 }
-                list.Add(e);
+                if (e.Name.Equals("uimode", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Keep authored events intact, but expose the discrete callback to MPF reads.
+                    double mode = e.To == OriginalFrom ? e.From : e.To;
+                    if (mode != OriginalFrom) list.Add(InstantWrite(e, e.StartMs, mode >= .5 ? 1 : 0, e.Order));
+                }
+                else list.Add(e);
             }
             if (freezeValues.Count > 0)
                 tracks["freeze"] = freezeValues;
@@ -588,6 +595,8 @@ namespace InfinityCreating
             // image event must resolve to 160/90/1/sentinel rather than the generic zero.
             if (VspCatalog.TryImageMod(name, out string imageKind, out _))
                 return VspCatalog.Default(imageKind);
+            if (name.StartsWith("fx_crt", StringComparison.OrdinalIgnoreCase) &&
+                Play.ModDefaults.TryGet(name, out double crt)) return crt;
             if (name.Equals("scrollspeed", StringComparison.OrdinalIgnoreCase)) return scrollSpeedDefault;
             if (name.Equals("velocity", StringComparison.OrdinalIgnoreCase)) return 1.0;
             if (name.Equals("notealp", StringComparison.OrdinalIgnoreCase) ||

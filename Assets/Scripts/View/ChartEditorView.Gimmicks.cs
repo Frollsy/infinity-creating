@@ -33,6 +33,7 @@ namespace InfinityCreating.View
         {
             display = new GimmickTracks();
             eventEdges = null;
+            advanced = Advanced.Closed;
             templates.Clear();
             contextTrack = null;
             duplicateDrag = false;
@@ -155,10 +156,10 @@ namespace InfinityCreating.View
                 case "sc_firework": return Row(.25, 80, 0);
                 case "sc_firework_color": return Row(16777215, 16777215, 0);
                 case "set_slash_col": case "lr_slash_col": return Row(16777215, 16777215, 0);
-                case "cam3d": case "fx_invert": case "fx_film": case "enable_hue":
+                case "cam3d": case "uimode": case "fx_crt": case "fx_invert": case "fx_film": case "enable_hue":
                     return Row(current, toggle, 0);
                 case "freeze": return current == 0 ? Row(1, 0) : Row(0, 0, 0);
-                case "changeskin": return Row(current, (Math.Truncate(current) + 1) % 4, 0);
+                case "changeskin": return Row(current, (Math.Truncate(current) + 1) % 5, 0);
                 case "pra": case "notealp": case "uialpha": case "df_whitebg":
                     return Row(current, toggle);
                 case "velocity": case "scrollspeed":
@@ -532,6 +533,7 @@ namespace InfinityCreating.View
                 if (hit != null)
                 {
                     if (Locked(hit)) { Report("轨道已锁定 · 右键可解锁"); return; }
+                    objectsOpen=false;
                     if (extend)
                     {
                         if (!picked.Remove(hit)) picked.Add(hit);

@@ -12,6 +12,88 @@ namespace InfinityCreating.EditorTools
             if (!ok) throw new InvalidOperationException("GE1 " + name);
         }
 
+        static void CheckObjects(string root,string demo)
+        {
+            string dir=Directory.CreateDirectory(Path.Combine(root,"Objects")).FullName;
+            string file=Path.Combine(dir,"Finale.vsc"), global=Path.Combine(dir,"GLOBAL.vsp");
+            string vsp=Path.ChangeExtension(file,".vsp"), sub=Path.Combine(dir,"Finale_text_ice.txt");
+            File.Copy(Path.Combine(demo,"jacket.png"),Path.Combine(dir,"jacket.png"));
+            string shared="// keep\n#Layer\nbase,5\n#Image\nbase:\nstatic,old,jacket.png,0\n";
+            File.WriteAllText(global,shared);
+            GimmickDocument Open()=>new GimmickDocument(file,root);
+            var d=Open();
+            d.ChangeObjects(d.Assets.AddImage("star","jacket.png","new"));
+            Check(d.Assets.Images.Images.Count==2 && !File.Exists(vsp),"object image staging");
+            d.ChangeObjects(d.Assets.AddText("ice","Hello",4));
+            d.History(false);
+            Check(d.Assets.Texts.Tracks.Count==0 && d.Assets.Images.Images.Count==2,"object undo");
+            d.History(true);
+            Check(d.Assets.Texts.Tracks.Single().CueAtBeat(4).Content=="Hello","object redo");
+            d.WriteDraft();
+            d=Open();
+            Check(d.Dirty && d.Assets.Images.Images.Count==2 && d.Assets.Texts.Tracks.Count==1,"object draft");
+            d.Save();
+            Check(!d.Dirty && !File.Exists(d.Target) && File.ReadAllText(global)==shared &&
+                File.ReadAllText(vsp).StartsWith(shared) && File.Exists(sub),"object isolated save");
+            d.ChangeObjects(d.Assets.RemoveText("ice"));
+            d.ChangeObjects(d.Assets.RemoveImage("old"));
+            Check(File.Exists(sub) && d.Assets.Images.Images.Single().Id=="star","object removal staged");
+            d.Save();
+            Check(!File.Exists(sub) && File.Exists(Path.Combine(dir,"jacket.png")) &&
+                Directory.GetFiles(Path.Combine(root,"backups"),"Finale_text_ice.txt",SearchOption.AllDirectories).Length==1,"object backup");
+            d.History(false);
+            d.History(false);
+            d.Save();
+            Check(File.Exists(sub) && Open().Assets.Images.Images.Count==2,"undo after save");
+            d.ChangeObjects(d.Assets.RemoveText("ice"));
+            File.WriteAllText(sub,"0,external");
+            try { d.Save(); throw new Exception("overwrote external subtitle"); }
+            catch (IOException) { Check(File.ReadAllText(sub)=="0,external","object conflict"); }
+            var recovered=Open();
+            Check(recovered.Assets.RecoveryWarning!=null && recovered.Assets.Texts.Tracks.Single().Cues.Single().Content=="external",
+                "stale draft retained without blocking editor");
+            var proxy=new GimmickDocument(Path.Combine(dir,"Encore.vsc"),root);
+            proxy.Change("!obj:obj_custom_gimmick\n!proxies:2\n0,0,linear,1,1,pra,0\n0,0,linear,3,3,prx,1\n");
+            proxy.AddProxy(2,4);
+            Check(proxy.Text.Contains("!proxies:3"),"proxy add");
+            string before=proxy.Text;
+            proxy.RemoveProxy(0,3);
+            var timeline=VsmTimeline.Parse(proxy.Text,new VscChart(),120);
+            Check(timeline.ProxyCount==2 && timeline.ProxyValueAt("prx",0,0,0)==3,"proxy renumber");
+            proxy.History(false);
+            Check(proxy.Text==before,"proxy restore");
+            Debug.Log("GE3.2 object staging, draft, save, conflict, backup, undo and proxy checks passed");
+        }
+
+        static void CheckCanvas(GimmickDocument doc)
+        {
+            string before=doc.Text;
+            var x=View.ChartEditorView.CanvasKey(2,"imgx_demo",-1,165);
+            var y=View.ChartEditorView.CanvasKey(2,"imgy_demo",-1,77);
+            doc.PutCanvasKeys(new[]{x});
+            x=View.ChartEditorView.CanvasKey(2,"imgx_demo",-1,188);
+            Check(doc.PutCanvasKeys(new[]{x,y}).Length==2 && doc.Tracks.Sum(t=>t.Events.Count)==2,"canvas coalesce");
+            var proxy=View.ChartEditorView.CanvasKey(2,"prrz",1,-40);
+            doc.PutCanvasKeys(new[]{proxy});
+            var timeline=VsmTimeline.Parse(doc.Text,new VscChart(),120);
+            Check(timeline.ValueAt("imgx_demo",1000,0)==188 && timeline.ValueAt("imgy_demo",1000,0)==77 &&
+                timeline.ProxyValueAt("prrz",1000,0,1)==-40 && timeline.ProxyValueAt("prrz",1000,0,0)==0,"canvas playback");
+            doc.History(false);
+            string locked=doc.Text;
+            doc.Lock("imgy_demo",-1,true);
+            try { doc.PutCanvasKeys(new[]{x,y}); throw new Exception("canvas ignored lock"); }
+            catch (InvalidOperationException) { Check(doc.Text==locked,"canvas atomic lock"); }
+            doc.UnlockAll();
+            doc.History(false);
+            Check(doc.Tracks.Count==1 && doc.Tracks[0].Events[0].Fields[4]=="165","canvas grouped undo");
+            doc.History(false);
+            Check(doc.Text==before,"canvas undo");
+            Check(View.ChartEditorView.CanvasChannel(View.ChartEditorView.CanvasLayer.Text,"","x")=="textX" &&
+                View.ChartEditorView.CanvasChannel(View.ChartEditorView.CanvasLayer.Text,"abc","rot")=="textrot_abc" &&
+                View.ChartEditorView.CanvasChannel(View.ChartEditorView.CanvasLayer.Proxy,"1","scale")=="przm","canvas channels");
+            Debug.Log("GE3.1 canvas keys, playback, lock and undo passed");
+        }
+
         static void CheckGroupsAndBatch(GimmickDocument d)
         {
             string before = d.Text;
@@ -206,6 +288,51 @@ namespace InfinityCreating.EditorTools
             Check(At(1100).Hit.Covered!=0 && At(1234).Combo==6 && At(1235).Combo==7,"preview wide and mine");
             Check(Math.Abs(At(2000).Score-1010000)<.001 && At(2000).GameScore==21 &&
                 At(0).Score==0 && At(700).Combo==4 && At(2000).Combo==7,"preview score seek");
+        }
+
+        static void CheckAdvanced(GimmickDocument d,string root)
+        {
+            const string source = "5,0,linear,0,1,wflash,-1\n(1:5:2),1,outQuad,_,4,prx,2\n";
+            d.Change(source);
+            var clips=d.Tracks.SelectMany(t=>t.Events).ToArray();
+            var p=GimmickPreset.Capture("闪白组合",clips.Reverse());
+            string path=Path.Combine(root,"gmk-presets.json");
+            var book=GimmickPresets.Load(path);
+            book.Store(path,p);
+            var single=GimmickPreset.Capture("移动",clips.Where(c=>c.Name=="prx"));
+            book.Store(path,single);
+            book=GimmickPresets.Load(path);
+            Check(book.items.Count==2 && book.items[1].name=="闪白组合","preset persistence");
+            try { book.Store(path,single); Check(false,"duplicate name"); } catch(InvalidOperationException ex)
+            { Check(ex.Message.Contains("重名"),"reject duplicate"); }
+            book.Store(path,null,book.items[0]);
+            var rows=GimmickPresets.Load(path).items.Single().Insert(10,.5);
+            Check(rows[0][0]=="12" && rows[1][0]=="(10:12:1)" && rows[1][1]=="0.5" &&
+                rows[1][3]=="_" && rows[1][6]=="2","relative loop placement");
+            d.Lock("prx",2,true);
+            bool blocked=false;
+            try { d.Append(rows); } catch(InvalidOperationException) { blocked=true; }
+            Check(blocked && d.Text==source,"locked preset transaction");
+            d.UnlockAll();
+            var added=d.Append(rows);
+            Check(added.Length==2 && added[1].Count==3,"insert preset");
+            var param=GimmickPreset.Parameters(single.Read()[0],added[1]);
+            Check(param[0]=="(10:12:1)" && param[1]=="1" && param[6]=="2","template parameters");
+            d.History(false);
+            Check(d.Text==source,"one undo");
+            var edited=d.Edit(d.Tracks.SelectMany(t=>t.Events),c=>GimmickPreset.Compute(c,5,2,3,1));
+            Check(edited[1].Fields[3]=="_" && edited[1].Fields[4]=="12","batch multiply");
+            Check(GimmickPreset.Compute(edited[1],0,3,2,1)[0]=="(1:3:1)","time scale");
+            string old=d.Text;
+            bool bad=false;
+            try { d.Edit(edited,c=>GimmickPreset.Compute(c,1,1,.5,1)); } catch(FormatException) { bad=true; }
+            Check(bad && d.Text==old,"reject negative duration");
+            bad=false;
+            try { GimmickPreset.Compute(edited[1],3,3,0,1); } catch(FormatException) { bad=true; }
+            Check(bad,"reject division by zero");
+            Check(View.ChartEditorView.ParseRgb("#eE1188",out int rgb) && rgb==0xee1188 &&
+                !View.ChartEditorView.ParseRgb("gg0000",out _),"rgb parsing");
+            Debug.Log("GE2.9 presets, parameter templates, color and arithmetic passed");
         }
 
         static void CheckTrackTools(GimmickDocument doc)
@@ -439,6 +566,16 @@ namespace InfinityCreating.EditorTools
 
         public static void Run()
         {
+            string storage = Path.Combine("TestArtifacts","GE210",Guid.NewGuid().ToString("N"));
+            var cues = new View.ChartEditorView.CueSheet { a=123.5, b=900, times=new double[]{900,123.5,-1,900} };
+            cues.Save(storage,"Encore.vsm");
+            var savedCues = View.ChartEditorView.CueSheet.Load(storage,"encore.vsm");
+            Check(savedCues.a==123.5 && savedCues.b==900 && savedCues.times.SequenceEqual(new[]{123.5,900}),"cue roundtrip");
+            Check(View.ChartEditorView.CueSheet.Load(storage,"Finale.vsm").times.Length==0,"cue isolation");
+            cues.times = Array.Empty<double>();
+            cues.Save(storage,"Encore.vsm");
+            Check(View.ChartEditorView.CueSheet.Load(storage,"Encore.vsm").times.Length==0,"cue removal");
+            Debug.Log("GE2.10 workspace cues passed");
             CheckHitSamples();
             CheckAuthoringAndFireworks();
             CheckDenseChart();
@@ -477,12 +614,15 @@ namespace InfinityCreating.EditorTools
             try
             {
                 CheckPreviewParticles(root,dir);
+                CheckObjects(root,dir);
                 var path = Path.Combine(dir, "ENCORE.icc");
                 File.WriteAllText(path, "0,3,0,b:120|t:0|v:undefined|s:undefined\n10000,0,1,\n");
                 File.WriteAllText(Path.Combine(dir, "info.json"), "{\"name\":\"Demo\",\"bpm_display\":\"120\"}");
                 GimmickDocument Open() => new GimmickDocument(path, root);
                 var d = Open();
                 Check(!d.Dirty && !File.Exists(d.Target), "new");
+                CheckCanvas(Open());
+                CheckAdvanced(Open(),root);
                 CheckTrackTools(d);
                 string global = Path.Combine(dir, "global.vsm");
                 string source = "\uFEFF!obj:obj_custom_gimmick\r\n# note\n  (1:5:2), 1,linear,_, 30 ,camrotx,-1 // test\r\n" +

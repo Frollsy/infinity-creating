@@ -141,6 +141,15 @@ namespace InfinityCreating.Play
         public double FreezeTimeMs;
         public double DrawUntilMs = double.MaxValue;
         public double ScrollTimeMs;
+
+        // Only the player's visual calibration is bounded. Authored scroll, driven,
+        // yoffset and the actual judgement clock retain their original units.
+        public double CalibrationLeadMs(int groupId, double visualOffsetMs)
+        {
+            if (FreezeTimeMs != 0 || visualOffsetMs == 0) return 0;
+            double speed = Math.Abs(Velocity * GroupVelocityFactor(groupId));
+            return speed > 1 ? visualOffsetMs * (1 - 1 / speed) : 0;
+        }
         public bool CustomBoost;
 
         internal readonly double[] laneScroll = new double[NoteMotion.LaneCount];

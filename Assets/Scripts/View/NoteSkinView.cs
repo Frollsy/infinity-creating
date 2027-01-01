@@ -18,11 +18,26 @@ namespace InfinityCreating.View
                 null, "bumper_extendnova", null, null },
             new[] { "chip_stargazers", "hold_start_stargazers", "hold_stargazers", "hold_end_stargazers",
                 "", "bumper_stargazers", "bumper_timing_stargazers", "" },
+            new[] { "chip", "chip", "holdbody", "chip", "chip_mine", "bumper", "bumper_timing", "bumper_mine" },
             new[] { "chip_allison", "chip_allison", "hold_allison", "chip_allison",
                 "", "bumper_allison", "bumper_timing_allison", "" },
         };
 
         readonly List<VsmEvent> skinEvents = new List<VsmEvent>();
+        public bool LegacyUi { get; private set; }
+        public const int Allison = 5;
+        static double Destination(VsmEvent e) => e.To == VsmTimeline.OriginalFrom ? e.From : e.To;
+        static int Latest(List<VsmEvent> events, double ms)
+        {
+            int low = 0, high = events.Count;
+            while (low < high)
+            {
+                int mid = (low + high) / 2;
+                if (events[mid].StartMs <= ms) low = mid + 1;
+                else high = mid;
+            }
+            return low - 1;
+        }
         VsmTimeline timeline;
         bool custom;
         public int Skin { get; private set; }
@@ -43,7 +58,7 @@ namespace InfinityCreating.View
         {
             if (!enabled || !double.IsFinite(timeMs)) return false;
             double rounded = Math.Round(skinId, MidpointRounding.AwayFromZero);
-            if (rounded < 0 || rounded > 3) return false;
+            if (rounded < 0 || rounded > 4) return false;
             scriptSkin = (int)rounded;
             scriptSkinMs = timeMs;
             return true;
@@ -67,11 +82,16 @@ namespace InfinityCreating.View
                 AllisonMix = 0f;
                 if (custom)
                     foreach (var e in timeline.Events)
-                        if (e.Proxy < 0 && e.To >= 0 && e.To <= 3 && e.To == Math.Truncate(e.To)
+                    {
+                        double value = Destination(e);
+                        if (e.Proxy >= 0 || value == VsmTimeline.OriginalFrom) continue;
+                        if (value >= 0 && value <= 4 && value == Math.Truncate(value)
                             && e.Name.Equals("changeskin", StringComparison.OrdinalIgnoreCase))
                             skinEvents.Add(e);
+                    }
             }
 
+            LegacyUi = false;
             Skin = 0;
             Green = 0f;
             if (!custom || !double.IsFinite(timeMs))
@@ -80,18 +100,13 @@ namespace InfinityCreating.View
                 AllisonMix = 0f;
                 return;
             }
+            LegacyUi = Play.ModRead.At(Mods, timeline, "uimode", timeMs, 0) >= .5;
             if (enabled)
             {
-                int low = 0, high = skinEvents.Count;
-                while (low < high)
-                {
-                    int mid = (low + high) / 2;
-                    if (skinEvents[mid].StartMs <= timeMs) low = mid + 1;
-                    else high = mid;
-                }
+                int low = Latest(skinEvents, timeMs) + 1;
                 // The newest write wins: a script trigger only applies until the chart sets the
                 // skin again, which is how the original callback behaves.
-                int chartSkin = low > 0 ? (int)skinEvents[low - 1].To : 0;
+                int chartSkin = low > 0 ? (int)Destination(skinEvents[low - 1]) : 0;
                 double chartSkinMs = low > 0
                     ? skinEvents[low - 1].StartMs
                     : double.NegativeInfinity;
@@ -113,7 +128,8 @@ namespace InfinityCreating.View
             string name = Names[id - 1][(int)part];
             if (name == null) return fallback;
             if (name.Length == 0) return skin.GimmickNoteSprite("sp_empty_0") ?? fallback;
-            if (id == 4) frame = 0;
+            if (id == 4) return skin.GimmickNoteSprite("sp_lg_" + name + "_" + frame) ?? fallback;
+            if (id == Allison) frame = 0;
             return skin.GimmickNoteSprite("sp_note_" + name + "_" + frame) ?? fallback;
         }
     }

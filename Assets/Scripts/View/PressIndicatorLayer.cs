@@ -55,6 +55,7 @@ namespace InfinityCreating.View
         public float BackgroundAlpha { get; set; } = 1f;
 
         /// <summary>When set, the Allison (green) variant of the beam replaces the iidx-style art.</summary>
+        public bool LegacyUi { get; set; }
         public bool AllisonStyle { get; set; }
 
         public PressIndicatorLayer(Transform parent, SkinProvider skinProvider)
@@ -118,7 +119,7 @@ namespace InfinityCreating.View
         }
 
         /// <summary>The draw event's image_alpha for the current option and background alpha.</summary>
-        public float BeamAlpha() => AlphaScale * Mathf.Clamp01(opacity) * Mathf.Clamp01(BackgroundAlpha);
+        public float BeamAlpha() => (LegacyUi ? 1f : AlphaScale) * Mathf.Clamp01(opacity) * Mathf.Clamp01(BackgroundAlpha);
 
         public void Render(double nowMs)
         {
@@ -136,8 +137,9 @@ namespace InfinityCreating.View
                 if (!visible) continue;
 
                 var sprite = skin != null
-                    ? skin.PressIndicator(beam.Frame, AllisonStyle)
+                    ? skin.PressIndicator(beam.Frame, AllisonStyle, LegacyUi)
                     : null;
+                beam.Renderer.sortingOrder = LegacyUi ? RenderPriority.JudgmentDisplay : RenderPriority.PressIndicator;
                 beam.Renderer.sprite = sprite;
                 beam.Renderer.color = new Color(1f, 1f, 1f, alpha);
                 beam.Renderer.transform.localScale = new Vector3(xScale, yScale, 1f);

@@ -1,4 +1,4 @@
-# Infinity/Creating 1.7.0
+# Infinity/Creating 1.8.0
 
 Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（以及本播放器自己的 `.icc`）谱面，
 与 `.vsm` / `.vsp` / 文本 / `cmpf` 脚本，按 Custom Gimmicks 的语义还原演出。完全离线运行。
@@ -24,7 +24,13 @@ Windows x64 本地自定义谱面播放器。读取 Vivid Stasis 的 `.vsc`（�
   找到各库的 `steamapps/common/vividstasis/Custom Songs` 后并入曲库，不再依赖固定路径。
   改完文件夹或按 F5 会重新扫描；检测不到的安装可以把 `Custom Songs` 手动加进上面的列表。
 
-## 本版（1.7.0）更新
+## 本版（1.8.0）更新
+
+- ICE 增加图片与文字画布、参数模板、组合预设、批量编辑、工作区记忆和性能显示。
+- 支持 Custom Gimmicks 的连续反色、CRT、像素化配置及旧版界面与音符皮肤切换。修正高速度判定位置和旧版长条遮挡。
+- 旧版贴图需自行提供至 `Content/Play/Legacy200/`，相关说明见[更新公告](docs/RELEASE-1.8.0.md)。
+
+## 1.7.0 的新增（历史）
 
 设置 → 音频新增「游玩打击音」「ICE 打击音」和共用的「打击音音量」，支持社区自制的 Note 1 / Note 2，并新增 `n2v1` 多频段芯片混音。
 

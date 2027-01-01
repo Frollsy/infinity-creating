@@ -55,7 +55,9 @@ namespace InfinityCreating.View
                 if (next != values[i]) { notice = null; values[i]=next; pendingFields=refreshLive=true; }
             }
             float col = w*.56f;
-            InputField(5,"参数",x,y+34,w,46);
+            InputField(5,"参数",x,y+34,w-108,46);
+            if (Tool(x+w-102,y+34,48,"颜色")) OpenAdvanced(Advanced.Color);
+            if (Tool(x+w-50,y+34,50,"运算")) OpenAdvanced(Advanced.Math);
             InputField(0,"起拍",x,y+68,col-8,46);
             InputField(1,"时长",x+col,y+68,w-col,48);
             InputField(3,"From",x,y+102,col-8,46);
@@ -101,7 +103,17 @@ namespace InfinityCreating.View
             ["cam3d"]="启用透视相机", ["camx"]="相机水平移动", ["camy"]="相机垂直移动", ["camz"]="相机深度移动",
             ["camrotx"]="相机 X 轴旋转", ["camroty"]="相机 Y 轴旋转", ["camrotz"]="相机 Z 轴旋转",
             ["camzoom"]="相机缩放", ["camfov"]="相机视野角度", ["fieldrot"]="轨道旋转",
-            ["fx_invert"]="画面反色", ["velocity"]="音符速度", ["fx_glow"]="发光 辉光", ["wflash"]="白闪 闪白", ["static"]="雪花屏 噪点",
+            ["uimode"]="界面 0 现代 / 1 旧版 2.0.0", ["changeskin"]="音符皮肤 0 到 4，4 旧版 2.0.0",
+            ["fx_crt"]="CRT 开关 ≥1 开启",
+            ["fx_crt_tube"]="CRT 屏幕弧度",
+            ["fx_crt_scanline"]="CRT 扫描线 0 到 1",
+            ["fx_crt_noise"]="CRT 噪点 正混入 / 负乘暗",
+            ["fx_crt_chromatic"]="CRT 色散",
+            ["fx_crt_distortion"]="CRT 横向扭曲",
+            ["fx_crt_bleeding"]="CRT 色渗",
+            ["fx_crt_sharpness"]="CRT 负柔化 / 正锐化",
+            ["fx_crt_dirt"]="CRT 脏屏",
+            ["fx_inv"]="连续反色 强度 0 原色 / 1 反色", ["fx_invert"]="画面反色", ["velocity"]="音符速度", ["fx_glow"]="发光 辉光", ["wflash"]="白闪 闪白", ["static"]="雪花屏 噪点",
             ["cover1"]="全屏遮盖 黑屏", ["cover2"]="轨道外遮盖", ["cover3"]="轨道内遮盖",
             ["uhnoise"]="水平噪声 故障 glitch", ["glitchamp"]="故障强度",
             ["sc_firework"]="烟花", ["sc_firework_color"]="烟花颜色",

@@ -33,6 +33,7 @@ namespace InfinityCreating.View
 
         void ResetPreview()
         {
+            ResetCanvas();
             scrubbing = looping = false;
             liveClip = null;
             liveText = null;
@@ -54,6 +55,7 @@ namespace InfinityCreating.View
 
         public string LiveSource()
         {
+            if (canvasSource != null) return canvasSource;
             var clip = pendingFields ? selectedClip : delta != 0 ? moving : null;
             if (clip == null) { liveClip = null; return Gimmicks.Text; }
             if (refreshLive || liveClip != clip || liveDelta != delta)
@@ -82,11 +84,12 @@ namespace InfinityCreating.View
         void DrawPreview()
         {
             var panel = layout.Preview;
+            if (PreviewComposite!=null && PreviewComposite.CanvasHidden==null) PreviewComposite.CanvasHidden=HideCanvasProxy;
             ui.PanelRect(Area(panel),ModernUi.Background);
             float w = Mathf.Min(panel.width, panel.height * 16/9);
             float h = w * 9/16;
             var area = ui.At((panel.width-w)/2, panel.center.y-h/2, w, h);
-            if (Event.current.type == EventType.Repaint && PreviewTexture != null &&
+            if (!LocalCanvas && Event.current.type == EventType.Repaint && PreviewTexture != null &&
                 (PreviewComposite?.Active == true || PreviewTexture.IsCreated()))
             {
                 if (PreviewComposite?.Active == true) PreviewComposite.DrawPreview(area);
@@ -94,8 +97,9 @@ namespace InfinityCreating.View
                 PreviewOverlay?.Invoke(area);
                 InvertPreview?.Invoke(area);
             }
-            Label(pendingFields && liveText == null ? "输入未完成 · 显示已应用版本" : PreviewStatus ?? "加载中",
-                10, panel.y+4, 230, 24, 13, ModernUi.Cyan);
+            DrawCanvas(area,panel);
+            Label(LocalCanvas ? $"本地 320 × 180   ·   {canvasZoom:0%}" : pendingFields && liveText == null ? "输入未完成 · 显示已应用版本" : PreviewStatus ?? "加载中",
+                10, panel.y+4, Mathf.Min(230,panel.width-490), 24, 13, ModernUi.Cyan);
             string quality = prefs.quality switch { 1 => "高清", 2 => "性能", _ => "均衡" };
             if (Tool(panel.xMax-92,panel.y+4,86,"画质 "+quality))
             {
@@ -213,9 +217,13 @@ namespace InfinityCreating.View
             {
                 loopA = Cursor;
                 if (!ValidLoop(loopA,loopB,AudioLength)) looping = false;
+                SaveCues();
             }
             if (Tool(320,y,48,"设 B",false,ShowPreview && ValidLoop(loopA,Cursor,AudioLength)))
+            {
                 loopB = Cursor;
+                SaveCues();
+            }
             if (Tool(372,y,58,"循环",LoopActive,ShowPreview && ValidLoop(loopA,loopB,AudioLength)))
             {
                 looping = !looping;
@@ -228,6 +236,7 @@ namespace InfinityCreating.View
             {
                 if (index >= 0) marks.RemoveAt(index);
                 else { marks.Add(Cursor); marks.Sort(); }
+                SaveCues();
             }
             if (Tool(688,y,28,"‹",false,marks.Count>0))
             {

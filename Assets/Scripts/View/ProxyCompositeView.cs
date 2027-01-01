@@ -74,6 +74,11 @@ namespace InfinityCreating.View
             new GimmickProxySnapshot[FeedbackSamples][];
         Material maskMaterial;
         Material postProcessMaterial;
+        Material crtMaterial;
+        RenderTexture crtOutput;
+        bool pixelized;
+        public bool CrtEnabled { get; private set; }
+        Vector4 crtOptics, crtSignal;
         Material glowMaterial;
         Material filmMaterial;
         Material underwaterMaterial;
@@ -181,17 +186,34 @@ namespace InfinityCreating.View
         }
 
         public bool BeginFrame(VsmTimeline timeline, double timeMs, bool custom,
-            bool captureAllowed, bool newTrapezoidCalculation = false)
+            bool captureAllowed, bool newTrapezoidCalculation = false,
+            bool pixelizedCustomShader = false, bool nonBaseFx = true)
         {
             previewResult = null;
             postProcess = timeline != null
                 ? ProxyPostProcessSettings.Sample(timeline, timeMs, Mods)
                 : ProxyPostProcessSettings.Identity;
             glowIntensity = GimmickGlow.SampleIntensity(timeline, timeMs, Mods);
+            bool customFx = PostProcessEnabled && captureAllowed && timeline != null &&
+                postProcess.Kind == ProxyPostProcessKind.CustomMain;
+            pixelized = customFx && pixelizedCustomShader;
+            float Fx(string key)
+            {
+                ModDefaults.TryGet(key, out double fallback);
+                return (float)ModRead.At(Mods, timeline, key, timeMs, fallback);
+            }
+            CrtEnabled = customFx && nonBaseFx && Fx("fx_crt") >= 1f;
+            if (CrtEnabled)
+            {
+                crtOptics = new Vector4(Fx("fx_crt_tube"), Fx("fx_crt_scanline"),
+                    Fx("fx_crt_chromatic"), Fx("fx_crt_dirt"));
+                crtSignal = new Vector4(Fx("fx_crt_noise"), Fx("fx_crt_distortion"),
+                    Fx("fx_crt_bleeding"), Fx("fx_crt_sharpness"));
+            }
             bool hasGlow = GimmickGlow.IsVisible(glowIntensity);
             bool hasProxies = timeline != null && timeline.HasProxyEvents;
             FullSurfaceOnly = PostProcessEnabled && !hasProxies
-                && (hasGlow || postProcess.HasVisibleEffect);
+                && (pixelized || CrtEnabled || hasGlow || postProcess.HasVisibleEffect);
             Active = captureAllowed && timeline != null && (hasProxies || FullSurfaceOnly);
             if (!Active)
             {
@@ -228,6 +250,8 @@ namespace InfinityCreating.View
         }
 
         RenderTexture previewResult;
+        internal Func<int,bool> CanvasHidden;
+        internal void InvalidateCanvas() => previewResult=null;
 
         public void Draw()
         {
@@ -267,37 +291,10 @@ namespace InfinityCreating.View
             Color previousColor = GUI.color;
             try
             {
-                // FX_film is a room filter: apply it to the application surface before
-                // Draw GUI crops/transforms it into proxies and runs the custom main shader.
                 compositionSource = capture;
                 roomBackgroundSource = backgroundCapture;
-                // FX_contrast is the base room layer at -1400, before the added filters.
-                if (PostProcessEnabled && postProcess.ContrastMix != 0f) ApplyRoomFilter(0);
-                // FX_underwater depth=-1400 precedes FX_film (-1600), then GUI proxies.
-                if (PostProcessEnabled && postProcess.UnderwaterEnabled)
-                {
-                    compositionSource = DrawUnderwater(compositionSource, ref underwaterCapture);
-                    if (backgroundCapture != null && !Composition.BlackBackground)
-                        roomBackgroundSource = DrawUnderwater(backgroundCapture, ref underwaterBackground);
-                }
-                // FX_chroma (-1500) filters underwater's output before film (-1600).
-                if (PostProcessEnabled && postProcess.ChromaEnabled)
-                {
-                    compositionSource = DrawChroma(compositionSource, ref chromaCapture);
-                    if (backgroundCapture != null && !Composition.BlackBackground)
-                        roomBackgroundSource = DrawChroma(roomBackgroundSource, ref chromaBackground);
-                }
-                if (PostProcessEnabled && postProcess.FilmEnabled)
-                {
-                    compositionSource = DrawFilm(compositionSource, ref filmCapture);
-                    if (backgroundCapture != null && !Composition.BlackBackground)
-                        roomBackgroundSource = DrawFilm(roomBackgroundSource, ref filmBackground);
-                }
-                if (PostProcessEnabled)
-                {
-                      if (postProcess.EdgeEnabled) ApplyRoomFilter(1);       // FX_edge: -2000
-                      if (postProcess.TwirlAngle != 0f) ApplyRoomFilter(3);  // FX_twirl: -2200
-                }
+                // The v1.15 custom compositor moves the complete global FX stack above proxies.
+                if (postProcess.Kind != ProxyPostProcessKind.CustomMain) ApplyRoomStack();
                 // The editor camera clears to opaque black. A plain full-screen copy is redundant.
                 if (previewWidth > 0 && FullSurfaceOnly && compositionSource == capture)
                     return DrawFinalComposition(capture);
@@ -317,6 +314,37 @@ namespace InfinityCreating.View
                 Graphics.SetRenderTarget(null);
             }
             return DrawFinalComposition(composition);
+        }
+
+        void ApplyRoomStack()
+        {
+            // FX_contrast is the base room layer at -1400, before the added filters.
+            if (PostProcessEnabled && postProcess.ContrastMix != 0f) ApplyRoomFilter(0);
+            // FX_underwater depth=-1400 precedes FX_film (-1600), then edge and twirl.
+            if (PostProcessEnabled && postProcess.UnderwaterEnabled)
+            {
+                compositionSource = DrawUnderwater(compositionSource, ref underwaterCapture);
+                if (roomBackgroundSource != null && !Composition.BlackBackground)
+                    roomBackgroundSource = DrawUnderwater(roomBackgroundSource, ref underwaterBackground);
+            }
+            // FX_chroma (-1500) filters underwater's output before film (-1600).
+            if (PostProcessEnabled && postProcess.ChromaEnabled)
+            {
+                compositionSource = DrawChroma(compositionSource, ref chromaCapture);
+                if (roomBackgroundSource != null && !Composition.BlackBackground)
+                    roomBackgroundSource = DrawChroma(roomBackgroundSource, ref chromaBackground);
+            }
+            if (PostProcessEnabled && postProcess.FilmEnabled)
+            {
+                compositionSource = DrawFilm(compositionSource, ref filmCapture);
+                if (roomBackgroundSource != null && !Composition.BlackBackground)
+                    roomBackgroundSource = DrawFilm(roomBackgroundSource, ref filmBackground);
+            }
+            if (PostProcessEnabled)
+            {
+                if (postProcess.EdgeEnabled) ApplyRoomFilter(1);       // FX_edge: -2000
+                if (postProcess.TwirlAngle != 0f) ApplyRoomFilter(3);  // FX_twirl: -2200
+            }
         }
 
         void ApplyRoomFilter(int pass)
@@ -430,8 +458,22 @@ namespace InfinityCreating.View
         void DrawOne(GimmickProxySnapshot proxy, float scale, float originX, float waveBeat,
             Matrix4x4 outerMatrix, float alphaScale)
         {
-            if (proxy == null || !proxy.Renderable || proxy.Transform.Alpha <= 0f) return;
+            if (proxy == null || !proxy.Renderable || proxy.Transform.Alpha <= 0f || CanvasHidden?.Invoke(proxy.Index)==true) return;
             DrawProxy(proxy, scale, originX, waveBeat, outerMatrix, alphaScale);
+        }
+
+        RenderTexture ApplyGlowAndPosterize(RenderTexture finalTexture)
+        {
+            if (PostProcessEnabled && GimmickGlow.IsVisible(glowIntensity))
+            {
+                RenderTexture glow = DrawGlow(finalTexture);
+                if (glow != null) finalTexture = glow;
+            }
+            // FX_posterize runs after the glow so the colour bands are not washed out by the
+            // halo (the glow covered the posterized image when it ran first).
+            if (PostProcessEnabled && postProcess.PosterizeEnabled)
+                finalTexture = ApplyFinalPosterize(finalTexture);
+            return finalTexture;
         }
 
         RenderTexture DrawFinalComposition(RenderTexture input)
@@ -439,26 +481,27 @@ namespace InfinityCreating.View
             GUI.matrix = Matrix4x4.identity;
             GUI.color = Color.white;
             RenderTexture finalTexture = input;
-            if (PostProcessEnabled && postProcess.HasMainEffect)
+            bool custom = postProcess.Kind == ProxyPostProcessKind.CustomMain;
+            if (custom)
+            {
+                compositionSource = input;
+                roomBackgroundSource = null;
+                ApplyRoomStack();
+                finalTexture = ApplyGlowAndPosterize(compositionSource);
+            }
+            if (pixelized || (PostProcessEnabled && postProcess.HasMainEffect))
             {
                 EnsurePostProcessMaterial();
                 EnsurePostProcessedTexture();
                 if (postProcessMaterial != null)
                 {
                     ConfigurePostProcessMaterial();
-                    Graphics.Blit(input, postProcessed, postProcessMaterial);
+                    Graphics.Blit(finalTexture, postProcessed, postProcessMaterial);
                     finalTexture = postProcessed;
                 }
             }
-              if (PostProcessEnabled && GimmickGlow.IsVisible(glowIntensity))
-              {
-                  RenderTexture glow = DrawGlow(finalTexture);
-                  if (glow != null) finalTexture = glow;
-              }
-              // FX_posterize runs after the glow so the colour bands are not washed out by the
-              // halo (the glow covered the posterized image when it ran first).
-              if (PostProcessEnabled && postProcess.PosterizeEnabled)
-                  finalTexture = ApplyFinalPosterize(finalTexture);
+            if (CrtEnabled) finalTexture = DrawCrt(finalTexture);
+            if (!custom) finalTexture = ApplyGlowAndPosterize(finalTexture);
               Graphics.SetRenderTarget(null);
               return finalTexture;
         }
@@ -683,7 +726,7 @@ namespace InfinityCreating.View
         /// IC extension: the composite-plane projection for one slice. Depth 0 is exactly identity,
         /// so coplanar charts keep their previous matrices bit for bit.
         /// </summary>
-        static Matrix4x4 DepthMatrix(float depth)
+        internal static Matrix4x4 DepthMatrix(float depth)
         {
             if (depth == 0f) return Matrix4x4.identity;
             float factor = (float)Play.ProxyStage.DepthScale(depth);
@@ -832,10 +875,53 @@ namespace InfinityCreating.View
             backgroundCapture.Create();
         }
 
+        static void ReleaseTarget(ref RenderTexture target)
+        {
+            if (target == null) return;
+            target.Release();
+            UnityEngine.Object.Destroy(target);
+            target = null;
+        }
+
+        RenderTexture DrawCrt(RenderTexture input)
+        {
+            if (crtMaterial == null)
+            {
+                var shader = Shader.Find("Hidden/InfinityCreating/Crt");
+                if (shader == null || !shader.isSupported) return input;
+                crtMaterial = new Material(shader);
+            }
+            float scale = previewWidth > 0 ? Mathf.Max(1f, previewWidth / 320f)
+                : Mathf.Max(1f, Mathf.Min(Screen.width / 320f, Screen.height / 180f));
+            int w = Mathf.FloorToInt(320 * scale), h = Mathf.FloorToInt(180 * scale);
+            if (crtOutput == null || crtOutput.width != w || crtOutput.height != h)
+            {
+                ReleaseTarget(ref crtOutput);
+                crtOutput = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+                    { name = "CRT", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            }
+            crtMaterial.SetVector("_Optics", crtOptics);
+            crtMaterial.SetVector("_Signal", crtSignal);
+            crtMaterial.SetFloat("_Frame", (float)Math.Floor(activeTimeMs * .06));
+            var signal = RenderTexture.GetTemporary(crtOutput.descriptor);
+            try
+            {
+                signal.filterMode = FilterMode.Bilinear;
+                signal.wrapMode = TextureWrapMode.Clamp;
+                Graphics.Blit(input, signal, crtMaterial, 0);
+                Graphics.Blit(signal, crtOutput, crtMaterial, 1);
+            }
+            finally { RenderTexture.ReleaseTemporary(signal); }
+            return crtOutput;
+        }
+
         void EnsurePostProcessedTexture()
         {
-            if (postProcessed != null) return;
-            postProcessed = new RenderTexture(CompositionWidthPx, CompositionHeightPx, 0,
+            int width = pixelized ? 320 : CompositionWidthPx;
+            int height = pixelized ? 180 : CompositionHeightPx;
+            if (postProcessed != null && postProcessed.width == width && postProcessed.height == height) return;
+            ReleaseTarget(ref postProcessed);
+            postProcessed = new RenderTexture(width, height, 0,
                 RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
                 name = "LegacyProxyPostProcessed",
@@ -988,6 +1074,7 @@ namespace InfinityCreating.View
                 postProcess.RedEnabled ? 1f : 0f);
             postProcessMaterial.SetFloat("_RedIntensity", postProcess.RedIntensity);
             postProcessMaterial.SetColor("_RedTint", postProcess.RedTint);
+            postProcessMaterial.SetFloat("_FxInv", postProcess.Invert);
             postProcessMaterial.SetVector("_Move", postProcess.Move);
             postProcessMaterial.SetVector("_Sin", postProcess.Sin);
             postProcessMaterial.SetVector("_Cos", postProcess.Cos);
@@ -1028,6 +1115,9 @@ namespace InfinityCreating.View
 
         public void Dispose()
         {
+            ReleaseTarget(ref crtOutput);
+            if (crtMaterial != null) UnityEngine.Object.Destroy(crtMaterial);
+            crtMaterial = null;
             foreach (var surface in roomFilterSurfaces)
             {
                 if (surface == null) continue;

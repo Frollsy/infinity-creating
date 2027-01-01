@@ -14,6 +14,7 @@ namespace InfinityCreating
         PlayfieldView previewField;
         GimmickImageView previewImages;
         VspCatalog previewCatalog;
+        CanvasFiles previewFiles;
         VscChart previewChart;
         VsmTimeline previewTimeline;
         readonly Play.NoteMotionSnapshot previewMotion = new Play.NoteMotionSnapshot();
@@ -21,7 +22,7 @@ namespace InfinityCreating
         int previewMix;
         double previewMs = double.NaN;
 
-        bool previewTrapezoid, previewSkinChange, previewDistortEnabled, previewJacketGlow;
+        bool previewPixelized, previewNonBaseFx, previewTrapezoid, previewSkinChange, previewDistortEnabled, previewJacketGlow;
         double previewStart;
         BackgroundJacketCatalog previewJackets;
         BackgroundParticleView previewParticles;
@@ -202,6 +203,7 @@ namespace InfinityCreating
             }
             previewScore = new HudState
             {
+                LegacyUi = previewField.LegacyUi,
                 Title = song.Title, Artist = song.Artist, Folder = song.FolderRel,
                 Difficulty = chartEditor.Difficulty,
                 DifficultyBadge = SongEntry.BadgeOf(chartEditor.Difficulty),
@@ -343,7 +345,8 @@ namespace InfinityCreating
             var doc = chartEditor.Document;
             string source = chartEditor.LiveSource();
             double ms = chartEditor.Cursor;
-            bool rebuild = previewChart != doc.Chart || !ReferenceEquals(source, previewSource)
+            var files=chartEditor.Gimmicks.Assets;
+            bool rebuild = files!=previewFiles || previewChart != doc.Chart || !ReferenceEquals(source, previewSource)
                 || previewMix != chartEditor.MixRevision;
             var previous = chartEditor.PreviewComposite;
             bool resize = chartEditor.PreviewTexture == null || chartEditor.PreviewTexture.width != chartEditor.PreviewWidth;
@@ -363,9 +366,7 @@ namespace InfinityCreating
                     var data = preparingNotes.GetAwaiter().GetResult();
                     previewField.SetPreviewChart(data.field);
                     previewRun = data.run;
-                    previewCatalog = VspCatalog.LoadForChart(doc.Path);
-                    previewImages.SetCatalog(previewCatalog);
-                    previewText.SetCatalog(TextCatalog.Load(doc.Path, chartEditor.Difficulty));
+
                     previewJackets = BackgroundJacketCatalog.Load(chartEditor.Song, chartEditor.Difficulty);
                     previewStart = App.AppController.ChartPreroll(doc.Chart, out _);
                     bool Flag(string key, bool fallback = false) =>
@@ -373,8 +374,17 @@ namespace InfinityCreating
                     previewDistortEnabled = Flag("ENABLE_DISTORT_BG", true);
                     previewJacketGlow = Flag("JACKET_GLOW");
                     previewSkinChange = Flag("ENABLE_SKIN_CHANGE");
+                    previewPixelized = Flag("PIXELIZED_CUSTOM_SHADER");
+                    previewNonBaseFx = Flag("ENABLE_NON_BASE_FX", true);
                     previewTrapezoid = Flag("NEW_PRTRX_CALCULATION");
                     previewChart = doc.Chart;
+                }
+                if (files!=previewFiles)
+                {
+                    if (previewCatalog!=files.Images) previewImages.SetCatalog(files.Images);
+                    previewCatalog=files.Images;
+                    if (previewFiles?.Texts!=files.Texts) previewText.SetCatalog(files.Texts);
+                    previewFiles=files;
                 }
                 if (rebuild)
                 {
@@ -403,14 +413,17 @@ namespace InfinityCreating
                 var composite = chartEditor.PreviewComposite;
                 bool custom = string.Equals(previewTimeline.ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase);
                 composite.SetPreviewWidth(previewTimeline.HasProxyEvents ? 0 : chartEditor.PreviewTexture.width);
-                bool active = composite.BeginFrame(previewTimeline, ms, custom, true, previewTrapezoid);
+                bool active = composite.BeginFrame(previewTimeline, ms, custom, true, previewTrapezoid,
+                    previewPixelized, previewNonBaseFx);
                 Play.NoteMotionSampler.SampleInto(previewMotion, previewTimeline, ms, settings.NoteSpeed, null, doc.Chart);
                 RenderPreviewDecor(ms);
+                previewField.SetSkinFrame(previewTimeline, ms, previewSkinChange);
+                previewBeams.LegacyUi = previewField.LegacyUi;
+                previewBeams.AllisonStyle = previewField.GreenOverlay >= .5f;
                 RenderPreviewHits(ms, rebuild);
                 RenderPreviewHud(ms);
                 previewField.CameraView = state.Active ? previewCamera : null;
                 previewField.NoteSpeed = settings.NoteSpeed;
-                previewField.SetSkinFrame(previewTimeline, ms, previewSkinChange);
                 previewField.Render(ms, previewMotion);
                 previewField.EndFrame();
                 previewImages.Render(previewTimeline, previewCatalog, previewMotion, ms);
@@ -439,6 +452,7 @@ namespace InfinityCreating
                 CapturePreview(output, active ? composite.CaptureTexture : chartEditor.PreviewTexture);
                 chartEditor.InvertPreview = Play.ModRead.At(null, previewTimeline,
                     VsmTimeline.ScreenInvertMod, ms, 0) == 1 ? DrawScreenInvert : null;
+                chartEditor.SetCanvasFrame(previewImages, previewText, previewTimeline, ms, source);
                 chartEditor.PreviewStatus = (state.Active ? "透视" : "正交") +
                     $"   ·   VSM 警告 {previewTimeline.Warnings.Count}";
                 previewMs = ms;
@@ -469,6 +483,7 @@ namespace InfinityCreating
             RestorePreviewMask();
             previewFlat = null;
             chartEditor.PreviewComposite?.Dispose();
+            chartEditor.SetCanvasFrame(null,null,null,0,null);
             chartEditor.PreviewComposite = null;
             previewText?.SetCatalog(null);
             previewRenderers.Clear();
@@ -497,6 +512,7 @@ namespace InfinityCreating
             previewStar?.SetChart(null);
             previewStar?.ConfigureJacket(null, null);
             previewJackets = null;
+            previewFiles=null;
             previewCatalog = null;
             previewChart = null;
             previewTimeline = null;

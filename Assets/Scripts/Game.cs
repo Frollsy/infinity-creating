@@ -504,6 +504,7 @@ namespace InfinityCreating
 
             app.Update(Time.deltaTime * 1000.0, laneHeld, lanePressed);
             DrainCmpfTriggers();
+            view.SetSkinFrame(app.Vsm, app.GimmickTimeMs, app.SkinChangeEnabled);
             UpdatePressIndicators();
             // Note-motion mods come from the gimmick track, so they are sampled at gimmick time while
             // the scroll phase stays on visual time (op_gimmick_offset must not move notes).
@@ -539,7 +540,8 @@ namespace InfinityCreating
             }
             bool proxyActive = proxyComposite.BeginFrame(app.Vsm, app.GimmickTimeMs,
                 string.Equals(app.Vsm?.ObjectName, "obj_custom_gimmick",
-                    StringComparison.OrdinalIgnoreCase), gameplayReady, app.NewTrapezoidCalculation);
+                    StringComparison.OrdinalIgnoreCase), gameplayReady, app.NewTrapezoidCalculation,
+                app.PixelizedCustomShader, app.NonBaseFx);
             long traceProxy = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var cameraState = gameplayReady
                 ? Play.CameraGimmick.Sample(app.Vsm, app.Mods, app.GimmickTimeMs) : default;
@@ -578,8 +580,8 @@ namespace InfinityCreating
                     proxyComposite.PostProcessEnabled && settings.BackgroundParticleDensity > 0);
                 plauditeBurstLayer.Render(app.Vsm, app.GimmickTimeMs);
                 traceBackground = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                view.SetSkinFrame(app.Vsm, app.GimmickTimeMs, app.SkinChangeEnabled);
                 view.CameraView = cameraState.Active ? gameplayCamera : null;
+                view.VisualOffsetMs = app.VisualOffsetMs;
                 view.Render(app.VisualTimeMs, noteMotion);
                 tracePlayfield = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 gimmickImages.Render(app.Vsm, app.Vsp, noteMotion, app.GimmickTimeMs, app.Mods);
@@ -777,6 +779,7 @@ namespace InfinityCreating
             double now = app.VisualTimeMs;
             pressIndicators.BackgroundAlpha = (float)noteMotion.BackgroundAlpha;
             pressIndicators.Opacity = settings.LaneBeamOpacity / 100f;
+            pressIndicators.LegacyUi = view.LegacyUi;
             pressIndicators.AllisonStyle = view.GreenOverlay >= 0.5f;
 
             var session = app.Session;
@@ -1555,6 +1558,10 @@ namespace InfinityCreating
                     if (!isStart) return true;
                     return Play.GimmickRecolor.Trigger(app.Mods, scriptRandom);
 
+                case "uimode":
+                    if (isStart) app.Mods.Write("uimode", trigger.Val2 >= .5 ? 1 : 0);
+                    return true;
+
                 case "changeskin":
                     if (!isStart) return true;
                     return view != null &&
@@ -1869,6 +1876,7 @@ namespace InfinityCreating
         {
             var s = new HudState
             {
+                LegacyUi = view.LegacyUi,
                 NowMs = app.NowMs,
                 DurationMs = app.DurationMs,
                 Autoplay = app.Autoplay,

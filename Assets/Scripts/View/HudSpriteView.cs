@@ -66,7 +66,12 @@ namespace InfinityCreating.View
             used = 0;
             if (!visible || overlay == null) return;
             float uiAlpha = Mathf.Clamp01(state.UiAlpha) * Mathf.Clamp01(state.ChromeAlpha);
-            if (uiAlpha > 0f)
+            if (state.LegacyUi && uiAlpha > 0 && skin.LegacyArt("gameplayoverlay_0") != null)
+            {
+                DrawLegacy(state, uiAlpha);
+                DrawEscape(state, uiAlpha);
+            }
+            else if (uiAlpha > 0f)
             {
                 DrawChrome(state, uiAlpha);
                 DrawEscape(state, uiAlpha);
@@ -78,6 +83,43 @@ namespace InfinityCreating.View
             feedback?.DrawFeedback(state, this);
 
             HideFrom(used);
+        }
+
+        void DrawLegacy(in HudState state, float alpha)
+        {
+            Color tint = Alpha(Color.white, alpha);
+            DrawTexture(skin.LegacyArt("gameplayoverlay_0"), 0, 0, 320, 180, tint);
+            void Number(double value, string prefix, float y)
+            {
+                string text = Math.Round(value).ToString(CultureInfo.InvariantCulture);
+                float pen = 284 - HudView.LegacyWidth(text, -2) * .5f;
+                foreach (char digit in text)
+                {
+                    if (digit < '0' || digit > '9') continue;
+                    DrawTexture(skin.LegacyArt(prefix + (digit - 32)),
+                        pen - (digit == '1' ? 13 : 12), y - 1, 32, 32, tint);
+                    pen += digit == '1' ? 5 : 7;
+                }
+            }
+            Number(state.Score, "scorefont_acc_new_", -3);
+            Number(state.GameScore, "scorefont_ex_new_", 13);
+            if (body == null) return;
+            string title = state.Title ?? "";
+            while (title.Length > 0 && body.Measure(title) > 310) title = title.Substring(0, title.Length - 1);
+            DrawText(body, title, 3, 169, Alpha(Color.black, alpha));
+            int frame = state.DifficultyNumberFrame;
+            string level = "Level " + (frame >= 19 ? (frame - 10) + "+" : frame.ToString());
+            float left = 312 - body.Measure(level);
+            int rgb = state.DifficultyBadge switch
+            {
+                0 => 2227968, 1 => 16749568, 2 => 255, 3 => 16711858, 4 => 8421504, _ => 7209215
+            };
+            Color bar = Alpha(HitBoxLayer.FromGm(rgb), alpha);
+            DrawTexture(Texture2D.whiteTexture, left - 2, 152, 322 - left, 13, Alpha(Color.black, alpha));
+            DrawTexture(Texture2D.whiteTexture, left - 1, 153, 321 - left, 12, tint);
+            DrawTexture(Texture2D.whiteTexture, left, 154, 320 - left, 10, bar);
+            DrawTexture(Texture2D.whiteTexture, Mathf.Min(208, left), 164, 320 - Mathf.Min(208, left), 1, bar);
+            DrawText(body, level, left + 5, 156, tint);
         }
 
         void DrawChrome(in HudState state, float uiAlpha)

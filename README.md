@@ -1,6 +1,6 @@
 # Infinity/Creating — Vivid Stasis 自定义谱模拟器（Unity）
 
-Windows 1.7.0 · [下载发行版](https://github.com/Frollsy/infinity-creating/releases/tag/v1.7.0) · [更新公告](docs/RELEASE-1.7.0.md) · [安装与 GMK 清单](RELEASE-README.md)
+Windows 1.8.0 · [下载发行版](https://github.com/Frollsy/infinity-creating/releases/tag/v1.8.0) · [更新公告](docs/RELEASE-1.8.0.md) · [安装与 GMK 清单](RELEASE-README.md)
 
 内置编辑器 **ICE（i/c editor）** 支持音符与演出编辑。[查看 ICE 演出编辑指南](docs/GIMMICK-EDITOR.md)。ICE 暂未完全经过人工测试，编辑重要作品前请先备份曲目文件夹。
 

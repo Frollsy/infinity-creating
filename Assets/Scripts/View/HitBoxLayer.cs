@@ -18,11 +18,15 @@ namespace InfinityCreating.View
         const float GrowSeconds = 1f / 3f;
         const float FadeStart = 1f / 6f;
 
+        public bool LegacyUi { get; set; }
+        static readonly Color[] LegacyColors = { Color.yellow, Color.yellow, Color.magenta, Color.cyan, Color.red };
         sealed class Box
         {
             public readonly SpriteRenderer[] Edges = new SpriteRenderer[4];
             public float X, Y;        // grid space (y down)
             public double BirthMs;
+            public int Judge;
+            public double ExtraMs, LastMs;
             public Color Tint;
             public bool Alive;
             public bool Wide;         // obj_noteIndicatorWideNew uses dx -> 27 and x +- dx
@@ -94,7 +98,9 @@ namespace InfinityCreating.View
             if (b == null) return;
             b.X = x;
             b.Y = y;
-            b.BirthMs = timeMs;
+            b.BirthMs = b.LastMs = timeMs;
+            b.ExtraMs = 0;
+            b.Judge = judgement;
             b.Tint = Tint(judgement);
             b.Wide = wide;
             b.HalfWidth = halfWidth;
@@ -108,7 +114,9 @@ namespace InfinityCreating.View
             foreach (var b in pool)
             {
                 if (!b.Alive) continue;
-                double age = (nowMs - b.BirthMs) / 1000.0;
+                if (LegacyUi && nowMs > b.LastMs) b.ExtraMs += nowMs - b.LastMs;
+                b.LastMs = nowMs;
+                double age = (nowMs - b.BirthMs + b.ExtraMs) / 1000.0;
                 if (age < 0 || age >= LifeSeconds)
                 {
                     b.Alive = false;
@@ -118,7 +126,7 @@ namespace InfinityCreating.View
 
                 float grow = Mathf.Clamp01((float)(age / GrowSeconds));
                 grow = 1f - Mathf.Pow(1f - grow, 3f);        // EaseOutExpo-ish
-                float dx = (b.HalfWidth > 0f ? b.HalfWidth : (b.Wide ? 27f : 15f)) * grow;
+                float dx = (b.HalfWidth > 0f ? b.HalfWidth : (b.Wide ? (LegacyUi ? 30f : 27f) : 15f)) * grow;
                 float dy = 7f * grow;
 
                 float fade = AlphaAt(age);
@@ -131,7 +139,7 @@ namespace InfinityCreating.View
                 float w = x2 - x1 + 1f;
                 float h = y2 - y1 + 1f;
 
-                var c = b.Tint;
+                var c = LegacyUi && (uint)b.Judge < LegacyColors.Length ? LegacyColors[b.Judge] : b.Tint;
                 c.a = fade;
 
                 // The box lives in a container so fieldrot can tilt the whole rectangle: the

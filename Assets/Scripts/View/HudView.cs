@@ -10,6 +10,7 @@ namespace InfinityCreating.View
     /// <summary>Everything the HUD needs for one frame; a plain snapshot so the HUD never reaches into gameplay.</summary>
     public struct HudState
     {
+        public bool LegacyUi;
         public string Title;
         public string Difficulty;
         public string Folder;
@@ -629,14 +630,15 @@ namespace InfinityCreating.View
             if (graph) DrawTimingGraph(s, ui, canvas);
             if (s.Judge < 0) return;
 
-            bool legacy = s.JudgementStyle == JudgementStyle.Legacy;
+            bool legacy = s.LegacyUi || s.JudgementStyle == JudgementStyle.Legacy;
+            var judgeArt = s.LegacyUi ? Skin?.LegacyJudgement(s.Judge + 1) ?? s.JudgeTexture : s.JudgeTexture;
             float pop = legacy ? 1 : JudgementFeedback.Pop(s.JudgeAgeMs);
             float cy = legacy ? JudgementFeedback.LegacyY(s.JudgeAgeMs) : 28;
-            if (!graph && s.JudgeTexture != null)
+            if (!graph && judgeArt != null)
             {
-                float w = s.JudgeTexture.width * pop;
-                float h = s.JudgeTexture.height * pop;
-                canvas.Image(s.JudgeTexture, 160 - w * .5f, cy - h * .5f, w, h, new Color(1, 1, 1, ui));
+                float w = judgeArt.width * pop;
+                float h = judgeArt.height * pop;
+                canvas.Image(judgeArt, 160 - w * .5f, cy - h * .5f, w, h, new Color(1, 1, 1, ui));
             }
             else if (!graph)
             {
@@ -654,6 +656,20 @@ namespace InfinityCreating.View
             string raw = ComboDisplayText(s.ComboDisplay, s.Combo, s.Score, s.GameScore,
                 s.MinusScore, s.Accuracy, s.XAccuracy);
             string text = ComboDigits(raw);
+            if (s.LegacyUi && text.Length > 0 && Skin?.LegacyArt("lg_combofont_16") != null)
+            {
+                float pen = 160 - LegacyWidth(text, 0) * .5f;
+                float top = -4 + JudgementFeedback.ComboOffset(s.Feedback == null
+                    ? s.JudgeAgeMs : s.NowMs - s.Feedback.ComboAt);
+                foreach (char digit in text)
+                {
+                    if (digit < '0' || digit > '9') continue;
+                    canvas.Image(Skin.LegacyArt("lg_combofont_" + (digit - 32)),
+                        pen - (digit == '1' ? 13 : 12), top, 32, 32, new Color(1,1,1,ui));
+                    pen += digit == '1' ? 7 : 9;
+                }
+                return;
+            }
             bool show = text.Length > 0;
             if (show)
             {
@@ -696,6 +712,14 @@ namespace InfinityCreating.View
 
         static Color Rgb(int rgb, float alpha)
             => new Color(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, alpha);
+
+        internal static int LegacyWidth(string text, int spacing)
+        {
+            int width = 0;
+            foreach (char c in text)
+                if (c >= '0' && c <= '9') width += (c == '1' ? 7 : 9) + spacing;
+            return Math.Max(0, width - spacing);
+        }
 
         static string JudgeText(int j)
         {
