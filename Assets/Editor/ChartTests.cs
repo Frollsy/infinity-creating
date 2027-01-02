@@ -291,6 +291,10 @@ namespace InfinityCreating.EditorTools
             Check(2000,true,false,0);
             Check(1000,true,true,4);
             Check(0,true,false,0);
+            var bg = VsmTimeline.Parse("!obj:obj_custom_gimmick\n1,4,linear,0,1,bgparticles200,-1\n" +
+                "3,0,linear,0,_,bgparticles200,-1\n",new VscChart(),120);
+            if (bg.ValueAt("bgparticles200", 500, 0) != 1 || bg.ValueAt("bgparticles200", 1500, 1) != 0)
+                throw new InvalidOperationException("CG3 background callback");
             Debug.Log("CG3 checks passed");
         }
 

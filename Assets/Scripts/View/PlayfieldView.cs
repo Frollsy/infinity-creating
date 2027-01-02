@@ -1087,6 +1087,7 @@ namespace InfinityCreating.View
         public void SetSkinFrame(VsmTimeline timeline, double timeMs, bool enabled)
         {
             noteSkins.Sample(timeline, timeMs, enabled);
+            if (HitFx != null) HitFx.LegacyUi = LegacyUi;
             if (HitBoxes != null) HitBoxes.LegacyUi = LegacyUi;
             if (laneOverlayRenderer == null || holdOverlayRenderer == null) return;
             if (LegacyUi && legacyUpper == null)

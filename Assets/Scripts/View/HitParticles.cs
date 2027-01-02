@@ -52,7 +52,10 @@ namespace InfinityCreating.View
             public float Vx, Vy;
             public double LifeUnits;
             public double StartAlpha;
-            public int Tier;
+            public int Tier, Frame;
+            public bool LegacyVisible, Combo;
+            public Color Tint;
+            public Sprite Native;
             public SpriteRenderer Renderer;
             public float NativeSize = 4f;
             public bool Alive;
@@ -80,13 +83,19 @@ namespace InfinityCreating.View
         readonly Sprite[] dust;      // pt_diamonddust 0..3
         bool visible = true;
 
-        public HitParticles(Transform parent, Sprite[] sparkFrames, Sprite[] dustShapes, int capacity = 900)
+        readonly Sprite[] oldSparks, oldDust;
+        public bool LegacyUi { get; set; }
+
+        public HitParticles(Transform parent, Sprite[] sparkFrames, Sprite[] dustShapes, int capacity = 900,
+            SkinProvider skin = null)
         {
             var go = new GameObject("HitParticles");
             go.transform.SetParent(parent, false);
             root = go.transform;
             sparks = sparkFrames;
             dust = dustShapes;
+            oldSparks = skin?.LegacyParticles(false);
+            oldDust = skin?.LegacyParticles(true);
 
             for (int i = 0; i < capacity; i++)
             {
@@ -269,7 +278,12 @@ namespace InfinityCreating.View
                 p.LifeUnits = NoteParticleLife;
                 p.StartAlpha = 1.0;
                 p.Tier = Mathf.Clamp(tier, 0, 4);
-                p.Renderer.sprite = sparks[p.Tier];
+                p.Native = sparks[p.Tier];
+                p.Frame = p.Tier;
+                p.Tint = Color.white;
+                p.Combo = false;
+                p.LegacyVisible = true;
+                p.Renderer.sprite = p.Native;
                 p.Renderer.color = Color.white;   // a pooled renderer may still carry dust tint
                 p.NativeSize = sparks[p.Tier] != null ? sparks[p.Tier].bounds.size.x : 4f;
                 p.Renderer.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
@@ -298,7 +312,12 @@ namespace InfinityCreating.View
                 // irandom(image_number) is inclusive and GameMaker wraps 4 back to frame 0,
                 // so frame 0 is twice as likely as the others.
                 int frame = (int)(Hash(seed + (uint)i * 2 + 128) * 5f) % dust.Length;
-                p.Renderer.sprite = dust[frame];
+                p.Native = dust[frame];
+                p.Frame = (int)(Hash(seed + (uint)i * 2 + 128) * 4f) % 4;
+                p.Tint = tint;
+                p.Combo = start == ComboDustAlpha;
+                p.LegacyVisible = i < 2;
+                p.Renderer.sprite = p.Native;
                 p.NativeSize = dust[frame] != null ? dust[frame].bounds.size.x : 9f;
                 p.Renderer.color = tint;
                 p.Renderer.transform.localRotation = Quaternion.identity;
@@ -324,33 +343,44 @@ namespace InfinityCreating.View
                     p.Renderer.enabled = false;
                     continue;
                 }
-                double fade = 240.0 / p.LifeUnits;
-                double alpha = p.StartAlpha - age * fade;
+                // Keep both presentations on the same seeded trajectory across live UI switches.
+                bool old = LegacyUi && !p.Combo;
+                bool spark = p.Kind == Kind.Spark;
+                double rate = old ? 120 : 240;
+                double start = old && !spark ? .6 : p.StartAlpha;
+                double fade = rate / (old && !spark ? 75 : p.LifeUnits);
+                double alpha = start - age * fade;
                 if (alpha <= 0)
                 {
-                    p.Alive = false;
                     p.Renderer.enabled = false;
+                    if (!p.Combo && p.LegacyVisible && age < (spark ? 50.0 : 45.0) / 120) continue;
+                    p.Alive = false;
                     continue;
                 }
 
+                p.Renderer.enabled = !old || p.LegacyVisible;
+                if (!p.Renderer.enabled) continue;
+                var frames = spark ? oldSparks : oldDust;
+                p.Renderer.sprite = old && frames != null ? frames[p.Frame] ?? p.Native : p.Native;
+                p.Renderer.sortingOrder = old ? RenderPriority.JudgmentDisplay : RenderPriority.HitParticles;
                 float travel;
                 float size;
                 if (p.Kind == Kind.Spark)
                 {
-                    travel = (float)(240 * age);
+                    travel = (float)(rate * age);
                     size = (float)(8 * alpha);                  // 4px sprite scaled by 2*alpha
                 }
                 else
                 {
                     // ∫ (start - fade*s) ds * 240: the dust slows down as it fades
-                    travel = (float)(240 * (p.StartAlpha * age - fade * age * age / 2));
+                    travel = (float)(rate * (start * age - fade * age * age / 2));
                     size = 9f;
                 }
 
                 float x = p.Cx + p.Vx * travel;
                 float y = p.Cy + p.Vy * travel;
 
-                var c = p.Renderer.color;
+                var c = old ? Color.white : p.Tint;
                 c.a = (float)alpha;
                 p.Renderer.color = c;
                 p.Renderer.transform.localPosition = new Vector3(x, 180f - y, 0f);

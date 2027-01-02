@@ -291,7 +291,7 @@ Tab 搜索可忽略大小写、空格和下划线，例如输入 `sc firework` �
 
 - `uimode` 为 0 时显示现代界面，大于等于 0.5 时切到旧版轨道、判定区、按键光柱、击中方框、判定、连击和计分 HUD。无需开启换肤。
 - `changeskin` 新增 4，使用旧版 Chip、Hold、Bumper、Timing 与 Mine。需要在 cgmk_config.json 中开启 `"ENABLE_SKIN_CHANGE": true`。0 恢复默认皮肤。Allison 叠加以选中的皮肤为底。
-- 本阶段保留现有粒子实现，未接入 `bgparticles200`。旧界面标题和等级使用 i/c 的位图字体。本地兼容贴图放在 `Content/Play/Legacy200/`，公开发行包不含原版或 Mod 贴图。
+- `bgparticles200=1` 切换原色背景菱形与蒙版星星（不影响渐变星星），0 恢复曲绘遮罩。`uimode=1` 同时切换旧版击中粒子，光柱透明度按设置比例开平方后再乘背景透明度，0 仍关闭。旧界面标题和等级使用 i/c 的位图字体。本地兼容贴图放在 `Content/Play/Legacy200/`，公开发行包不含原版或 Mod 贴图。
 
 以下示例在第 32 拍换界面、第 48 拍换音符、第 64 拍恢复界面、第 80 拍恢复音符。
 

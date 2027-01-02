@@ -119,7 +119,7 @@ namespace InfinityCreating.View
         }
 
         /// <summary>The draw event's image_alpha for the current option and background alpha.</summary>
-        public float BeamAlpha() => (LegacyUi ? 1f : AlphaScale) * Mathf.Clamp01(opacity) * Mathf.Clamp01(BackgroundAlpha);
+        public float BeamAlpha() => (LegacyUi ? Mathf.Sqrt(Mathf.Clamp01(opacity)) : AlphaScale * Mathf.Clamp01(opacity)) * Mathf.Clamp01(BackgroundAlpha);
 
         public void Render(double nowMs)
         {

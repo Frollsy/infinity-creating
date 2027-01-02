@@ -180,7 +180,7 @@ namespace InfinityCreating
                 skin.NoteParticle(3), skin.NoteParticle(4),
             };
             if (sparkFrames[0] == null) sparkFrames = ProceduralSkinAssets.SparkFrames();
-            view.HitFx = new HitParticles(gameplayCamera.Stage, sparkFrames, dustFrames);
+            view.HitFx = new HitParticles(gameplayCamera.Stage, sparkFrames, dustFrames, skin: skin);
             backgroundParticles = new BackgroundParticleView(transform, skin, dustFrames);
             plauditeBurstLayer = new GimmickPlauditeBurstLayer(transform, skin);
             gimmickImages = new GimmickImageView(transform, skin);
@@ -472,7 +472,7 @@ namespace InfinityCreating
             long traceStart = traceFrameSpikes ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             long traceAllocStart = traceFrameSpikes ? GC.GetAllocatedBytesForCurrentThread() : 0;
             TickSongPackages();
-            HandleKeys();
+            if (introSong == null) HandleKeys();
             TickSongPreview();
             skin.TickMenuJackets();
             TickCalibration();
@@ -952,7 +952,7 @@ namespace InfinityCreating
             if (app == null || preview == null) return;
             preview.SetVolume(settings.MusicVolume / 100f);
 
-            string wanted = app.State == App.AppState.SongSelect ? SelectedPreviewPath() : null;
+            string wanted = introSong == null && app.State == App.AppState.SongSelect ? SelectedPreviewPath() : null;
             if (string.IsNullOrEmpty(wanted))
             {
                 previewPendingPath = string.Empty;
@@ -1294,6 +1294,15 @@ namespace InfinityCreating
                 }
             }
             jacketTimer.Stop();
+            if (introSong != null)
+            {
+                // Loading can outlast the hold. Always give the fade its own clock.
+                introFadeAt = Math.Max(introSettledAt + 2.0, Time.realtimeSinceStartupAsDouble + .1);
+                while (app.State == App.AppState.Play && ReferenceEquals(app.Session, expectedSession)
+                    && Time.realtimeSinceStartupAsDouble < introFadeAt + IntroFadeSeconds)
+                    yield return null;
+                introSong = null;
+            }
 
             if (app.State != App.AppState.Play || !ReferenceEquals(app.Session, expectedSession))
             {
@@ -1558,6 +1567,10 @@ namespace InfinityCreating
                     if (!isStart) return true;
                     return Play.GimmickRecolor.Trigger(app.Mods, scriptRandom);
 
+                case "bgparticles200":
+                    if (isStart) app.Mods.Write("bgparticles200", trigger.Val2 >= .5 ? 1 : 0);
+                    return true;
+
                 case "uimode":
                     if (isStart) app.Mods.Write("uimode", trigger.Val2 >= .5 ? 1 : 0);
                     return true;
@@ -1640,6 +1653,13 @@ namespace InfinityCreating
         }
         void OnGUI()
         {
+            if (introSong != null && app.State != App.AppState.SongSelect && app.State != App.AppState.Play)
+                introSong = null;
+            if (introSong != null)
+            {
+                if (Event.current.type == EventType.Repaint) DrawSongIntro();
+                return;
+            }
             bool menu = app.State == App.AppState.MainMenu ||
                         app.State == App.AppState.SongSelect ||
                         app.State == App.AppState.Settings ||
@@ -1702,7 +1722,7 @@ namespace InfinityCreating
 
                 case App.AppState.SongSelect:
                     songSelectView.Draw(menuAtmosphere, app.Songs, app.SongIndex, app.DiffIndex, skin, app.LastError,
-                        app.SelectSong, app.SelectDifficulty, () => app.StartPlay(),
+                        app.SelectSong, app.SelectDifficulty, BeginSongIntro,
                         () => NavigateMenu(app.OpenMainMenu, true),
                         () => NavigateMenu(app.OpenSettings), RefreshLibraryFromDisk,
                         () => NavigateMenu(OpenSelectedChart), ImportSongPackage, songPackageImport != null);
@@ -1857,6 +1877,147 @@ namespace InfinityCreating
 #else
             Application.Quit();
 #endif
+        }
+
+        SongEntry introSong;
+        string introDiff, introLevel, introMapper, introIllustrator;
+        const float IntroEnterSeconds = .42f;
+        const float IntroFadeSeconds = .23f;
+        float introElapsed;
+        double introSettledAt, introFadeAt;
+        Font introFont;
+
+        void BeginSongIntro()
+        {
+            if (introSong != null || app.CurrentSong == null) return;
+            if (string.IsNullOrEmpty(app.CurrentDifficulty)) return;
+            introSong = app.CurrentSong;
+            introDiff = app.CurrentDifficulty;
+            introSong.DifficultyDisplay.TryGetValue(introDiff, out introLevel);
+            string folder = introSong.FolderOfChart(introDiff);
+            string Read(string key) => ChartLibrary.ReadJsonString(Path.Combine(folder, "info.json"), key)
+                ?? ChartLibrary.ReadJsonString(Path.Combine(folder, "shatterinfo.json"), key);
+            int slot = SongEntry.InfoSlot(introDiff);
+            introMapper = (slot > 0 ? Read("note_designer_" + slot) : null) ?? Read("note_designer");
+            introIllustrator = Read("jacket_artist");
+            introElapsed = 0;
+            introSettledAt = 0;
+            introFadeAt = double.PositiveInfinity;
+            StartCoroutine(PrepareSong());
+        }
+
+        System.Collections.IEnumerator PrepareSong()
+        {
+            // Resume on Update after the final entrance frame has actually been drawn.
+            while (introSong != null && app.State == App.AppState.SongSelect && introSettledAt == 0)
+                yield return null;
+            if (introSong == null || app.State != App.AppState.SongSelect || app.CurrentSong != introSong ||
+                app.CurrentDifficulty != introDiff || !app.StartPlay()) introSong = null;
+        }
+
+        void DrawSongIntro()
+        {
+            if (introFont == null)
+                introFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei UI", "Yu Gothic UI", "Arial" }, 32);
+            var oldMatrix = GUI.matrix;
+            var oldColor = GUI.color;
+            float scale = Mathf.Min(Screen.width / 1600f, Screen.height / 900f);
+            float t = introElapsed;
+            float enter = 1 - Mathf.Pow(1 - t / IntroEnterSeconds, 3);
+            Color ink = new Color(.025f,.035f,.075f);
+            Color ice = new Color(.31f,.96f,1);
+            Color muted = new Color(.66f,.74f,.83f);
+            Color white = Color.white;
+            Color accent = SongEntry.BadgeOf(introDiff) switch
+            {
+                0 => new Color(.42f,1,.65f), 1 => ice, 2 => new Color(1,.32f,.46f),
+                3 => new Color(.83f,.52f,1), _ => white
+            };
+            void Box(float x,float y,float w,float h,Color c)
+            {
+                GUI.color = c;
+                GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture);
+            }
+            var style = new GUIStyle(GUI.skin.label) { font = introFont, padding = new RectOffset(),
+                wordWrap = false, clipping = TextClipping.Clip };
+            void Label(string text,float x,float y,float width,int size,Color c,bool bold = false)
+            {
+                if (string.IsNullOrWhiteSpace(text) || text == "null") text = "—";
+                var content = new GUIContent(text);
+                style.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+                style.fontSize = size;
+                float measured = style.CalcSize(content).x;
+                if (measured > width) style.fontSize = Mathf.Max(16,Mathf.FloorToInt(size * width / measured));
+                style.alignment = TextAnchor.MiddleLeft;
+                style.normal.textColor = c;
+                GUI.color = white;
+                GUI.Label(new Rect(x,y,width,size * 1.55f),content,style);
+            }
+            try
+            {
+                Box(0,0,Screen.width,Screen.height,ink);
+                var art = skin.ChartJacket(introSong);
+                if (art != null)
+                {
+                    GUI.color = new Color(.23f,.24f,.32f);
+                    GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),art,ScaleMode.ScaleAndCrop);
+                    Box(0,0,Screen.width,Screen.height,new Color(.015f,.025f,.065f,.61f));
+                }
+                GUI.matrix = Matrix4x4.TRS(new Vector3((Screen.width-1600*scale)/2,(Screen.height-900*scale)/2,0),
+                    Quaternion.identity,new Vector3(scale,scale,1));
+                var flat = GUI.matrix;
+                GUIUtility.RotateAroundPivot(14,new Vector2(746,450));
+                Box(726,-150,800,1200,new Color(.026f,.036f,.078f,.77f));
+                Box(709,-150,3,1200,accent);
+                Box(717,-150,1,1200,white);
+                GUI.matrix = flat;
+                Label("INFINITY  /  CREATING",88,34,550,22,white,true);
+                Box(88,91,1424,1,new Color(1,1,1,.33f));
+                Box(88,88,180,4,ice);
+                float x = 88 - 32*(1-enter);
+                Box(x+12,163,600,600,accent);
+                Box(x-3,146,606,606,white);
+                Box(x,149,600,600,ink);
+                if (art != null)
+                {
+                    GUI.color = white;
+                    GUI.DrawTexture(new Rect(x,149,600,600),art,ScaleMode.ScaleToFit);
+                }
+                else Label("i / c",x+146,315,420,158,ice,true);
+                float left = 824 + 36*(1-enter);
+                Box(left,169,254,48,accent);
+                Label(introDiff.ToUpperInvariant()+"   "+introLevel,left+16,173,222,25,ink,true);
+                if (!string.IsNullOrWhiteSpace(introSong.BpmDisplay))
+                    Label("BPM   "+introSong.BpmDisplay,left+290,175,360,22,muted,true);
+                Label(introSong.Title,left-4,241,684,74,white,true);
+                Label(introSong.Artist,left,356,670,34,ice,true);
+                Box(left,452,658,1,new Color(1,1,1,.28f));
+                Label("NOTE DESIGN",left,494,650,17,accent,true);
+                Label(introMapper,left,529,670,33,white,true);
+                Label("JACKET ART",left,621,650,17,accent,true);
+                Label(introIllustrator,left,656,670,33,white,true);
+                Box(88,809,1424,2,new Color(1,1,1,.2f));
+                Box(88,808,1424*enter,4,ice);
+                Label("NOW PLAYING",88,834,420,18,ice,true);
+                for (int i=0;i<40;i++)
+                {
+                    float h = 5 + 19*Mathf.Abs(Mathf.Sin(t*5-i*.42f)*Mathf.Cos(t*3+i*.63f));
+                    Box(1195+i*8,850-h/2,4,h,i%5==0 ? accent : ice);
+                }
+                // Cap animation steps so first-frame font or jacket work cannot eat the slide.
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (t < IntroEnterSeconds)
+                    introElapsed = Mathf.Min(IntroEnterSeconds, t + Mathf.Min(Time.unscaledDeltaTime, .04f));
+                else if (introSettledAt == 0)
+                    introSettledAt = now;
+                if (now > introFadeAt)
+                {
+                    GUI.matrix = oldMatrix;
+                    float fade = Mathf.Clamp01((float)(now - introFadeAt) / IntroFadeSeconds);
+                    Box(0,0,Screen.width,Screen.height,new Color(0,0,0,fade));
+                }
+            }
+            finally { GUI.matrix = oldMatrix; GUI.color = oldColor; }
         }
 
         void DrawLoading()

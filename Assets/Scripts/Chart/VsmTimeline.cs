@@ -455,7 +455,8 @@ namespace InfinityCreating
                     list = new List<VsmEvent>();
                     tracks.Add(e.Name, list);
                 }
-                if (e.Name.Equals("uimode", StringComparison.OrdinalIgnoreCase) &&
+                if ((e.Name.Equals("uimode", StringComparison.OrdinalIgnoreCase) ||
+                     e.Name.Equals("bgparticles200", StringComparison.OrdinalIgnoreCase)) &&
                     string.Equals(ObjectName, "obj_custom_gimmick", StringComparison.OrdinalIgnoreCase))
                 {
                     // Keep authored events intact, but expose the discrete callback to MPF reads.

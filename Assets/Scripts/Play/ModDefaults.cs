@@ -44,6 +44,7 @@ namespace InfinityCreating.Play
                 { "campivotz", 0 },
                 { "camzoom", 1 },
                 { "camfov", CameraGimmick.DefaultFov },
+                { "bgparticles200", 0.0 },
                 { "uimode", 0.0 },
                 { "changeskin", 0.0 },
                 { "chord", 0.0 },

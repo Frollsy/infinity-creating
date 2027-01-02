@@ -30,7 +30,7 @@ namespace InfinityCreating.View
         readonly SkinProvider skin;
         readonly Sprite[] frames = new Sprite[4];
         readonly List<Star> pool = new List<Star>(512);
-        readonly System.Random random = new System.Random(0x51A7C0DE);
+        System.Random random = new System.Random(0x51A7C0DE);
         readonly Material maskJacketMaterial;
         Material defaultStarMaterial;
         VsmTimeline timeline;
@@ -125,6 +125,22 @@ namespace InfinityCreating.View
             }
         }
 
+        // Rebuild a bounded history when the editor seeks, including a first paused frame.
+        public void RenderPreview(VsmTimeline value, double timeMs)
+        {
+            if (value != null && visible && double.IsFinite(timeMs) &&
+                (!ReferenceEquals(timeline, value) || !double.IsFinite(previousMs) ||
+                 timeMs < previousMs || timeMs - previousMs > 250))
+            {
+                SetChart(value);
+                random = new System.Random(0x51A7C0DE);
+                previousMs = timeMs - 2000;
+                for (int i = 119; i > 0; i--)
+                    Advance(timeMs - i * (1000.0 / 60));
+            }
+            Render(value, timeMs);
+        }
+
         public void Render(VsmTimeline value, double timeMs,
             Play.ModValueStore store = null)
         {
@@ -142,6 +158,12 @@ namespace InfinityCreating.View
                 return;
             }
 
+            Advance(timeMs);
+            DrawCurrent(timeMs);
+        }
+
+        void Advance(double timeMs)
+        {
             double deltaMs = timeMs - previousMs;
             if (deltaMs > 0.0001)
             {
@@ -166,7 +188,6 @@ namespace InfinityCreating.View
                 }
             }
             previousMs = timeMs;
-            DrawCurrent(timeMs);
         }
 
         void UpdateStars(double deltaTicks, double deltaSeconds, double multiplier,
@@ -241,13 +262,14 @@ namespace InfinityCreating.View
             star.Renderer.sortingOrder = mask
                 ? RenderPriority.MaskedStars
                 : RenderPriority.GradientStars;
-            star.Renderer.sharedMaterial = mask && maskJacketMaterial != null
-                ? maskJacketMaterial
-                : defaultStarMaterial;
+            star.Renderer.sharedMaterial = defaultStarMaterial;
         }
 
         void DrawCurrent(double timeMs)
         {
+            // The old background skips the jacket multiply for every live mask star.
+            bool raw = timeline.ObjectName == "obj_custom_gimmick" &&
+                Play.ModRead.At(mods, timeline, "bgparticles200", timeMs, 0) >= .5;
             bool maskBound = false;
             for (int i = 0; i < pool.Count; i++)
             {
@@ -269,13 +291,18 @@ namespace InfinityCreating.View
                     -i * 0.000001f);
                 // A chart can cycle large jackets without spawning a single masked star.
                 // Resolve once per visible batch, including stars frozen by active_startrans.
-                if (star.Mask && !maskBound)
+                if (star.Mask)
+                {
+                    var material = raw || maskJacketMaterial == null ? defaultStarMaterial : maskJacketMaterial;
+                    if (star.Renderer.sharedMaterial != material) star.Renderer.sharedMaterial = material;
+                }
+                if (star.Mask && !raw && !maskBound)
                 {
                     UpdateJacketTexture(timeMs);
                     maskBound = true;
                 }
                 Color tint = star.Mask
-                    ? maskJacketMaterial != null ? Color.white : SampleJacketAt(star.X, star.Y)
+                    ? raw || maskJacketMaterial != null ? Color.white : SampleJacketAt(star.X, star.Y)
                     : StarGimmick.GradientColor(star.TopRgb, star.BottomRgb, star.Y);
                 tint.a *= star.Alpha;
                 star.Renderer.color = tint;

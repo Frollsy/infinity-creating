@@ -78,7 +78,7 @@ namespace InfinityCreating
             previewSlash.Render(previewTimeline, ms);
             previewSide.Render(previewTimeline, ms);
             previewDf.Render(previewTimeline, ms);
-            previewStar.Render(previewTimeline, ms);
+            previewStar.RenderPreview(previewTimeline, ms);
             previewFirework.Render(previewTimeline, ms);
             previewBurst.RenderPreview(previewTimeline, ms);
         }
@@ -281,7 +281,7 @@ namespace InfinityCreating
             if (previewHits == null)
             {
                 previewHits = new GameObject("GMK Preview Hits").transform;
-                previewSparks = new HitParticles(previewHits, sparkFrames, dustFrames);
+                previewSparks = new HitParticles(previewHits, sparkFrames, dustFrames, skin: skin);
                 previewBoxes = new HitBoxLayer(previewHits);
                 previewBeams = new PressIndicatorLayer(previewHits, skin);
                 previewHits.GetComponentsInChildren(true, previewRenderers);

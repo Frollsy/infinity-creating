@@ -17,7 +17,8 @@ namespace InfinityCreating.View
 
         readonly Transform root;
         readonly SkinProvider skin;
-        readonly Sprite[] dust;
+        readonly Sprite[] dust, oldDust;
+        public bool LegacyBackground { get; private set; }
         readonly List<SpriteRenderer> pool = new List<SpriteRenderer>(256);
         readonly Material jacketMaterial;
         Texture2D jacketTexture;
@@ -37,6 +38,7 @@ namespace InfinityCreating.View
             root = go.transform;
             skin = skinProvider;
             dust = dustFrames;
+            oldDust = skinProvider?.LegacyParticles(true);
             var shader = Shader.Find("InfinityCreating/BackgroundJacketMask");
             if (shader != null)
                 jacketMaterial = new Material(shader) { name = "BackgroundJacketMask" };
@@ -147,7 +149,7 @@ namespace InfinityCreating.View
             if (frame == null || used >= MaxCapacity) return false;
             EnsurePool(used + 1);
             var sr = pool[used++];
-            sr.sprite = frame;
+            sr.sprite = LegacyBackground && oldDust != null ? oldDust[Mathf.Clamp(sample.Frame, 0, 3)] ?? frame : frame;
             Color tint = sample.UsesRainbow
                 ? Color.HSVToRGB(sample.Hue, saturation, 1f)
                 : Color.white;
@@ -178,7 +180,9 @@ namespace InfinityCreating.View
         void UpdateJacketTexture(double nowMs)
         {
             Texture2D next = null;
-            if (jacketCatalog != null)
+            LegacyBackground = timeline != null && timeline.ObjectName == "obj_custom_gimmick" &&
+                double.IsFinite(nowMs) && Play.ModRead.At(Mods, timeline, "bgparticles200", nowMs, 0) >= .5;
+            if (!LegacyBackground && jacketCatalog != null)
             {
                 var choice = jacketCatalog.Resolve(timeline, nowMs, Mods);
                 if (choice.Kind == BackgroundJacketKind.Builtin)

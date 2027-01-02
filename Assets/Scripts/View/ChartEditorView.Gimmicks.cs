@@ -156,7 +156,7 @@ namespace InfinityCreating.View
                 case "sc_firework": return Row(.25, 80, 0);
                 case "sc_firework_color": return Row(16777215, 16777215, 0);
                 case "set_slash_col": case "lr_slash_col": return Row(16777215, 16777215, 0);
-                case "cam3d": case "uimode": case "fx_crt": case "fx_invert": case "fx_film": case "enable_hue":
+                case "cam3d": case "bgparticles200": case "uimode": case "fx_crt": case "fx_invert": case "fx_film": case "enable_hue":
                     return Row(current, toggle, 0);
                 case "freeze": return current == 0 ? Row(1, 0) : Row(0, 0, 0);
                 case "changeskin": return Row(current, (Math.Truncate(current) + 1) % 5, 0);

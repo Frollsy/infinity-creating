@@ -103,7 +103,7 @@ namespace InfinityCreating.View
             ["cam3d"]="启用透视相机", ["camx"]="相机水平移动", ["camy"]="相机垂直移动", ["camz"]="相机深度移动",
             ["camrotx"]="相机 X 轴旋转", ["camroty"]="相机 Y 轴旋转", ["camrotz"]="相机 Z 轴旋转",
             ["camzoom"]="相机缩放", ["camfov"]="相机视野角度", ["fieldrot"]="轨道旋转",
-            ["uimode"]="界面 0 现代 / 1 旧版 2.0.0", ["changeskin"]="音符皮肤 0 到 4，4 旧版 2.0.0",
+            ["bgparticles200"]="旧版背景粒子 0 曲绘 / 1 原色", ["uimode"]="界面 0 现代 / 1 旧版 2.0.0", ["changeskin"]="音符皮肤 0 到 4，4 旧版 2.0.0",
             ["fx_crt"]="CRT 开关 ≥1 开启",
             ["fx_crt_tube"]="CRT 屏幕弧度",
             ["fx_crt_scanline"]="CRT 扫描线 0 到 1",
